@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Chris Clonch
+"""Mechanical steps for the Planner role. No AI here.
+
+  context  Fetch an issue and the repo's labels and open issues into the JSON
+           file the Planner reads. Runs before the think job's AI step.
+  plan     Validate the Planner's proposal against freshly fetched state and
+           render the comment. Writes a plan: skip, apply, or reject.
+  apply    Carry out a plan with gh. A rejection flags the issue for a human.
+
+Everything the proposal contains is untrusted. Stdlib only.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+VERSION = "0.1.0"
+MARKER = f"<!-- hive:planner v{VERSION} -->"
+
+# Labels the hive manages itself. The Planner may never propose them.
+STATE_LABELS = frozenset({
+    "needs-triage", "triaged", "ready", "in-progress", "in-review",
+    "released", "agent-stop", "needs-human",
+})
+STOP_LABEL = "agent-stop"
+DONE_LABEL = "triaged"
+INTAKE_LABEL = "needs-triage"
+HUMAN_LABEL = "needs-human"
+
+MAX_LABELS = 10
+MAX_ITEMS = {"acceptance_criteria": 10, "duplicates": 5, "questions": 5}
+MAX_LEN = {"summary": 600, "acceptance_criteria": 300, "questions": 300,
+           "reason": 200, "label": 50}
+
+# The floor says plain text. Anything that could ping, link, embed or inject
+# markup is a rejection, not something to clean up.
+FORBIDDEN = [
+    (re.compile(r"https?://|www\.", re.I), "contains a link"),
+    (re.compile(r"(?<![\w`])@[A-Za-z0-9][\w-]*"), "contains an @-mention"),
+    (re.compile(r"<[A-Za-z!/?]"), "contains HTML"),
+    (re.compile(r"!\["), "contains an image"),
+    (re.compile(r"\]\("), "contains a Markdown link"),
+    (re.compile(r"[\x00-\x08\x0b-\x1f\x7f‪-‮⁦-⁩]"),
+     "contains control or bidi characters"),
+]
+
+
+class Rejected(Exception):
+    """The proposal broke a rule. The message is ours, never model text."""
+
+
+def gh_json(*args):
+    out = subprocess.run(["gh", *args], check=True, capture_output=True,
+                         text=True).stdout
+    return json.loads(out)
+
+
+def fetch_issue(repo, number):
+    return gh_json("issue", "view", str(number), "--repo", repo, "--json",
+                   "number,title,body,state,labels,comments")
+
+
+def fetch_labels(repo):
+    return gh_json("label", "list", "--repo", repo, "--limit", "500",
+                   "--json", "name,description")
+
+
+def fetch_open_issues(repo):
+    return gh_json("issue", "list", "--repo", repo, "--state", "open",
+                   "--limit", "500", "--json", "number,title")
+
+
+def label_names(issue):
+    return {label["name"] for label in issue.get("labels", [])}
+
+
+def gate(issue):
+    """Return why the Planner should not run on this issue, or None."""
+    if issue.get("state") != "OPEN":
+        return "issue is not open"
+    names = label_names(issue)
+    if STOP_LABEL in names:
+        return f"issue has {STOP_LABEL}"
+    # The Planner moves an issue only from no state, or from needs-triage.
+    past = sorted(names & (STATE_LABELS - {INTAKE_LABEL}))
+    if past:
+        return f"issue already has {', '.join(past)}"
+    return None
+
+
+def build_context(issue, labels, open_issues):
+    # No author identity: under zero trust every issue is treated the same.
+    return {
+        "issue": {
+            "number": issue["number"],
+            "title": issue["title"],
+            "body": issue.get("body") or "",
+            "labels": sorted(label_names(issue)),
+            "comments": [c.get("body", "") for c in issue.get("comments", [])],
+        },
+        "available_labels": [
+            {"name": l["name"], "description": l.get("description", "")}
+            for l in labels if l["name"] not in STATE_LABELS
+        ],
+        "open_issues": [
+            {"number": i["number"], "title": i["title"]}
+            for i in open_issues if i["number"] != issue["number"]
+        ],
+    }
+
+
+def check_text(field, value, max_len):
+    if not isinstance(value, str):
+        raise Rejected(f"{field} is not a string")
+    if len(value) > max_len:
+        raise Rejected(f"{field} is longer than {max_len} characters")
+    for pattern, why in FORBIDDEN:
+        if pattern.search(value):
+            raise Rejected(f"{field} {why}")
+    return value.strip()
+
+
+def check_list(proposal, key):
+    value = proposal.get(key)
+    if not isinstance(value, list):
+        raise Rejected(f"{key} is not a list")
+    if len(value) > MAX_ITEMS.get(key, MAX_LABELS):
+        raise Rejected(f"{key} has too many items")
+    return value
+
+
+def validate(proposal, issue, labels, open_issues):
+    """Return a clean proposal, or raise Rejected. Re-checks everything the
+    JSON schema promised, since that promise came from the AI step."""
+    if not isinstance(proposal, dict):
+        raise Rejected("proposal is not an object")
+    expected = {"labels", "summary", "acceptance_criteria", "duplicates",
+                "questions"}
+    if set(proposal) != expected:
+        raise Rejected("proposal has missing or unexpected fields")
+
+    known = {l["name"] for l in labels}
+    clean_labels = []
+    for name in check_list(proposal, "labels"):
+        name = check_text("label", name, MAX_LEN["label"])
+        if name in STATE_LABELS:
+            raise Rejected(f"label {name!r} is a workflow-state label")
+        if name not in known:
+            raise Rejected(f"label {name!r} does not exist in the repo")
+        if name not in clean_labels:
+            clean_labels.append(name)
+
+    open_numbers = {i["number"] for i in open_issues} - {issue["number"]}
+    duplicates = []
+    for dup in check_list(proposal, "duplicates"):
+        if not isinstance(dup, dict) or set(dup) != {"number", "reason"}:
+            raise Rejected("a duplicate entry is malformed")
+        number = dup["number"]
+        if not isinstance(number, int) or isinstance(number, bool):
+            raise Rejected("a duplicate number is not an integer")
+        if number not in open_numbers:
+            raise Rejected(f"duplicate #{number} is not another open issue")
+        duplicates.append({"number": number, "reason": check_text(
+            "duplicate reason", dup["reason"], MAX_LEN["reason"])})
+
+    return {
+        "labels": clean_labels,
+        "summary": check_text("summary", proposal["summary"],
+                              MAX_LEN["summary"]),
+        "acceptance_criteria": [
+            check_text("acceptance criterion", c,
+                       MAX_LEN["acceptance_criteria"])
+            for c in check_list(proposal, "acceptance_criteria")],
+        "duplicates": duplicates,
+        "questions": [check_text("question", q, MAX_LEN["questions"])
+                      for q in check_list(proposal, "questions")],
+    }
+
+
+def render(clean, run_url):
+    lines = [MARKER, "**Planner proposal** (automated; a maintainer decides)",
+             "", f"**Summary.** {clean['summary']}"]
+    if clean["acceptance_criteria"]:
+        lines += ["", "**Proposed acceptance criteria**"]
+        lines += [f"- [ ] {c}" for c in clean["acceptance_criteria"]]
+    if clean["duplicates"]:
+        lines += ["", "**Possible duplicates**"]
+        lines += [f"- #{d['number']}: {d['reason']}" for d in clean["duplicates"]]
+    if clean["questions"]:
+        lines += ["", "**Questions for the author**"]
+        lines += [f"- {q}" for q in clean["questions"]]
+    applied = ", ".join(f"`{l}`" for l in clean["labels"]) or "none"
+    lines += ["", f"Labels applied: {applied}. Remove any that don't fit.",
+              "", f"<sub>[Workflow run]({run_url})</sub>"]
+    return "\n".join(lines) + "\n"
+
+
+def make_plan(proposal, issue, labels, open_issues, run_url,
+              think_result="success"):
+    """The act job's decision: skip, apply, or reject. Pure; no I/O."""
+    why = gate(issue)
+    if why:
+        return {"action": "skip", "reason": why}
+    if think_result != "success":
+        return {"action": "reject",
+                "reason": f"the think job did not succeed ({think_result})"}
+    if DONE_LABEL not in {l["name"] for l in labels}:
+        return {"action": "reject",
+                "reason": f"the repo has no {DONE_LABEL} label"}
+    try:
+        clean = validate(proposal, issue, labels, open_issues)
+    except Rejected as err:
+        return {"action": "reject", "reason": str(err)}
+    remove = [INTAKE_LABEL] if INTAKE_LABEL in label_names(issue) else []
+    return {"action": "apply", "add_labels": clean["labels"] + [DONE_LABEL],
+            "remove_labels": remove, "comment": render(clean, run_url)}
+
+
+def rejection_comment(reason, run_url):
+    return (f"{MARKER}\n**Planner** could not make a proposal: {reason}.\n\n"
+            f"A maintainer needs to look. Remove `{HUMAN_LABEL}` and add "
+            f"`{INTAKE_LABEL}` to retry.\n\n<sub>[Workflow run]({run_url})</sub>\n")
+
+
+def gh(*args):
+    subprocess.run(["gh", *args], check=True)
+
+
+def apply_plan(plan, repo, number, run_url):
+    action = plan["action"]
+    if action == "skip":
+        print(f"skip: {plan['reason']}")
+        return
+    issue = str(number)
+    if action == "apply":
+        edit = ["issue", "edit", issue, "--repo", repo,
+                "--add-label", ",".join(plan["add_labels"])]
+        if plan["remove_labels"]:
+            edit += ["--remove-label", ",".join(plan["remove_labels"])]
+        gh(*edit)
+        body = plan["comment"]
+    elif action == "reject":
+        gh("issue", "edit", issue, "--repo", repo, "--add-label", HUMAN_LABEL)
+        body = rejection_comment(plan["reason"], run_url)
+    else:
+        raise SystemExit(f"unknown plan action {action!r}")
+    subprocess.run(["gh", "issue", "comment", issue, "--repo", repo,
+                    "--body-file", "-"], input=body, text=True, check=True)
+    print(f"{action}: done")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    ctx = sub.add_parser("context")
+    ctx.add_argument("--repo", required=True)
+    ctx.add_argument("--issue", type=int, required=True)
+    ctx.add_argument("--out", required=True)
+    plan = sub.add_parser("plan")
+    plan.add_argument("--repo", required=True)
+    plan.add_argument("--issue", type=int, required=True)
+    plan.add_argument("--proposal-env", default="PROPOSAL",
+                      help="environment variable holding the proposal JSON")
+    plan.add_argument("--run-url", required=True)
+    plan.add_argument("--think-result", default="success",
+                      help="result of the think job (success, failure, ...)")
+    plan.add_argument("--out", required=True)
+    act = sub.add_parser("apply")
+    act.add_argument("--repo", required=True)
+    act.add_argument("--issue", type=int, required=True)
+    act.add_argument("--run-url", required=True)
+    act.add_argument("--plan", required=True)
+    args = parser.parse_args(argv)
+
+    if args.command == "apply":
+        with open(args.plan) as f:
+            apply_plan(json.load(f), args.repo, args.issue, args.run_url)
+        return 0
+
+    issue = fetch_issue(args.repo, args.issue)
+    labels = fetch_labels(args.repo)
+    open_issues = fetch_open_issues(args.repo)
+
+    if args.command == "context":
+        why = gate(issue)
+        if why:
+            print(f"skip: {why}")
+            return 3
+        with open(args.out, "w") as f:
+            json.dump(build_context(issue, labels, open_issues), f, indent=2)
+        return 0
+
+    raw = os.environ.get(args.proposal_env, "")
+    try:
+        proposal = json.loads(raw)
+    except json.JSONDecodeError:
+        proposal = None
+    result = make_plan(proposal, issue, labels, open_issues, args.run_url,
+                       args.think_result)
+    with open(args.out, "w") as f:
+        json.dump(result, f, indent=2)
+    print(f"{result['action']}: {result.get('reason', 'ok')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
