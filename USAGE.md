@@ -9,6 +9,9 @@ You'll come away with four identifiers: organization ID, federation rule
 ID (`fdrl_...`), service account ID (`svac_...`) and, optionally, workspace
 ID (`wrkspc_...`). They are identifiers, not secrets.
 
+If the hive rule already exists, add the repository to its list; the
+identifiers stay the same.
+
 ## 2. Create the state labels
 
 The hive manages these itself. The Planner can never propose them.
