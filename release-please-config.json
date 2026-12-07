@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "include-component-in-tag": false,
+      "changelog-path": "CHANGELOG.md",
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
+      "draft-pull-request": true,
+      "changelog-sections": [
+        {"type": "feat", "section": "Features"},
+        {"type": "fix", "section": "Bug Fixes"},
+        {"type": "build", "section": "Dependencies"},
+        {"type": "docs", "section": "Documentation"}
+      ],
+      "extra-files": [
+        "scripts/hive_planner.py",
+        {"type": "json", "path": "plugin/.claude-plugin/plugin.json", "jsonpath": "$.version"}
+      ]
+    }
+  }
+}

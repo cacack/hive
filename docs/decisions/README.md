@@ -13,3 +13,4 @@ record that names the one it supersedes.
 | [0006](0006-app-identity-for-act-jobs.md) | A GitHub App token for act jobs from the Builder onward |
 | [0007](0007-shared-federation-rule.md) | One federation rule for every hive repository, listed explicitly |
 | [0008](0008-pre-screen.md) | A scripted pre-screen that can only hold an issue back |
+| [0009](0009-steward-creates-release-tags.md) | The steward App creates release tags; only admins move or delete them |

@@ -94,7 +94,7 @@ validator together.
 | Repository files, overlay | Untrusted data (reviewed, but still not instructions to override the floor) |
 | The model's output | Untrusted until the act job validates it |
 | A maintainer adding `ready` or `agent-stop` | Authority, verified by GitHub identity |
-| hive's own code at the pinned SHA | Trusted, because tags are admin-only and callers pin SHAs |
+| hive's own code at the pinned SHA | Trusted, because callers pin SHAs and tags can't be moved ([0009](../decisions/0009-steward-creates-release-tags.md)) |
 
 Controls enforced outside the prompt:
 
