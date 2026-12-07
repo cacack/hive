@@ -29,31 +29,44 @@ and the [GitHub Actions provider guide](https://platform.claude.com/docs/en/mana
 
 ## The rule
 
-Match the repository, its default branch, **and the hive workflow**, so
-only hive's Planner workflow running for that repository can get a token,
-even if another workflow in the repository asks.
+Use **one rule for every repository that runs hive**, with the
+repositories listed explicitly. Adding a repository is one edit to the
+list; removing it cuts that repository off without touching the others.
 
 | Field | Value |
 |---|---|
 | Audience | `https://api.anthropic.com` |
-| Subject prefix | `repo:OWNER/REPO:ref:refs/heads/main` (exact, no `*`) |
-| Condition (CEL) | see below |
+| GitHub organization | The owner of the repositories, with its numeric ID |
+| Repository | Blank; the condition lists the repositories |
+| Branch / ref | `refs/heads/main` |
+| Allowed events | Advanced match options, with the condition below |
 | Workspace | the hive workspace |
 | Token lifetime | `600` seconds |
-| OAuth scope | the narrowest that works; try `workspace:inference` before the default `workspace:developer` |
+| OAuth scope | `workspace:developer`, the narrower of the two offered; never `org:admin` |
 
 ```
-claims.repository == "OWNER/REPO" &&
+claims.repository in ["OWNER/REPO-A", "OWNER/REPO-B"] &&
 claims.ref == "refs/heads/main" &&
-claims.job_workflow_ref.startsWith("cacack/hive/.github/workflows/planner.yml@")
+claims.event_name in ["issues", "workflow_dispatch"] &&
+claims.job_workflow_ref.startsWith("cacack/hive/.github/workflows/")
 ```
 
-`job_workflow_ref` is a standard GitHub OIDC claim for jobs in a reusable
-workflow; it names the reusable workflow and the ref the caller pinned.
+- **Repositories:** an explicit list, never every repository the owner
+  has. Each one opts in on purpose. A typo fails closed: that repository
+  gets no token.
+- **Events:** roles run on issue events and `workflow_dispatch` (retries
+  and the reconciler). Pull-request events, including from forks, never
+  get a token. Add an event only when a role that needs it ships.
+- **Workflow:** `job_workflow_ref` is a standard GitHub OIDC claim for jobs
+  in a reusable workflow; it names the reusable workflow and the ref the
+  caller pinned. Matching hive's workflows directory covers every role, so
+  another workflow in a listed repository can't get a token, even on
+  `main`.
+- Issue and manual-dispatch events run on the default branch, so `ref` is
+  `refs/heads/main`.
 
-Issue and manual-dispatch events run on the default branch, so the
-subject is the branch form. Pull-request subjects look different, which
-this rule deliberately doesn't match.
+A separate rule and workspace for one repository is only worth it when it
+needs its own spend limit or usage view.
 
 ## Checking it
 
@@ -64,6 +77,8 @@ when a think job fails to authenticate.
 
 ## Revoking
 
-Disable or delete the federation rule. Every hive run for that repository
-then fails at the think job and is flagged `needs-human`; nothing else
-needs rotating.
+- **One repository:** remove it from the rule's list. Its think jobs then
+  fail authentication and its issues are flagged `needs-human`.
+- **Everything:** disable the rule.
+
+Nothing else needs rotating; no credential is stored.
