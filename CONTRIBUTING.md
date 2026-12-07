@@ -55,7 +55,8 @@ through pull requests with passing CI.
 ## Releases
 
 Callers pin a commit SHA with the version tag in a comment. Releases are
-`vMAJOR.MINOR.PATCH` tags, which only a repository admin can create, move
-or delete. Bump `VERSION` in `scripts/hive_planner.py` and `version` in
-`plugin/.claude-plugin/plugin.json` together, and note changes in the
-release.
+`vMAJOR.MINOR.PATCH` tags. Release Please keeps a release PR open from
+conventional commits; merging it bumps the versions, updates
+`CHANGELOG.md`, and has the hive-steward App create the tag and release.
+Only a repository admin can move or delete a tag
+([0009](docs/decisions/0009-steward-creates-release-tags.md)).
