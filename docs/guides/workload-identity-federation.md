@@ -40,7 +40,7 @@ list; removing it cuts that repository off without touching the others.
 | Allowed events | Advanced match options, with the condition below |
 | Workspace | the hive workspace |
 | Token lifetime | `600` seconds |
-| OAuth scope | the narrowest that works; try `workspace:inference` before the default `workspace:developer` |
+| OAuth scope | `workspace:developer`, the narrower of the two offered; never `org:admin` |
 
 ```
 claims.repository in ["OWNER/REPO-A", "OWNER/REPO-B"] &&

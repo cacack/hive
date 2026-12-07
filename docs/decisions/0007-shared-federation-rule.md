@@ -23,7 +23,7 @@ repositories explicitly and matches the default branch, the issue and
 
 - Adding a repository is one edit to the list; removing it cuts that
   repository off alone.
-- New roles need no new rule. Their think jobs get the same inference-only
+- New roles need no new rule. Their think jobs get the same workspace-scoped
   token; what differs between roles is GitHub write access in act jobs,
   which never goes through this rule.
 - All repositories share one workspace and spend limit. A repository that
