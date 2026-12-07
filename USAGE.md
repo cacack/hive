@@ -61,7 +61,7 @@ jobs:
       issues: write
       id-token: write
     with:
-      issue-number: ${{ github.event.issue.number || inputs.issue }}
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
       anthropic-organization-id: <org-uuid>
       anthropic-federation-rule-id: fdrl_...
       anthropic-service-account-id: svac_...
