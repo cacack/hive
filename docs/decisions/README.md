@@ -11,3 +11,4 @@ record that names the one it supersedes.
 | [0004](0004-pinned-checkout.md) | Ship charters, schemas and scripts with the workflow at one pinned commit |
 | [0005](0005-level-triggered.md) | Labels hold the state; events are only hints |
 | [0006](0006-app-identity-for-act-jobs.md) | A GitHub App token for act jobs from the Builder onward |
+| [0008](0008-pre-screen.md) | A scripted pre-screen that can only hold an issue back |
