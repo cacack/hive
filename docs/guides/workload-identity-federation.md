@@ -18,7 +18,9 @@ and the [GitHub Actions provider guide](https://platform.claude.com/docs/en/mana
    service account and creates a federation rule.
    - Issuer: `https://token.actions.githubusercontent.com`, JWKS via
      discovery.
-   - Add the service account to the hive workspace.
+   - Add the service account to the hive workspace (the workspace's
+     members, Developer role). The wizard doesn't do this; without it
+     every exchange fails as `sa_not_in_workspace`.
 3. **Tighten the rule** (below).
 4. **Record the IDs:** organization ID (Settings → Organization), rule ID
    (`fdrl_...`), service account ID (`svac_...`), workspace ID
