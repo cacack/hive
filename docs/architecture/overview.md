@@ -99,8 +99,8 @@ validator together.
 Controls enforced outside the prompt:
 
 - Per-job token permissions; the AI's job can't write.
-- `--tools Read,Glob,Grep` and `--setting-sources ""` (no project hooks or
-  settings).
+- `--tools Read,Glob,Grep` and `--setting-sources user` (none of the
+  repository's Claude settings, hooks or `CLAUDE.md`).
 - Turn limit and job timeouts.
 - Workload identity federation: no stored Claude credential.
 - One concurrent run per issue.

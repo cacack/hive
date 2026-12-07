@@ -8,8 +8,9 @@ acting. Remove it to allow runs again.
 ## Stop the hive on a whole repository
 
 Disable the caller workflow (`gh workflow disable hive-planner.yml`), or
-disable the federation rule in the Claude Console, which stops every think
-job for that repository.
+remove the repository from the federation rule's list in the Claude
+Console, which stops every think job for that repository. Disabling the
+rule stops the hive everywhere.
 
 ## An issue got `needs-human`
 
