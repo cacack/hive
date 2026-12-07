@@ -1,0 +1,7 @@
+# actionlint 1.7.12 predates the job.workflow_* context properties, which
+# GitHub documents for github.com (contexts reference, "job context"). The
+# reusable workflows use them to check out hive at their own commit.
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined in object type'

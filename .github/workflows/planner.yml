@@ -1,0 +1,199 @@
+name: Planner
+
+# Planner intake: one issue in, one validated proposal out.
+#
+#   gate   no AI, read-only token   is there anything to do?
+#   think  AI, read-only token      produce a structured proposal
+#   act    no AI, write token       validate the proposal, then apply or reject it
+#
+# The AI never holds a write token. Every input, including the AI's own
+# output, is untrusted. See docs/architecture/overview.md.
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: Issue to plan.
+        type: number
+        required: true
+      anthropic-organization-id:
+        description: Anthropic organization UUID (an identifier, not a secret).
+        type: string
+        required: true
+      anthropic-federation-rule-id:
+        description: Workload identity federation rule ID (fdrl_...).
+        type: string
+        required: true
+      anthropic-service-account-id:
+        description: Service account the federated token acts as (svac_...).
+        type: string
+        required: true
+      anthropic-workspace-id:
+        description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: hive-planner-${{ github.repository }}-${{ inputs.issue-number }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Check issue state
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue-number }}
+        run: |
+          set +e
+          python3 .hive/scripts/hive_planner.py context --repo "$REPO" --issue "$ISSUE" --out "$RUNNER_TEMP/context.json"
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "proceed=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "proceed=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+  think:
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      id-token: write # Workload identity federation to the Claude API
+    outputs:
+      proposal: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the repository (read-only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Build context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue-number }}
+        run: |
+          mkdir -p .hive-context
+          python3 .hive/scripts/hive_planner.py context --repo "$REPO" --issue "$ISSUE" --out .hive-context/context.json
+
+      - name: Load output schema
+        id: schema
+        run: echo "json=$(jq -c . .hive/schemas/planner.schema.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Think
+        id: claude
+        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+        with:
+          anthropic_organization_id: ${{ inputs.anthropic-organization-id }}
+          anthropic_federation_rule_id: ${{ inputs.anthropic-federation-rule-id }}
+          anthropic_service_account_id: ${{ inputs.anthropic-service-account-id }}
+          anthropic_workspace_id: ${{ inputs.anthropic-workspace-id }}
+          # Required to run on anyone's issue. Zero trust: everyone takes this
+          # same restricted path, and this job's token can only read.
+          github_token: ${{ github.token }}
+          allowed_non_write_users: "*"
+          prompt: |
+            Run the Planner for issue #${{ inputs.issue-number }}.
+            Context file: .hive-context/context.json
+            Overlay: .github/hive/planner.md (may not exist)
+            Return the structured output.
+          # --setting-sources "": load no settings files, so no project hooks.
+          # --tools: the built-in tools that exist at all in this session.
+          claude_args: >-
+            --plugin-dir .hive/plugin
+            --agent hive:planner
+            --model claude-sonnet-5-5
+            --max-turns 15
+            --setting-sources ""
+            --tools Read,Glob,Grep
+            --allowedTools Read,Glob,Grep
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+  act:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      # The proposal reaches the script through the environment only, never
+      # interpolated into a command line.
+      - name: Validate proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue-number }}
+          PROPOSAL: ${{ needs.think.outputs.proposal }}
+          THINK_RESULT: ${{ needs.think.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .hive/scripts/hive_planner.py plan --repo "$REPO" --issue "$ISSUE" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+
+      - name: Apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue-number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .hive/scripts/hive_planner.py apply --repo "$REPO" --issue "$ISSUE" \
+            --run-url "$RUN_URL" --plan "$RUNNER_TEMP/plan.json"
