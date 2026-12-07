@@ -9,3 +9,5 @@ record that names the one it supersedes.
 | [0002](0002-think-act.md) | Separate thinking (AI) from acting (scripts) |
 | [0003](0003-workload-identity-federation.md) | Workload identity federation for Claude; `GITHUB_TOKEN` for GitHub |
 | [0004](0004-pinned-checkout.md) | Ship charters, schemas and scripts with the workflow at one pinned commit |
+| [0005](0005-level-triggered.md) | Labels hold the state; events are only hints |
+| [0006](0006-app-identity-for-act-jobs.md) | A GitHub App token for act jobs from the Builder onward |

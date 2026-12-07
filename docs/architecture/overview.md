@@ -26,8 +26,35 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `needs-human` | A run was rejected or failed | Any act job |
 | `agent-stop` | Every role takes no action here | A maintainer only |
 
-Act jobs triggered by `GITHUB_TOKEN` don't start other workflows, so one
-role's labels never re-trigger itself.
+### Transitions
+
+| From | To | Who may move it | Checked |
+|---|---|---|---|
+| (none) or `needs-triage` | `triaged` | Planner act job | v0.1 |
+| `triaged` | `ready` | A maintainer (write access, not a bot) | planned |
+| `ready` | `in-progress` | Builder act job, after checking who set `ready` | planned |
+| `in-progress` | `in-review` | Builder act job, when it opens a pull request | planned |
+| `in-review` | `released` | Release act job | planned |
+| any | `needs-human` | Any act job, or the reconciler | v0.1 |
+| `needs-human` | `needs-triage` | A maintainer (retry) | v0.1 |
+
+An issue holds one state label at a time. If it holds conflicting ones,
+`agent-stop` wins, then `needs-human`; any other conflict is flagged
+`needs-human` rather than guessed at.
+
+### Events are hints
+
+Labels are the state; an event only says "look now"
+([0005](../decisions/0005-level-triggered.md)). Each role re-reads the
+issue and is idempotent, so a duplicate run does nothing. A scheduled
+reconciler (v0.2, a script, no AI) sweeps open issues, dispatches roles
+whose work is due, and flags stuck or invalid issues, so a missed event
+only delays work.
+
+Events caused by `GITHUB_TOKEN` don't start other workflows, so the
+Planner's labels never re-trigger it. From the Builder onward, act jobs use
+a GitHub App token so their pull requests run CI and their labels wake the
+next role ([0006](../decisions/0006-app-identity-for-act-jobs.md)).
 
 ## Each role is three jobs
 

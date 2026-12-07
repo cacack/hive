@@ -86,8 +86,10 @@ def gate(issue):
     names = label_names(issue)
     if STOP_LABEL in names:
         return f"issue has {STOP_LABEL}"
-    if DONE_LABEL in names:
-        return f"issue already has {DONE_LABEL}"
+    # The Planner moves an issue only from no state, or from needs-triage.
+    past = sorted(names & (STATE_LABELS - {INTAKE_LABEL}))
+    if past:
+        return f"issue already has {', '.join(past)}"
     return None
 
 

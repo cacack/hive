@@ -40,6 +40,14 @@ class Gate(unittest.TestCase):
     def test_skips_already_triaged(self):
         self.assertEqual(plan(proposal(), issue(["triaged"]))["action"], "skip")
 
+    def test_skips_any_later_state(self):
+        for label in ("ready", "in-progress", "in-review", "released", "needs-human"):
+            with self.subTest(label=label):
+                self.assertEqual(plan(proposal(), issue([label]))["action"], "skip")
+
+    def test_runs_on_intake_label(self):
+        self.assertNotEqual(plan(proposal(), issue(["needs-triage"]))["action"], "skip")
+
     def test_skips_closed(self):
         self.assertEqual(plan(proposal(), issue(state="CLOSED"))["action"], "skip")
 
