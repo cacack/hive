@@ -140,14 +140,16 @@ jobs:
             Context file: .hive-context/context.json
             Overlay: .github/hive/planner.md (may not exist)
             Return the structured output.
-          # --setting-sources "": load no settings files, so no project hooks.
+          # --setting-sources user: only the settings file the action writes on
+          # this runner, never the repository's .claude/ or CLAUDE.md. The
+          # action treats "" as unset and loads every source.
           # --tools: the built-in tools that exist at all in this session.
           claude_args: >-
             --plugin-dir .hive/plugin
             --agent hive:planner
             --model claude-sonnet-5-5
             --max-turns 15
-            --setting-sources ""
+            --setting-sources user
             --tools Read,Glob,Grep
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'

@@ -23,7 +23,9 @@ and the [GitHub Actions provider guide](https://platform.claude.com/docs/en/mana
 4. **Record the IDs:** organization ID (Settings → Organization), rule ID
    (`fdrl_...`), service account ID (`svac_...`), workspace ID
    (`wrkspc_...`). They go in the caller workflow; none of them are
-   secrets.
+   secrets. Copy the workspace ID from Settings → Workspaces, not from the
+   wizard's sample workflow, which can carry the Default workspace. A
+   mismatch fails as `workspace_not_enabled` in the authentication events.
 
 ## The rule
 
