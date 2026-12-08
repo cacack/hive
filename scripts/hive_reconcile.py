@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Chris Clonch
+"""The reconciler: a scheduled sweep that restarts work events missed. No AI.
+
+  sweep  Read every open issue's labels, decide what is due, and act:
+         queue and dispatch the Planner, or flag the issue for a human.
+
+Design: docs/architecture/reconciler.md. Labels are the state; the
+timeline says who set them and when. Stdlib only.
+"""
+
+import argparse
+import datetime as dt
+import json
+import subprocess
+import sys
+from typing import NamedTuple
+
+from hive_planner import (HUMAN_LABEL, INTAKE_LABEL, STATE_LABELS, STOP_LABEL,
+                          VERSION)
+
+MARKER = f"<!-- hive:reconciler v{VERSION} -->"
+ACTIONS_BOT = "github-actions[bot]"
+TRUSTED_ROLES = frozenset({"triage", "write", "maintain", "admin"})
+
+SKIP, QUEUE, DISPATCH, FLAG = "skip", "queue", "dispatch", "flag"
+RUNS = (QUEUE, DISPATCH)
+
+
+class Config(NamedTuple):
+    since: dt.datetime
+    grace: dt.timedelta
+    stuck_after: dt.timedelta
+
+
+class Setter(NamedTuple):
+    """Who last added a label, whether they may, and when."""
+    actor: str
+    trusted: bool
+    at: dt.datetime
+
+
+class Decision(NamedTuple):
+    action: str
+    reason: str
+
+
+def parse_time(value):
+    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def role_is_trusted(role_name):
+    # Custom roles are unknown, so they don't count.
+    return role_name in TRUSTED_ROLES
+
+
+def actor_is_trusted(login, role_of):
+    """role_of(login) returns the actor's role_name on the repository."""
+    if not login:
+        return False
+    if login == ACTIONS_BOT:
+        return True
+    return role_is_trusted(role_of(login) or "")
+
+
+def setters_from_timeline(events, wanted, role_of):
+    """The latest `labeled` event for each label in `wanted`."""
+    latest = {}
+    for event in events:
+        if event.get("event") != "labeled":
+            continue
+        name = (event.get("label") or {}).get("name")
+        if name not in wanted:
+            continue
+        at = parse_time(event["created_at"])
+        if name not in latest or at >= latest[name][1]:
+            login = (event.get("actor") or {}).get("login")
+            latest[name] = (login, at)
+    return {name: Setter(login or "", actor_is_trusted(login, role_of), at)
+            for name, (login, at) in latest.items()}
+
+
+def decide(issue, setters, now, cfg):
+    """What the sweep should do with one open issue.
+
+    `setters` maps each state label on the issue to its Setter; a missing
+    entry means the setter is unknown and so untrusted.
+    """
+    names = {label["name"] for label in issue.get("labels", [])}
+    if STOP_LABEL in names:
+        return Decision(SKIP, f"has {STOP_LABEL}")
+    if HUMAN_LABEL in names:
+        return Decision(SKIP, f"has {HUMAN_LABEL}")
+
+    def trusted(name):
+        s = setters.get(name)
+        return bool(s and s.trusted)
+
+    states = names & (STATE_LABELS - {STOP_LABEL, HUMAN_LABEL})
+    for name in sorted(states - {INTAKE_LABEL}):
+        if not trusted(name):
+            return Decision(FLAG, f"state label {name} set by someone "
+                                  "without triage access")
+    intake_untrusted = INTAKE_LABEL in states and not trusted(INTAKE_LABEL)
+    if intake_untrusted:
+        states = states - {INTAKE_LABEL}
+    if len(states) > 1:
+        return Decision(FLAG, "conflicting state labels: "
+                              + ", ".join(sorted(states)))
+    if states and states != {INTAKE_LABEL}:
+        return Decision(SKIP, f"has {next(iter(states))}; nothing due")
+
+    if not states:
+        # No state label, or only a needs-triage nobody trusted set.
+        created = parse_time(issue["createdAt"])
+        if created < cfg.since:
+            return Decision(SKIP, "created before since")
+        if now - created < cfg.grace:
+            return Decision(SKIP, "in grace period")
+        if not intake_untrusted:
+            return Decision(QUEUE, "no state label; its event was missed")
+
+    setter = setters.get(INTAKE_LABEL)
+    queued = setter.at if setter else parse_time(issue["createdAt"])
+    if now - queued >= cfg.stuck_after:
+        stamp = queued.strftime("%Y-%m-%d %H:%M UTC")
+        return Decision(FLAG, f"waiting for the Planner since {stamp}")
+    return Decision(DISPATCH, f"has {INTAKE_LABEL}")
+
+
+def apply_cap(decisions, max_dispatch):
+    """Keep at most max_dispatch runs, oldest issues first."""
+    out, runs = [], 0
+    for number, d in sorted(decisions, key=lambda pair: pair[0]):
+        if d.action in RUNS:
+            if runs >= max_dispatch:
+                d = Decision(SKIP, f"over max-dispatch ({max_dispatch}); "
+                                   "next sweep")
+            else:
+                runs += 1
+        out.append((number, d))
+    return out
+
+
+def flag_comment(reason):
+    return (f"{MARKER}\n**Reconciler:** {reason}.\n\n"
+            f"A maintainer needs to look. Remove `{HUMAN_LABEL}` and add "
+            f"`{INTAKE_LABEL}` to retry.")
+
+
+# Everything below talks to GitHub through gh.
+
+def gh(*args):
+    return subprocess.run(["gh", *args], check=True, capture_output=True,
+                          text=True).stdout
+
+
+def gh_lines(*args):
+    return [json.loads(line) for line in gh(*args).splitlines() if line]
+
+
+class RoleCache:
+    def __init__(self, repo):
+        self.repo, self.cache = repo, {}
+
+    def __call__(self, login):
+        if login not in self.cache:
+            try:
+                self.cache[login] = gh(
+                    "api", f"repos/{self.repo}/collaborators/{login}/permission",
+                    "--jq", ".role_name").strip()
+            except subprocess.CalledProcessError:
+                self.cache[login] = "none"
+        return self.cache[login]
+
+
+def fetch_open_issues(repo):
+    return json.loads(gh("issue", "list", "--repo", repo, "--state", "open",
+                         "--limit", "1000", "--json",
+                         "number,createdAt,labels"))
+
+
+def fetch_setters(repo, issue, role_of):
+    names = {label["name"] for label in issue["labels"]} & STATE_LABELS
+    if not names:
+        return {}
+    events = gh_lines("api", "--paginate",
+                      f"repos/{repo}/issues/{issue['number']}/timeline",
+                      "--jq", ".[]")
+    return setters_from_timeline(events, names, role_of)
+
+
+def act(repo, workflow, number, decision, labels):
+    n = str(number)
+    if decision.action == QUEUE:
+        gh("issue", "edit", n, "--repo", repo, "--add-label", INTAKE_LABEL)
+    if decision.action in RUNS:
+        gh("workflow", "run", workflow, "--repo", repo, "-f", f"issue={n}")
+    if decision.action == FLAG:
+        edit = ["issue", "edit", n, "--repo", repo, "--add-label", HUMAN_LABEL]
+        if INTAKE_LABEL in labels:
+            edit += ["--remove-label", INTAKE_LABEL]
+        gh(*edit)
+        gh("issue", "comment", n, "--repo", repo,
+           "--body", flag_comment(decision.reason))
+
+
+def summarize(rows, dry_run, errors):
+    acted = [(n, d) for n, d in rows if d.action != SKIP]
+    skipped = {}
+    for _, d in rows:
+        if d.action == SKIP:
+            skipped[d.reason] = skipped.get(d.reason, 0) + 1
+    lines = ["## Reconciler" + (" (dry run, nothing changed)" if dry_run else ""),
+             ""]
+    if acted:
+        lines += ["| Issue | Action | Reason |", "|---|---|---|"]
+        lines += [f"| #{n} | {d.action} | {d.reason} |" for n, d in acted]
+    else:
+        lines.append("Nothing due.")
+    if skipped:
+        lines += ["", "Skipped:", ""]
+        lines += [f"- {count}: {reason}" for reason, count in
+                  sorted(skipped.items())]
+    if errors:
+        lines += ["", "Errors:", ""]
+        lines += [f"- #{n}: {msg}" for n, msg in errors]
+    return "\n".join(lines) + "\n"
+
+
+def sweep(args, now=None):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    cfg = Config(since=parse_time(args.since + "T00:00:00Z"),
+                 grace=dt.timedelta(minutes=args.grace_minutes),
+                 stuck_after=dt.timedelta(hours=args.stuck_hours))
+    role_of = RoleCache(args.repo)
+    issues = {i["number"]: i for i in fetch_open_issues(args.repo)}
+    decisions, errors = [], []
+    for number, issue in issues.items():
+        try:
+            setters = fetch_setters(args.repo, issue, role_of)
+            decisions.append((number, decide(issue, setters, now, cfg)))
+        except subprocess.CalledProcessError as e:
+            errors.append((number, f"could not read the issue ({e.returncode})"))
+    rows = apply_cap(decisions, args.max_dispatch)
+    if not args.dry_run:
+        for number, d in rows:
+            if d.action == SKIP:
+                continue
+            labels = {label["name"] for label in issues[number]["labels"]}
+            try:
+                act(args.repo, args.planner_workflow, number, d, labels)
+            except subprocess.CalledProcessError as e:
+                errors.append((number, f"{d.action} failed ({e.returncode})"))
+    report = summarize(rows, args.dry_run, errors)
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as f:
+            f.write(report)
+    sys.stdout.write(report)
+    return 1 if errors else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("sweep")
+    s.add_argument("--repo", required=True)
+    s.add_argument("--planner-workflow", required=True)
+    s.add_argument("--since", required=True, help="YYYY-MM-DD")
+    s.add_argument("--max-dispatch", type=int, default=5)
+    s.add_argument("--grace-minutes", type=int, default=30)
+    s.add_argument("--stuck-hours", type=int, default=6)
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--summary", help="file to append the report to")
+    args = parser.parse_args(argv)
+    if args.max_dispatch < 0:
+        parser.error("--max-dispatch must be 0 or more")
+    return sweep(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

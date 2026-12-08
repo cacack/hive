@@ -74,7 +74,53 @@ Pin a full commit SHA, with the tag in a comment. Dependabot's
 The permissions here are a ceiling. Inside hive, only the act job gets
 `issues: write`; the job that runs the AI gets read-only access.
 
-## 4. Optional: add an overlay
+## 4. Add the reconciler
+
+Events get missed during GitHub outages. The reconciler sweeps open issues
+on a schedule, starts the Planner where an event was missed, and flags
+issues that are stuck or carry a state label set by someone without triage
+access ([design](docs/architecture/reconciler.md)). It runs no AI.
+
+`.github/workflows/hive-reconciler.yml`:
+
+```yaml
+name: Hive Reconciler
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Report only
+        type: boolean
+        default: true
+      since:
+        description: Backfill from this date (YYYY-MM-DD)
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  reconciler:
+    uses: cacack/hive/.github/workflows/reconciler.yml@<commit-sha> # v0.2.0
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    with:
+      planner-workflow: hive-planner.yml
+      since: ${{ inputs.since || '<adoption date>' }}
+      dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+```
+
+Run it by hand first; the dispatch form defaults to a dry run, whose job
+summary lists what it would do. The schedule runs for real. To backfill
+older issues, dispatch it with an earlier `since`; `max-dispatch`
+(default 5) still caps each sweep.
+
+## 5. Optional: add an overlay
 
 `.github/hive/planner.md` adds repository-specific guidance on top of the
 Planner's charter: which labels matter, what counts as evidence, links
@@ -91,7 +137,7 @@ between areas and directories. It can't loosen the charter's floor.
 The overlay is read from the default branch, so changes go through your
 normal review.
 
-## 5. Try it
+## 6. Try it
 
 Open a test issue. Within a few minutes it should get a Planner comment
 and the `triaged` label. Or run it on an existing issue:

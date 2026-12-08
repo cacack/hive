@@ -1,6 +1,6 @@
 # Reconciler
 
-Status: design, for v0.2. Implements the sweep in
+Status: v0.2. Implements the sweep in
 [0005](../decisions/0005-level-triggered.md).
 
 Events start roles, but GitHub drops events during outages, and a run can
