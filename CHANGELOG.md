@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/cacack/hive/compare/v0.2.0...v0.2.1) (2026-12-08)
+
+
+### Features
+
+* print a run record from every Planner run and sweep ([f7e0bbe](https://github.com/cacack/hive/commit/f7e0bbe8fd52f6ca388fc3abd285bba8104d1ff6))
+
 ## [0.2.0](https://github.com/cacack/hive/compare/v0.1.1...v0.2.0) (2026-12-08)
 
 
