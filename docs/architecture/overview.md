@@ -19,7 +19,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 
 | Label | Meaning | Set by |
 |---|---|---|
-| `needs-triage` | Waiting for the Planner | A maintainer (retry) |
+| `needs-triage` | Waiting for the Planner | A maintainer (retry), or the reconciler |
 | `triaged` | Planner proposal posted | Planner act job |
 | `ready` | Approved for building | A maintainer only |
 | `in-progress`, `in-review`, `released` | Reserved for later roles | Later act jobs |
@@ -30,12 +30,14 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 
 | From | To | Who may move it | Checked |
 |---|---|---|---|
+| (none) | `needs-triage` | The reconciler, for an issue whose event was missed | v0.2 |
 | (none) or `needs-triage` | `triaged` | Planner act job | v0.1 |
 | `triaged` | `ready` | A maintainer (write access, not a bot) | planned |
 | `ready` | `in-progress` | Builder act job, after checking who set `ready` | planned |
 | `in-progress` | `in-review` | Builder act job, when it opens a pull request | planned |
 | `in-review` | `released` | Release act job | planned |
 | any | `needs-human` | Any act job, or the reconciler | v0.1 |
+| `needs-triage` | `needs-human` | The reconciler, when the Planner hasn't finished in time | v0.2 |
 | `needs-human` | `needs-triage` | A maintainer (retry) | v0.1 |
 
 An issue holds one state label at a time. If it holds conflicting ones,
@@ -49,7 +51,7 @@ Labels are the state; an event only says "look now"
 issue and is idempotent, so a duplicate run does nothing. A scheduled
 reconciler (v0.2, a script, no AI) sweeps open issues, dispatches roles
 whose work is due, and flags stuck or invalid issues, so a missed event
-only delays work.
+only delays work. The design is in [reconciler.md](reconciler.md).
 
 Events caused by `GITHUB_TOKEN` don't start other workflows, so the
 Planner's labels never re-trigger it. From the Builder onward, act jobs use
