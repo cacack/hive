@@ -7,7 +7,8 @@ acting. Remove it to allow runs again.
 
 ## Stop the hive on a whole repository
 
-Disable the caller workflow (`gh workflow disable hive-planner.yml`), or
+Disable the caller workflows (`gh workflow disable hive-planner.yml`, and
+`hive-reconciler.yml` so it stops dispatching), or
 remove the repository from the federation rule's list in the Claude
 Console, which stops every think job for that repository. Disabling the
 rule stops the hive everywhere.
@@ -25,8 +26,23 @@ comment says why and links the run.
   retrying.
 - **"the think job did not succeed"**: open the run. Authentication
   failures show their reason in the Console's authentication history.
+- **Reconciler: "waiting for the Planner since …"**: the issue sat in
+  `needs-triage` past `stuck-after` while the sweep kept dispatching. Look
+  at the Planner runs for that issue; usually they failed before the act
+  job could report, or never started (an outage, a disabled workflow).
+- **Reconciler: "state label … set by someone without triage access"**:
+  check the issue's history for who added it. An issue template listing a
+  state label is the usual cause; fix the template.
+- **Reconciler: "conflicting state labels"**: decide which state is right
+  and remove the others.
 
 To retry: remove `needs-human`, add `needs-triage`.
+
+## See what the reconciler did
+
+Each sweep's job summary lists every issue it acted on, the action and the
+reason, and counts of skipped issues by reason. To preview a sweep, dispatch
+the caller with `dry-run` on.
 
 ## Read what the model actually did
 

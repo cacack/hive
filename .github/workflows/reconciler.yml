@@ -1,0 +1,84 @@
+name: Reconciler
+
+# A scheduled sweep that restarts work events missed: it reads every open
+# issue's labels, dispatches the Planner where it is due, and flags stuck or
+# invalid issues for a person. One job, no AI. See
+# docs/architecture/reconciler.md.
+
+on:
+  workflow_call:
+    inputs:
+      planner-workflow:
+        description: The caller's Planner workflow file, e.g. hive-planner.yml.
+        type: string
+        required: true
+      since:
+        description: Adoption date (YYYY-MM-DD). Issues created earlier are left alone.
+        type: string
+        required: true
+      max-dispatch:
+        description: Planner runs started per sweep, at most.
+        type: number
+        required: false
+        default: 5
+      grace-minutes:
+        description: How long a new issue waits for its own event first.
+        type: number
+        required: false
+        default: 30
+      stuck-hours:
+        description: How long an issue may wait in needs-triage before a person is asked.
+        type: number
+        required: false
+        default: 6
+      dry-run:
+        description: Report what the sweep would do, and change nothing.
+        type: boolean
+        required: false
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: hive-reconciler-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # needs-triage, needs-human, flag comments
+      actions: write # dispatch the caller's Planner workflow
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PLANNER_WORKFLOW: ${{ inputs.planner-workflow }}
+          SINCE: ${{ inputs.since }}
+          MAX_DISPATCH: ${{ inputs.max-dispatch }}
+          GRACE_MINUTES: ${{ inputs.grace-minutes }}
+          STUCK_HOURS: ${{ inputs.stuck-hours }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          args=(sweep --repo "$REPO" --planner-workflow "$PLANNER_WORKFLOW"
+                --since "$SINCE" --max-dispatch "$MAX_DISPATCH"
+                --grace-minutes "$GRACE_MINUTES" --stuck-hours "$STUCK_HOURS"
+                --summary "$GITHUB_STEP_SUMMARY")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python3 .hive/scripts/hive_reconcile.py "${args[@]}"

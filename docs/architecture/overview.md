@@ -49,7 +49,7 @@ An issue holds one state label at a time. If it holds conflicting ones,
 Labels are the state; an event only says "look now"
 ([0005](../decisions/0005-level-triggered.md)). Each role re-reads the
 issue and is idempotent, so a duplicate run does nothing. A scheduled
-reconciler (v0.2, a script, no AI) sweeps open issues, dispatches roles
+reconciler (a script, no AI) sweeps open issues, dispatches roles
 whose work is due, and flags stuck or invalid issues, so a missed event
 only delays work. The design is in [reconciler.md](reconciler.md).
 
