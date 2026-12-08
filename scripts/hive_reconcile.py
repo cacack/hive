@@ -18,7 +18,7 @@ import sys
 from typing import NamedTuple
 
 from hive_planner import (HUMAN_LABEL, INTAKE_LABEL, STATE_LABELS, STOP_LABEL,
-                          VERSION)
+                          VERSION, emit_record)
 
 MARKER = f"<!-- hive:reconciler v{VERSION} -->"
 ACTIONS_BOT = "github-actions[bot]"
@@ -221,12 +221,23 @@ def summarize(rows, dry_run, errors):
         lines.append("Nothing due.")
     if skipped:
         lines += ["", "Skipped:", ""]
-        lines += [f"- {count}: {reason}" for reason, count in
+        lines += [f"- {reason}: {count}" for reason, count in
                   sorted(skipped.items())]
     if errors:
         lines += ["", "Errors:", ""]
         lines += [f"- #{n}: {msg}" for n, msg in errors]
     return "\n".join(lines) + "\n"
+
+
+def sweep_record(rows, errors, args):
+    """Every decision, skips included: the part no other log keeps."""
+    return {"role": "reconciler", "dry_run": args.dry_run,
+            "config": {"since": args.since, "max_dispatch": args.max_dispatch,
+                       "grace_minutes": args.grace_minutes,
+                       "stuck_hours": args.stuck_hours},
+            "decisions": [{"issue": n, "action": d.action, "reason": d.reason}
+                          for n, d in rows],
+            "errors": [{"issue": n, "error": msg} for n, msg in errors]}
 
 
 def sweep(args, now=None):
@@ -258,6 +269,7 @@ def sweep(args, now=None):
         with open(args.summary, "a", encoding="utf-8") as f:
             f.write(report)
     sys.stdout.write(report)
+    emit_record("run", args.repo, sweep_record(rows, errors, args), now=now)
     return 1 if errors else 0
 
 

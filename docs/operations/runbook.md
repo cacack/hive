@@ -42,7 +42,9 @@ To retry: remove `needs-human`, add `needs-triage`.
 
 Each sweep's job summary lists every issue it acted on, the action and the
 reason, and counts of skipped issues by reason. To preview a sweep, dispatch
-the caller with `dry-run` on.
+the caller with `dry-run` on. The `hive-record:` line at the end of the log
+has every decision, skips included, as JSON
+([run records](../architecture/overview.md#run-records)).
 
 ## Read what the model actually did
 
