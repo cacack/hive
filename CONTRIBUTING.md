@@ -52,6 +52,10 @@ licensed the same way.
 Conventional commits (`feat:`, `fix:`, `docs:`, `ci:`, `test:`). Changes go
 through pull requests with passing CI.
 
+Pull request titles are plain sentences, not conventional commits. A merge
+commit's message is the pull request title, and Release Please would list a
+conventional title in the changelog a second time.
+
 ## Releases
 
 Callers pin a commit SHA with the version tag in a comment. Releases are
