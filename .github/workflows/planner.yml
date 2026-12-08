@@ -91,6 +91,7 @@ jobs:
       id-token: write # Workload identity federation to the Claude API
     outputs:
       proposal: ${{ steps.claude.outputs.structured_output }}
+      usage: ${{ steps.usage.outputs.json }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -154,6 +155,19 @@ jobs:
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'
 
+      # Numbers only, for the act job's record. The execution file also holds
+      # the transcript, which never leaves this job.
+      - name: Read usage
+        id: usage
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true # a record must never change the run's outcome
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          usage=$(jq -c '[.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}' "$EXECUTION_FILE")
+          echo "json=$usage" >> "$GITHUB_OUTPUT"
+
   act:
     needs: [gate, think]
     if: always() && needs.gate.outputs.proceed == 'true'
@@ -195,7 +209,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           ISSUE: ${{ inputs.issue-number }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .hive/scripts/hive_planner.py apply --repo "$REPO" --issue "$ISSUE" \
-            --run-url "$RUN_URL" --plan "$RUNNER_TEMP/plan.json"
+            --run-url "$RUN_URL" --plan "$RUNNER_TEMP/plan.json" --think-result "$THINK_RESULT"

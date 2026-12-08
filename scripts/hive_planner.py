@@ -9,10 +9,13 @@
            render the comment. Writes a plan: skip, apply, or reject.
   apply    Carry out a plan with gh. A rejection flags the issue for a human.
 
+Each run also prints one record line (see emit_record) for later analysis.
+
 Everything the proposal contains is untrusted. Stdlib only.
 """
 
 import argparse
+import datetime as dt
 import json
 import os
 import re
@@ -31,6 +34,14 @@ STOP_LABEL = "agent-stop"
 DONE_LABEL = "triaged"
 INTAKE_LABEL = "needs-triage"
 HUMAN_LABEL = "needs-human"
+
+# A record is one log line: this prefix, then a JSON object. Logs expire, so
+# a harvester copies records out; it must read them only from hive's own jobs
+# (the Planner's gate and act, the reconciler's sweep) and still treat them as
+# untrusted. Bump RECORD_SCHEMA when a field changes meaning.
+RECORD_PREFIX = "hive-record: "
+RECORD_SCHEMA = 1
+USAGE_FIELDS = ("cost_usd", "turns", "duration_ms")
 
 MAX_LABELS = 10
 MAX_ITEMS = {"acceptance_criteria": 10, "duplicates": 5, "questions": 5}
@@ -231,6 +242,51 @@ def gh(*args):
     subprocess.run(["gh", *args], check=True)
 
 
+def run_number(env, key):
+    value = env.get(key, "")
+    return int(value) if value.isdigit() else None
+
+
+def emit_record(kind, repo, fields, env=None, now=None, out=None):
+    """Print one record line: what this run decided, as JSON."""
+    env = os.environ if env is None else env
+    now = now or dt.datetime.now(dt.timezone.utc)
+    record = {"schema": RECORD_SCHEMA, "kind": kind, "hive": VERSION,
+              "repo": repo, "run_id": run_number(env, "GITHUB_RUN_ID"),
+              "run_attempt": run_number(env, "GITHUB_RUN_ATTEMPT"),
+              "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **fields}
+    (out or sys.stdout).write(
+        RECORD_PREFIX + json.dumps(record, sort_keys=True) + "\n")
+
+
+def parse_usage(raw):
+    """Keep only numeric usage fields from the think job's output."""
+    try:
+        usage = json.loads(raw or "")
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(usage, dict):
+        return None
+    clean = {k: usage[k] for k in USAGE_FIELDS
+             if isinstance(usage.get(k), (int, float))
+             and not isinstance(usage.get(k), bool)}
+    return clean or None
+
+
+def plan_record(plan, issue, stage, think_result=None, usage=None):
+    fields = {"role": "planner", "stage": stage, "issue": issue,
+              "action": plan["action"]}
+    if plan["action"] == "apply":
+        fields["labels"] = plan["add_labels"]
+    else:
+        fields["reason"] = plan["reason"]
+    if think_result is not None:
+        fields["think_result"] = think_result
+    if usage is not None:
+        fields["usage"] = usage
+    return fields
+
+
 def apply_plan(plan, repo, number, run_url):
     action = plan["action"]
     if action == "skip":
@@ -275,11 +331,19 @@ def main(argv=None):
     act.add_argument("--issue", type=int, required=True)
     act.add_argument("--run-url", required=True)
     act.add_argument("--plan", required=True)
+    act.add_argument("--think-result", default=None,
+                     help="result of the think job, for the record")
+    act.add_argument("--usage-env", default="THINK_USAGE",
+                     help="environment variable holding the think job's usage")
     args = parser.parse_args(argv)
 
     if args.command == "apply":
         with open(args.plan) as f:
-            apply_plan(json.load(f), args.repo, args.issue, args.run_url)
+            plan = json.load(f)
+        apply_plan(plan, args.repo, args.issue, args.run_url)
+        emit_record("run", args.repo, plan_record(
+            plan, args.issue, "act", args.think_result,
+            parse_usage(os.environ.get(args.usage_env))))
         return 0
 
     issue = fetch_issue(args.repo, args.issue)
@@ -290,6 +354,8 @@ def main(argv=None):
         why = gate(issue)
         if why:
             print(f"skip: {why}")
+            emit_record("run", args.repo, plan_record(
+                {"action": "skip", "reason": why}, args.issue, "gate"))
             return 3
         with open(args.out, "w") as f:
             json.dump(build_context(issue, labels, open_issues), f, indent=2)

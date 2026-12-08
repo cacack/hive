@@ -88,6 +88,22 @@ The reusable workflow checks out hive at its own commit
 `--plugin-dir`, so one pinned SHA fixes the workflow, charter, schema and
 validator together.
 
+## Run records
+
+Every Planner run (gate skip or act) and every reconciler sweep prints one
+line to its job log: `hive-record: ` followed by a JSON object. It holds what
+the run decided and why, including the reconciler's skips and the think
+job's cost, turns and duration; never issue text or the model's transcript.
+Labels and comments already live on the issue; records keep the rest, which
+Actions deletes with the logs (at most 90 days for public repositories).
+
+Common fields: `schema` (now 1), `kind` (`run`), `role`, `hive` (version),
+`repo`, `run_id`, `run_attempt`, `at`. A harvester that copies records out
+reads them only from hive's own jobs (the Planner's `gate` and `act`, the
+reconciler's `sweep`), and treats them as untrusted data like any other
+input. Nothing in the hive reads a record back to decide anything: labels
+stay the only state.
+
 ## Trust boundaries
 
 | Input | Treated as |

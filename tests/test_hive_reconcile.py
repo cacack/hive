@@ -191,5 +191,27 @@ class CapTest(unittest.TestCase):
         self.assertEqual(capped[4].action, hr.SKIP)
 
 
+class RecordTest(unittest.TestCase):
+    def test_sweep_record_keeps_every_decision(self):
+        args = hr.argparse.Namespace(since="2026-12-07", max_dispatch=5,
+                                     grace_minutes=30, stuck_hours=6,
+                                     dry_run=True)
+        rows = [(3, hr.Decision(hr.SKIP, "has triaged; nothing due")),
+                (4, hr.Decision(hr.QUEUE, "no state label"))]
+        record = hr.sweep_record(rows, [(5, "could not read the issue (1)")],
+                                 args)
+        self.assertTrue(record["dry_run"])
+        self.assertEqual(record["config"]["since"], "2026-12-07")
+        self.assertEqual([d["issue"] for d in record["decisions"]], [3, 4])
+        self.assertEqual(record["decisions"][0]["action"], hr.SKIP)
+        self.assertEqual(record["errors"],
+                         [{"issue": 5, "error": "could not read the issue (1)"}])
+
+    def test_summary_counts_after_reason(self):
+        rows = [(3, hr.Decision(hr.SKIP, "has triaged; nothing due"))]
+        self.assertIn("- has triaged; nothing due: 1",
+                      hr.summarize(rows, True, []))
+
+
 if __name__ == "__main__":
     unittest.main()

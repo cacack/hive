@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
+import datetime as dt
+import io
 import json
 import pathlib
 import sys
@@ -150,6 +152,64 @@ class Context(unittest.TestCase):
         self.assertEqual([i["number"] for i in ctx["open_issues"]], [3])
         self.assertNotIn("author_association", ctx["issue"])
         json.dumps(ctx)
+
+
+class Record(unittest.TestCase):
+    ENV = {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2"}
+    NOW = dt.datetime(2026, 12, 8, 12, 0, tzinfo=dt.timezone.utc)
+
+    def emit(self, fields):
+        out = io.StringIO()
+        hp.emit_record("run", "o/r", fields, env=self.ENV, now=self.NOW,
+                       out=out)
+        return out.getvalue()
+
+    def test_one_prefixed_json_line(self):
+        line = self.emit({"reason": "a\nhive-record: {}"})
+        self.assertEqual(line.count("\n"), 1)
+        self.assertTrue(line.startswith(hp.RECORD_PREFIX))
+        record = json.loads(line[len(hp.RECORD_PREFIX):])
+        self.assertEqual(record["schema"], hp.RECORD_SCHEMA)
+        self.assertEqual(record["hive"], hp.VERSION)
+        self.assertEqual(record["run_id"], 42)
+        self.assertEqual(record["run_attempt"], 2)
+        self.assertEqual(record["at"], "2026-12-08T12:00:00Z")
+        self.assertEqual(record["reason"], "a\nhive-record: {}")
+
+    def test_missing_run_id_is_null(self):
+        out = io.StringIO()
+        hp.emit_record("run", "o/r", {}, env={}, now=self.NOW, out=out)
+        record = json.loads(out.getvalue()[len(hp.RECORD_PREFIX):])
+        self.assertIsNone(record["run_id"])
+
+    def test_apply_records_labels_and_usage(self):
+        fields = hp.plan_record(plan(proposal()), 7, "act", "success",
+                                {"cost_usd": 0.03, "turns": 4})
+        self.assertEqual(fields["action"], "apply")
+        self.assertEqual(fields["labels"], ["type:bug", "triaged"])
+        self.assertEqual(fields["usage"], {"cost_usd": 0.03, "turns": 4})
+        self.assertNotIn("comment", fields)
+
+    def test_reject_records_reason(self):
+        fields = hp.plan_record(plan("nope"), 7, "act", "success")
+        self.assertEqual(fields["action"], "reject")
+        self.assertIn("reason", fields)
+        self.assertNotIn("usage", fields)
+
+
+class Usage(unittest.TestCase):
+    def test_keeps_numbers_only(self):
+        raw = json.dumps({"cost_usd": 0.03, "turns": 4, "duration_ms": None,
+                          "note": "x", "transcript": ["..."]})
+        self.assertEqual(hp.parse_usage(raw), {"cost_usd": 0.03, "turns": 4})
+
+    def test_rejects_bools_and_strings(self):
+        raw = json.dumps({"cost_usd": "0.03", "turns": True})
+        self.assertIsNone(hp.parse_usage(raw))
+
+    def test_bad_or_missing_input(self):
+        for raw in (None, "", "not json", "[1]", "null"):
+            self.assertIsNone(hp.parse_usage(raw))
 
 
 if __name__ == "__main__":
