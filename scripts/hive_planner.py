@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 
-VERSION = "0.2.0"  # x-release-please-version
+VERSION = "0.2.1"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
 
 # Labels the hive manages itself. The Planner may never propose them.
