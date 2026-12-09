@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/cacack/hive/compare/v0.2.1...v0.2.2) (2026-12-09)
+
+
+### Features
+
+* pre-screen issues and rate-limit new ones before any AI runs ([a2149cb](https://github.com/cacack/hive/commit/a2149cbcdf6bc961be468747f4e2d0dfb06e214c))
+
 ## [0.2.1](https://github.com/cacack/hive/compare/v0.2.0...v0.2.1) (2026-12-08)
 
 
