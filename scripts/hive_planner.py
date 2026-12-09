@@ -205,9 +205,12 @@ def render(clean, run_url):
     if clean["questions"]:
         lines += ["", "**Questions for the author**"]
         lines += [f"- {q}" for q in clean["questions"]]
-    applied = ", ".join(f"`{l}`" for l in clean["labels"]) or "none"
-    lines += ["", f"Labels applied: {applied}. Remove any that don't fit.",
-              "", f"<sub>[Workflow run]({run_url})</sub>"]
+    if clean["labels"]:
+        added = ", ".join(f"`{l}`" for l in clean["labels"])
+        lines += ["", f"Labels added: {added}. Remove any that don't fit."]
+    else:
+        lines += ["", "No labels added."]
+    lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
     return "\n".join(lines) + "\n"
 
 
@@ -230,7 +233,10 @@ def make_plan(proposal, issue, labels, open_issues, run_url,
         clean = validate(proposal, issue, labels, open_issues)
     except Rejected as err:
         return {"action": "reject", "reason": str(err)}
-    remove = [INTAKE_LABEL] if INTAKE_LABEL in label_names(issue) else []
+    present = label_names(issue)
+    # Only what this run adds, so the comment doesn't claim existing labels.
+    clean["labels"] = [l for l in clean["labels"] if l not in present]
+    remove = [INTAKE_LABEL] if INTAKE_LABEL in present else []
     return {"action": "apply", "add_labels": clean["labels"] + [DONE_LABEL],
             "remove_labels": remove, "comment": render(clean, run_url)}
 
