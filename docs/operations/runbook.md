@@ -24,6 +24,12 @@ comment says why and links the run.
 - **"… contains a link / @-mention / HTML"**: the proposal broke the
   plain-text floor. Read the issue for an injection attempt before
   retrying.
+- **"Pre-screen held this issue"**: the comment lists the checks that
+  fired. Read the issue as data, then either release it (below), close it,
+  or label it `spam` so the author's next issues are held too. Hidden
+  characters, HTML comments or imitation of hive's comments deserve a
+  careful read for an injection attempt. See
+  [pre-screen](../architecture/pre-screen.md).
 - **"the think job did not succeed"**: open the run. Authentication
   failures show their reason in the Console's authentication history.
 - **Reconciler: "waiting for the Planner since …"**: the issue sat in
@@ -36,7 +42,14 @@ comment says why and links the run.
 - **Reconciler: "conflicting state labels"**: decide which state is right
   and remove the others.
 
-To retry: remove `needs-human`, add `needs-triage`.
+To retry or release: remove `needs-human`, add `needs-triage`. Added by
+a person with triage access, that also skips the pre-screen for the run.
+
+## A new issue got no Planner run
+
+If more than `max-new-issues-per-hour` issues opened within an hour, the
+later ones were deferred: the gate log says so. The reconciler starts
+them after its grace period, `max-dispatch` per sweep.
 
 ## See what the reconciler did
 

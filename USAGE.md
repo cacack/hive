@@ -21,6 +21,7 @@ gh label create needs-triage --repo OWNER/REPO --color FBCA04 --description "Wai
 gh label create triaged      --repo OWNER/REPO --color 0E8A16 --description "Planner proposal posted"
 gh label create needs-human  --repo OWNER/REPO --color D93F0B --description "A hive run needs a maintainer"
 gh label create agent-stop   --repo OWNER/REPO --color 000000 --description "Hive roles take no action here"
+gh label create spam         --repo OWNER/REPO --color 000000 --description "The pre-screen holds this author's later issues"
 ```
 
 `ready`, `in-progress`, `in-review` and `released` are reserved for later
@@ -70,6 +71,11 @@ jobs:
 
 Pin a full commit SHA, with the tag in a comment. Dependabot's
 `github-actions` ecosystem keeps the pin current.
+
+The pre-screen runs in the gate on every issue
+([pre-screen](docs/architecture/pre-screen.md)). To change how many newly
+opened issues run per hour (default 6; later ones wait for the
+reconciler), add `max-new-issues-per-hour` under `with:`.
 
 The permissions here are a ceiling. Inside hive, only the act job gets
 `issues: write`; the job that runs the AI gets read-only access.

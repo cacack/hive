@@ -74,8 +74,8 @@ No single limit is trusted to hold alone. From outermost in:
 | Layer | Bounds | Status |
 |---|---|---|
 | Workspace spend limit | Total model cost, whatever goes wrong | v0.1 |
-| Pre-screen ([0008](../decisions/0008-pre-screen.md)) | Spends nothing on issues that look abusive | planned |
-| Event-path rate limit | Planner runs per repository per hour from `issues` events, so a flood of new issues queues instead of running | planned, with the pre-screen |
+| [Pre-screen](pre-screen.md) | Spends nothing on issues that look abusive | v0.2 |
+| Event-path rate limit | Planner runs per repository per hour from newly opened issues, so a flood queues instead of running | v0.2 |
 | `max-dispatch` | Runs the reconciler starts per sweep | v0.2 |
 | `stuck-after` | Retries per issue before a person is asked | v0.2 |
 | Concurrency group | One Planner run per issue at a time | v0.1 |

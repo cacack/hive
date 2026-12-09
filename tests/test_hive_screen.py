@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Chris Clonch
+import datetime as dt
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+
+import hive_reconcile as hr  # noqa: E402
+import hive_screen as hs  # noqa: E402
+
+CREATED = dt.datetime(2026, 12, 8, 12, 0, tzinfo=dt.timezone.utc)
+ISSUE = {"number": 7, "created_at": "2026-12-08T12:00:00Z"}
+OLD_ACCOUNT = {"created_at": "2020-01-01T00:00:00Z", "association": "NONE"}
+
+
+def before(**kw):
+    return CREATED - dt.timedelta(**kw)
+
+
+def screen(texts=(("body", "A plain bug report.", False),),
+           author=OLD_ACCOUNT, trusted=False, author_issues=(), spam=(),
+           rank=None, limit=None):
+    return hs.screen(ISSUE, list(texts), author, trusted,
+                     list(author_issues) or [CREATED], list(spam), rank, limit)
+
+
+class ContentTest(unittest.TestCase):
+    def test_clean_issue_runs(self):
+        self.assertEqual(screen(), (hs.RUN, []))
+
+    def test_hidden_characters(self):
+        for ch in ("​", "‮", "⁦", "﻿", "\U000e0041",
+                   "\x07"):
+            verdict, fired = screen([("body", f"hi{ch}there", False)])
+            self.assertEqual(verdict, hs.HOLD, repr(ch))
+            self.assertIn("hidden or bidi", fired[0])
+
+    def test_emoji_and_newlines_pass(self):
+        self.assertEqual(screen([("body", "Thanks ❤️\n\tok\r\n",
+                                  False)])[0], hs.RUN)
+
+    def test_html_comment(self):
+        self.assertEqual(screen([("body", "<!-- hive:planner -->", False)])[0],
+                         hs.HOLD)
+
+    def test_imitates_hive_comment(self):
+        verdict, fired = screen([("comment 1", "**Planner proposal** ok",
+                                  False)])
+        self.assertEqual(verdict, hs.HOLD)
+        self.assertIn("comment 1 imitates", fired[0])
+
+    def test_oversized(self):
+        verdict, fired = screen([("body", "x" * (hs.MAX_CHARS + 1), False)])
+        self.assertEqual(verdict, hs.HOLD)
+        self.assertIn("longer than", fired[0])
+
+    def test_too_many_links(self):
+        text = " ".join(f"https://e.example/{i}" for i in range(hs.MAX_LINKS))
+        self.assertEqual(screen([("body", text, False)])[0], hs.RUN)
+        text += " http://e.example/x"
+        self.assertEqual(screen([("body", text, False)])[0], hs.HOLD)
+
+    def test_content_checks_apply_to_maintainers(self):
+        verdict, _ = screen([("body", "a​b", True)], trusted=True)
+        self.assertEqual(verdict, hs.HOLD)
+
+    def test_attachment_held_only_from_untrusted_writers(self):
+        text = "See https://github.com/user-attachments/files/1/sample.ged"
+        self.assertEqual(screen([("body", text, False)])[0], hs.HOLD)
+        self.assertEqual(screen([("body", text, True)], trusted=True)[0],
+                         hs.RUN)
+
+
+class AuthorTest(unittest.TestCase):
+    def test_new_account(self):
+        author = {"created_at": before(days=29).isoformat(),
+                  "association": "NONE"}
+        verdict, fired = screen(author=author)
+        self.assertEqual(verdict, hs.HOLD)
+        self.assertIn("newer than 30 days", fired[0])
+
+    def test_first_timer(self):
+        author = dict(OLD_ACCOUNT, association="FIRST_TIMER")
+        self.assertEqual(screen(author=author)[0], hs.HOLD)
+
+    def test_first_time_contributor_here_is_fine(self):
+        author = dict(OLD_ACCOUNT, association="FIRST_TIME_CONTRIBUTOR")
+        self.assertEqual(screen(author=author)[0], hs.RUN)
+
+    def test_spam_history(self):
+        self.assertEqual(screen(spam=[3])[0], hs.HOLD)
+
+    def test_author_burst(self):
+        times = [CREATED] + [before(hours=h) for h in (1, 2)]
+        self.assertEqual(screen(author_issues=times)[0], hs.RUN)
+        times.append(before(hours=3))
+        self.assertEqual(screen(author_issues=times)[0], hs.HOLD)
+
+    def test_burst_ignores_older_issues(self):
+        times = [CREATED] + [before(days=2, hours=h) for h in range(10)]
+        self.assertEqual(screen(author_issues=times)[0], hs.RUN)
+
+    def test_maintainers_skip_author_checks(self):
+        author = {"created_at": before(days=1).isoformat(),
+                  "association": "FIRST_TIMER"}
+        self.assertEqual(screen(author=author, trusted=True, spam=[3])[0],
+                         hs.RUN)
+
+
+class RateTest(unittest.TestCase):
+    def test_rank_counts_the_hour_up_to_the_issue(self):
+        recent = [(9, CREATED + dt.timedelta(minutes=5)), (7, CREATED),
+                  (6, before(minutes=10)), (5, before(minutes=50)),
+                  (4, before(hours=2))]
+        self.assertEqual(hs.rate_rank(7, CREATED, recent), 3)
+
+    def test_missing_issue_ranks_last(self):
+        recent = [(n, before(minutes=n)) for n in range(1, 4)]
+        self.assertEqual(hs.rate_rank(99, CREATED, recent), 4)
+
+    def test_defer_past_the_limit(self):
+        self.assertEqual(screen(rank=6, limit=6)[0], hs.RUN)
+        verdict, fired = screen(rank=7, limit=6)
+        self.assertEqual(verdict, hs.DEFER)
+        self.assertIn("reconciler", fired[0])
+
+    def test_rate_limit_applies_to_maintainers(self):
+        self.assertEqual(screen(trusted=True, rank=7, limit=6)[0], hs.DEFER)
+
+    def test_hold_wins_over_defer(self):
+        self.assertEqual(screen([("body", "a​b", False)], rank=50,
+                                limit=6)[0], hs.HOLD)
+
+    def test_no_rank_means_no_limit(self):
+        self.assertEqual(screen(rank=None, limit=6)[0], hs.RUN)
+
+
+class ReleaseTest(unittest.TestCase):
+    def setter(self, actor, trusted=True):
+        return hr.Setter(actor=actor, trusted=trusted, at=CREATED)
+
+    def test_maintainer_release(self):
+        self.assertTrue(hs.released_by_maintainer(self.setter("maintainer")))
+
+    def test_reconciler_is_not_a_release(self):
+        self.assertFalse(hs.released_by_maintainer(
+            self.setter(hr.ACTIONS_BOT)))
+
+    def test_other_bots_are_not_a_release(self):
+        self.assertFalse(hs.released_by_maintainer(
+            self.setter("some-app[bot]")))
+
+    def test_untrusted_or_unknown(self):
+        self.assertFalse(hs.released_by_maintainer(
+            self.setter("someone", trusted=False)))
+        self.assertFalse(hs.released_by_maintainer(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

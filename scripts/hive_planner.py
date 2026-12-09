@@ -212,11 +212,14 @@ def render(clean, run_url):
 
 
 def make_plan(proposal, issue, labels, open_issues, run_url,
-              think_result="success"):
-    """The act job's decision: skip, apply, or reject. Pure; no I/O."""
+              think_result="success", hold=None):
+    """The act job's decision: skip, hold, apply, or reject. Pure; no I/O.
+    `hold` is the pre-screen's reason, when it held the issue back."""
     why = gate(issue)
     if why:
         return {"action": "skip", "reason": why}
+    if hold:
+        return {"action": "hold", "reason": hold}
     if think_result != "success":
         return {"action": "reject",
                 "reason": f"the think job did not succeed ({think_result})"}
@@ -230,6 +233,14 @@ def make_plan(proposal, issue, labels, open_issues, run_url,
     remove = [INTAKE_LABEL] if INTAKE_LABEL in label_names(issue) else []
     return {"action": "apply", "add_labels": clean["labels"] + [DONE_LABEL],
             "remove_labels": remove, "comment": render(clean, run_url)}
+
+
+def hold_comment(reason, run_url):
+    return (f"{MARKER}\n**Pre-screen** held this issue before any AI read "
+            f"it: {reason}.\n\nThese checks are automatic and say nothing "
+            f"about the author. A maintainer will look; to run the Planner, "
+            f"remove `{HUMAN_LABEL}` and add `{INTAKE_LABEL}`.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
 def rejection_comment(reason, run_url):
@@ -300,9 +311,10 @@ def apply_plan(plan, repo, number, run_url):
             edit += ["--remove-label", ",".join(plan["remove_labels"])]
         gh(*edit)
         body = plan["comment"]
-    elif action == "reject":
+    elif action in ("reject", "hold"):
         gh("issue", "edit", issue, "--repo", repo, "--add-label", HUMAN_LABEL)
-        body = rejection_comment(plan["reason"], run_url)
+        render_comment = hold_comment if action == "hold" else rejection_comment
+        body = render_comment(plan["reason"], run_url)
     else:
         raise SystemExit(f"unknown plan action {action!r}")
     subprocess.run(["gh", "issue", "comment", issue, "--repo", repo,
@@ -325,6 +337,9 @@ def main(argv=None):
     plan.add_argument("--run-url", required=True)
     plan.add_argument("--think-result", default="success",
                       help="result of the think job (success, failure, ...)")
+    plan.add_argument("--hold-env", default="HOLD",
+                      help="environment variable holding the pre-screen's "
+                           "hold reason, if any")
     plan.add_argument("--out", required=True)
     act = sub.add_parser("apply")
     act.add_argument("--repo", required=True)
@@ -367,7 +382,7 @@ def main(argv=None):
     except json.JSONDecodeError:
         proposal = None
     result = make_plan(proposal, issue, labels, open_issues, args.run_url,
-                       args.think_result)
+                       args.think_result, os.environ.get(args.hold_env))
     with open(args.out, "w") as f:
         json.dump(result, f, indent=2)
     print(f"{result['action']}: {result.get('reason', 'ok')}")
