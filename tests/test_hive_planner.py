@@ -212,5 +212,28 @@ class Usage(unittest.TestCase):
             self.assertIsNone(hp.parse_usage(raw))
 
 
+class Hold(unittest.TestCase):
+    def test_hold_beats_proposal(self):
+        p = hp.make_plan(None, issue(), LABELS, OPEN, RUN_URL, "skipped",
+                         hold="body has an HTML comment")
+        self.assertEqual(p, {"action": "hold",
+                             "reason": "body has an HTML comment"})
+
+    def test_gate_still_wins(self):
+        p = hp.make_plan(None, issue(["agent-stop"]), LABELS, OPEN, RUN_URL,
+                         "skipped", hold="anything")
+        self.assertEqual(p["action"], "skip")
+
+    def test_empty_hold_is_no_hold(self):
+        p = hp.make_plan(proposal(), issue(), LABELS, OPEN, RUN_URL, hold="")
+        self.assertEqual(p["action"], "apply")
+
+    def test_hold_comment_says_how_to_release(self):
+        body = hp.hold_comment("body has an HTML comment", RUN_URL)
+        self.assertIn(hp.MARKER, body)
+        self.assertIn("body has an HTML comment", body)
+        self.assertIn("`needs-triage`", body)
+
+
 if __name__ == "__main__":
     unittest.main()

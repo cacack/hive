@@ -24,6 +24,7 @@ Early. One role is available, plus the reconciler that keeps it going:
 |---|---|---|
 | Planner | On a new issue: proposes labels, acceptance criteria, possible duplicates and questions | v0.1 |
 | Reconciler | On a schedule, no AI: restarts the Planner where an event was missed, flags stuck or invalid issues | v0.2 |
+| Pre-screen | Before the Planner's AI runs, no AI: holds issues with mechanical signs of abuse for a maintainer, and rate-limits new issues | v0.2 |
 
 Other roles are designed but not built. See
 [the architecture overview](docs/architecture/overview.md).

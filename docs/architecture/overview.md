@@ -23,7 +23,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `triaged` | Planner proposal posted | Planner act job |
 | `ready` | Approved for building | A maintainer only |
 | `in-progress`, `in-review`, `released` | Reserved for later roles | Later act jobs |
-| `needs-human` | A run was rejected or failed | Any act job |
+| `needs-human` | A run was held, rejected or failed | Any act job, or the reconciler |
 | `agent-stop` | Every role takes no action here | A maintainer only |
 
 ### Transitions
@@ -36,7 +36,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `ready` | `in-progress` | Builder act job, after checking who set `ready` | planned |
 | `in-progress` | `in-review` | Builder act job, when it opens a pull request | planned |
 | `in-review` | `released` | Release act job | planned |
-| any | `needs-human` | Any act job, or the reconciler | v0.1 |
+| any | `needs-human` | Any act job (including a pre-screen hold), or the reconciler | v0.1 |
 | `needs-triage` | `needs-human` | The reconciler, when the Planner hasn't finished in time | v0.2 |
 | `needs-human` | `needs-triage` | A maintainer (retry) | v0.1 |
 
@@ -67,7 +67,9 @@ event ─► gate ──► think ──► act ─► label / comment
 ```
 
 - **gate** fetches the issue fresh and stops if it's closed, already done,
-  or has `agent-stop`.
+  or has `agent-stop`. Then the [pre-screen](pre-screen.md) holds it for a
+  maintainer on mechanical signs of abuse, or defers it when too many
+  issues opened this hour.
 - **think** builds a context file with a script, then runs Claude Code with
   the role's charter. Its token can only read; its tools are Read, Glob and
   Grep; it returns JSON matching the role's schema.
@@ -90,7 +92,7 @@ validator together.
 
 ## Run records
 
-Every Planner run (gate skip or act) and every reconciler sweep prints one
+Every Planner run (gate skip or deferral, or act) and every reconciler sweep prints one
 line to its job log: `hive-record: ` followed by a JSON object. It holds what
 the run decided and why, including the reconciler's skips and the think
 job's cost, turns and duration; never issue text or the model's transcript.
@@ -122,4 +124,6 @@ Controls enforced outside the prompt:
 - Turn limit and job timeouts.
 - Workload identity federation: no stored Claude credential.
 - One concurrent run per issue.
+- The [pre-screen](pre-screen.md) and a rate limit on new issues, before
+  any token is spent.
 - Harden Runner on every job (audit mode in v0.1; see the runbook).

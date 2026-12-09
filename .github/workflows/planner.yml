@@ -2,7 +2,7 @@ name: Planner
 
 # Planner intake: one issue in, one validated proposal out.
 #
-#   gate   no AI, read-only token   is there anything to do?
+#   gate   no AI, read-only token   is there anything to do? pre-screen
 #   think  AI, read-only token      produce a structured proposal
 #   act    no AI, write token       validate the proposal, then apply or reject it
 #
@@ -28,6 +28,13 @@ on:
         description: Service account the federated token acts as (svac_...).
         type: string
         required: true
+      max-new-issues-per-hour:
+        description: >-
+          Newly opened issues the Planner runs on per hour; later ones wait
+          for the reconciler.
+        type: number
+        required: false
+        default: 6
       anthropic-workspace-id:
         description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
         type: string
@@ -48,7 +55,9 @@ jobs:
       contents: read
       issues: read
     outputs:
-      proceed: ${{ steps.check.outputs.proceed }}
+      # run, hold (a maintainer looks first), defer or skip.
+      verdict: ${{ steps.screen.outputs.verdict || 'skip' }}
+      reason: ${{ steps.screen.outputs.reason }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -80,9 +89,25 @@ jobs:
             *) exit "$status" ;;
           esac
 
+      # Holds or defers on mechanical signals only; never tells the model.
+      - name: Pre-screen
+        id: screen
+        if: steps.check.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue-number }}
+          EVENT: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          MAX_NEW: ${{ inputs.max-new-issues-per-hour }}
+        run: |
+          python3 .hive/scripts/hive_screen.py check --repo "$REPO" --issue "$ISSUE" \
+            --event "$EVENT" --action "$EVENT_ACTION" --max-new-per-hour "$MAX_NEW" \
+            --output "$GITHUB_OUTPUT"
+
   think:
     needs: gate
-    if: needs.gate.outputs.proceed == 'true'
+    if: needs.gate.outputs.verdict == 'run'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -170,7 +195,9 @@ jobs:
 
   act:
     needs: [gate, think]
-    if: always() && needs.gate.outputs.proceed == 'true'
+    if: >-
+      always() &&
+      (needs.gate.outputs.verdict == 'run' || needs.gate.outputs.verdict == 'hold')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -199,6 +226,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           PROPOSAL: ${{ needs.think.outputs.proposal }}
           THINK_RESULT: ${{ needs.think.result }}
+          HOLD: ${{ needs.gate.outputs.verdict == 'hold' && needs.gate.outputs.reason || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .hive/scripts/hive_planner.py plan --repo "$REPO" --issue "$ISSUE" \
