@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/cacack/hive/compare/v0.2.2...v0.2.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* list only the labels a Planner run adds ([0fe6a9d](https://github.com/cacack/hive/commit/0fe6a9d38643768cf53acf8f02547a0bdbcdfbcc))
+
 ## [0.2.2](https://github.com/cacack/hive/compare/v0.2.1...v0.2.2) (2026-12-09)
 
 
