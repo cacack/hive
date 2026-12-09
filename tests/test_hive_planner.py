@@ -82,6 +82,18 @@ class Apply(unittest.TestCase):
         result = plan(proposal(labels=["type:bug", "type:bug"]))
         self.assertEqual(result["add_labels"], ["type:bug", "triaged"])
 
+    def test_skips_labels_already_on_the_issue(self):
+        result = plan(proposal(labels=["type:bug", "area:parsing"]),
+                      issue(["type:bug"]))
+        self.assertEqual(result["add_labels"], ["area:parsing", "triaged"])
+        self.assertIn("Labels added: `area:parsing`.", result["comment"])
+        self.assertNotIn("`type:bug`", result["comment"])
+
+    def test_no_new_labels(self):
+        result = plan(proposal(), issue(["type:bug"]))
+        self.assertEqual(result["add_labels"], ["triaged"])
+        self.assertIn("No labels added.", result["comment"])
+
     def test_lists_duplicates(self):
         result = plan(proposal(duplicates=[{"number": 3, "reason": "same"}]))
         self.assertIn("- #3: same", result["comment"])
