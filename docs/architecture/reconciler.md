@@ -58,11 +58,21 @@ trigger the caller's `labeled` event; it dispatches explicitly instead.
 - **Grace period** (default 30 minutes) before an unlabeled issue counts
   as missed.
 - **`stuck-after`** (default 6 hours) before a queued issue is flagged
-  instead of retried. At an hourly schedule that is about five attempts.
+  instead of retried. If the schedule ran hourly that would be about five
+  attempts; see the next item.
 - **`since`** (required, a date): issues created before it are left
   alone. Set it to the day the repository adopted hive.
 - **Backfill** is the same sweep with an earlier `since`, run by hand, so
   `max-dispatch` caps it too.
+- **Schedules run late.** GitHub creates scheduled runs late under load,
+  and drops some. One consumer's hourly schedule has run as rarely as
+  every 12 hours, and a nightly job 8 to 13 hours late. The delay is in
+  GitHub's scheduler, before any runner is involved, so a self-hosted
+  runner wouldn't help. Nothing is lost: labels are the state, so a late
+  sweep only delays work. A stuck run may get one retry before
+  `stuck-after` flags it, not five. If a repository ever needs sweeps on
+  time, start the reconciler from an outside clock through
+  `workflow_dispatch`.
 
 The Planner's own gate stays the last word. Dispatching an issue that has
 just been planned costs one gate job and stops there.
