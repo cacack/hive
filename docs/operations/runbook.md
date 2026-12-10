@@ -51,6 +51,10 @@ If more than `max-new-issues-per-hour` issues opened within an hour, the
 later ones were deferred: the gate log says so. The reconciler starts
 them after its grace period, `max-dispatch` per sweep.
 
+Sweeps can run hours apart, because GitHub runs schedules late
+([limits](../architecture/reconciler.md#limits)). To sweep now, dispatch
+the caller's reconciler workflow with `dry-run` off.
+
 ## See what the reconciler did
 
 Each sweep's job summary lists every issue it acted on, the action and the
