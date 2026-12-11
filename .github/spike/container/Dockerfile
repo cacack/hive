@@ -10,6 +10,8 @@ WORKDIR /home/builder
 ARG CLAUDE_CODE_VERSION
 RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION"
 COPY --chown=builder mise /home/builder/.local/bin/mise
+# A named volume takes this directory's ownership on first mount.
+RUN mkdir -p /home/builder/.local/share/mise
 ENV PATH=/home/builder/.local/bin:/home/builder/.local/share/mise/shims:$PATH \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
