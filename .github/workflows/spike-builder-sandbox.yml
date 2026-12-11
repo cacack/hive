@@ -1,12 +1,11 @@
 name: Spike - Builder sandbox
 
-# Throwaway spike for decision 0011. Runs only on pushes to its own branch;
+# Throwaway spike for decision 0011. Runs only when dispatched by hand;
 # deleted before anything merges. Checks, on a real runner, whether the
 # Builder's think job can be walled in. Nothing here writes to any repository.
 
 on:
-  push:
-    branches: [spike/builder-sandbox]
+  workflow_dispatch:
 
 permissions: {}
 
