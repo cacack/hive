@@ -13,11 +13,14 @@
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": true,
     "filesystem": {
-      "denyRead": ["@RUNNER_TEMP@"]
+      "denyRead": [
+        "@RUNNER_TEMP@"
+      ]
     },
     "network": {
       "strictAllowlist": true,
       "allowedDomains": []
-    }
+    },
+    "enableWeakerNestedSandbox": true
   }
 }
