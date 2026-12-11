@@ -139,6 +139,17 @@ jobs:
             --tools Bash,Read
             --allowedTools Bash,Read
 
+      - name: Probe tool errors
+        if: always()
+        env:
+          EXEC_FILE: ${{ steps.probe.outputs.execution_file }}
+        run: |
+          [ -f "$EXEC_FILE" ] || exit 0
+          cp "$EXEC_FILE" "$RUNNER_TEMP/probe-exec.json"
+          # Tool calls (name + first 200 chars of input) and error results, truncated.
+          jq -r '.[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | "call \(.name): \(.input | tostring | .[0:200])"' "$EXEC_FILE"
+          jq -r '.[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result" and .is_error == true) | "error: \(.content | tostring | .[0:400])"' "$EXEC_FILE"
+
       - name: Probe results
         if: always()
         env:
@@ -183,6 +194,17 @@ jobs:
             --tools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill
             --allowedTools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill
 
+      - name: Build tool errors
+        if: always()
+        env:
+          EXEC_FILE: ${{ steps.build.outputs.execution_file }}
+        run: |
+          [ -f "$EXEC_FILE" ] || exit 0
+          cp "$EXEC_FILE" "$RUNNER_TEMP/build-exec.json"
+          # Tool calls (name + first 200 chars of input) and error results, truncated.
+          jq -r '.[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | "call \(.name): \(.input | tostring | .[0:200])"' "$EXEC_FILE"
+          jq -r '.[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result" and .is_error == true) | "error: \(.content | tostring | .[0:400])"' "$EXEC_FILE"
+
       - name: Write the patch (not the model)
         if: always()
         run: |
@@ -194,8 +216,8 @@ jobs:
       - name: Usage
         if: always()
         env:
-          PROBE_FILE: ${{ steps.probe.outputs.execution_file }}
-          BUILD_FILE: ${{ steps.build.outputs.execution_file }}
+          PROBE_FILE: ${{ runner.temp }}/probe-exec.json
+          BUILD_FILE: ${{ runner.temp }}/build-exec.json
         run: |
           for f in "$PROBE_FILE" "$BUILD_FILE"; do
             [ -f "$f" ] && jq -c '[.[] | select(.type == "result")] | last
