@@ -17,6 +17,9 @@ env:
   TARGET_REPO: cacack/mcp-server-zwave-js-ui
   TARGET_ISSUE: 45
   PLUGINS_SHA: d7fd62e17486228cf602835dc4b0c3df4f7cc8f9
+  # Variant: the sandbox alone. The env scrub's own namespace collides with
+  # the sandbox's ("nested userns is capability-restricted").
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0"
 
 jobs:
   spike:
