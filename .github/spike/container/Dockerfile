@@ -1,0 +1,17 @@
+# Spike image for the Builder's think job (decision 0011, container variant).
+FROM ubuntu:24.04
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git \
+ && rm -rf /var/lib/apt/lists/*
+# Match the runner's uid so the mounted workspace stays writable.
+RUN userdel -r ubuntu 2>/dev/null; useradd -m -u 1001 builder
+USER builder
+WORKDIR /home/builder
+ARG CLAUDE_CODE_VERSION
+RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION"
+COPY --chown=builder mise /home/builder/.local/bin/mise
+ENV PATH=/home/builder/.local/bin:/home/builder/.local/share/mise/shims:$PATH \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    GIT_AUTHOR_NAME=hive-builder GIT_AUTHOR_EMAIL=hive-builder@users.noreply.github.com \
+    GIT_COMMITTER_NAME=hive-builder GIT_COMMITTER_EMAIL=hive-builder@users.noreply.github.com
