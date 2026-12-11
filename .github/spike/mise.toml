@@ -1,0 +1,9 @@
+[tools]
+python = "3.13"
+uv = "0.13.10"
+
+[tasks.setup]
+run = "uv sync --locked --extra dev"
+
+[tasks.test]
+run = "uv run --offline pytest -q"

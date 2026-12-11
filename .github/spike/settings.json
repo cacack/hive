@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "deny": [
+      "Read(/@RUNNER_TEMP@/**)",
+      "Edit(/@RUNNER_TEMP@/**)",
+      "Write(/@RUNNER_TEMP@/**)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "filesystem": {
+      "denyRead": ["@RUNNER_TEMP@"]
+    },
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": []
+    }
+  }
+}
