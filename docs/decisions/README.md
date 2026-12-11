@@ -15,3 +15,4 @@ record that names the one it supersedes.
 | [0008](0008-pre-screen.md) | A scripted pre-screen that can only hold an issue back |
 | [0009](0009-steward-creates-release-tags.md) | The steward App creates release tags; only admins move or delete them |
 | [0010](0010-pre-screen-scope.md) | Content checks for everyone; author checks for outsiders; rate limit for everyone |
+| [0011](0011-builder-sandbox-and-handoff.md) | The Builder works in a sandbox and hands a patch to a script (proposed) |
