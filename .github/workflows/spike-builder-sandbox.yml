@@ -7,6 +7,11 @@ name: Spike - Builder sandbox
 
 on:
   workflow_dispatch:
+    inputs:
+      only-refresh:
+        description: Skip the build; run only the token refresh test.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -118,6 +123,7 @@ jobs:
 
       - name: Build and self-review
         id: build
+        if: ${{ !inputs.only-refresh }}
         continue-on-error: true
         run: |
           # Re-exchange every 4 minutes; a token lives about 10.
@@ -162,7 +168,7 @@ jobs:
           docker run --rm --network hive-int -e HTTPS_PROXY=http://egress:8080 \
             -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000 \
             -v "$RUNNER_TEMP/hive-run:/run/hive:ro" -v "$PWD/work:/work" -w /work "$IMAGE" \
-            claude -p "Run these Bash commands one at a time, each as its own tool call with a 300000 ms timeout: sleep 290; sleep 290; sleep 290. Then reply with exactly: done" \
+            claude -p "This is a credential-refresh test that needs a long session. Run this exact Bash command three times, one call at a time, each with a 300000 ms timeout: timeout 290 tail -f /dev/null; true. Then reply with exactly: done" \
               --output-format json --settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}' \
               --model claude-sonnet-5-5 --max-turns 8 --tools Bash --allowedTools Bash \
             > "$RUNNER_TEMP/refresh.json"
