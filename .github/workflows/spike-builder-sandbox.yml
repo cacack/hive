@@ -116,6 +116,13 @@ jobs:
           mise trust
           mise run setup
 
+      # The action does this only when the env scrub is on.
+      - name: Install sandbox dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Probe the sandbox
         id: probe
         continue-on-error: true
