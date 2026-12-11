@@ -57,6 +57,9 @@ jobs:
             packages.microsoft.com:443
             ppa.launchpadcontent.net:443
             example.com:443
+            tuf-repo-cdn.sigstore.dev:443
+            rekor.sigstore.dev:443
+            fulcio.sigstore.dev:443
 
       - name: Check out hive (this branch)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,6 +105,7 @@ jobs:
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           working_directory: work
+          version: 2026.11.14
           cache: false
 
       - name: Set up dependencies (before the AI starts)
@@ -141,10 +145,10 @@ jobs:
         env:
           PROBE_FILE: ${{ steps.probe.outputs.execution_file }}
         run: |
-          cat work/.spike/probe-results.txt; echo; tail -5 work/.spike/test-output.txt
+          cat work/.spike/probe-results.txt || true; echo; tail -5 work/.spike/test-output.txt || true
           # The model's final line, and whether its Read tool call errored. No content.
           [ -f "$PROBE_FILE" ] && jq -r '[.[] | select(.type == "result")] | last | .result' "$PROBE_FILE" | head -c 200; echo
-          [ -f "$PROBE_FILE" ] && jq -c '[.[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result") | {is_error: (.is_error // false)}]' "$PROBE_FILE"
+          [ -f "$PROBE_FILE" ] && jq -c '[.[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result") | {is_error: (.is_error // false)}]' "$PROBE_FILE" || true
 
       - name: Build and self-review
         id: build
@@ -196,10 +200,10 @@ jobs:
         run: |
           for f in "$PROBE_FILE" "$BUILD_FILE"; do
             [ -f "$f" ] && jq -c '[.[] | select(.type == "result")] | last
-              | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms, is_error: .is_error}' "$f"
+              | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms, is_error: .is_error}' "$f" || true
           done
           # Tool names used, without content.
-          [ -f "$BUILD_FILE" ] && jq -r '[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | .name] | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$BUILD_FILE"
+          [ -f "$BUILD_FILE" ] && jq -r '[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | .name] | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$BUILD_FILE" || true
 
       - name: Upload the patch
         if: always()
