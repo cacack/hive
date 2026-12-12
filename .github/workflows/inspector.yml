@@ -52,6 +52,15 @@ on:
         type: string
         required: false
         default: ""
+      builder-login:
+        description: >-
+          Deprecated: set apps.builder in `.github/hive/hive.toml`. Removed
+          in the next release.
+          The Builder App's bot login. Its `in-review` label may start the
+          Inspector; any other bot is refused.
+        type: string
+        required: false
+        default: ""
       dependency-lockfile:
         description: >-
           Deprecated: set this in `.github/hive/hive.toml`. Removed in the
@@ -108,6 +117,7 @@ jobs:
       human-merge-paths: ${{ steps.policy.outputs.human-merge-paths }}
       dependency-lockfile: ${{ steps.policy.outputs.dependency-lockfile }}
       reviewer-login: ${{ steps.policy.outputs.reviewer-login }}
+      builder-login: ${{ steps.policy.outputs.builder-login }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -131,11 +141,13 @@ jobs:
           HUMAN_MERGE: ${{ inputs.human-merge-paths }}
           LOCKFILE: ${{ inputs.dependency-lockfile }}
           REVIEWER: ${{ inputs.reviewer-login }}
+          BUILDER: ${{ inputs.builder-login }}
         run: |
           python3 .hive/scripts/hive_policy.py resolve --role inspector --repo "$TARGET" \
             --input "human-merge-paths=$HUMAN_MERGE" \
             --input "dependency-lockfile=$LOCKFILE" \
-            --input "reviewer-login=$REVIEWER" --output "$GITHUB_OUTPUT"
+            --input "reviewer-login=$REVIEWER" \
+            --input "builder-login=$BUILDER" --output "$GITHUB_OUTPUT"
 
       - name: Gate
         id: gate
@@ -242,6 +254,9 @@ jobs:
           # Same restricted path as the Planner: this job's token only reads.
           github_token: ${{ github.token }}
           allowed_non_write_users: "*"
+          # The Builder App's `in-review` label starts this run, and the action
+          # refuses bot actors it isn't told about. Only that one App.
+          allowed_bots: ${{ needs.gate.outputs.builder-login }}
           prompt: |
             Run the Inspector for issue #${{ inputs.issue-number }}, pull request #${{ needs.gate.outputs.pr }}.
             Context file: .hive-context/context.json

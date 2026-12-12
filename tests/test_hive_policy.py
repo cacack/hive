@@ -40,7 +40,8 @@ LOOSE = '[merge]\nordinary = "auto"\n'
 LEGACY = {
     "builder": {"protected-paths": "docs/", "trusted-reviewer-apps": "old-app"},
     "inspector": {"human-merge-paths": "uv.lock", "dependency-lockfile": "uv.lock",
-                  "reviewer-login": "old-inspector[bot]"},
+                  "reviewer-login": "old-inspector[bot]",
+                  "builder-login": "old-builder[bot]"},
     "judge": {"inspector-login": "old-inspector[bot]",
               "judge-login": "old-judge[bot]", "auto-merge": "true",
               "dependency-lockfile": "uv.lock"},
@@ -290,7 +291,8 @@ class ResolveWithAFile(unittest.TestCase):
         self.assertEqual(hpol.resolve("inspector", hpol.parse(FULL), {}), ({
             "human-merge-paths": "pyproject.toml,src/pkg/commands*.py",
             "dependency-lockfile": "uv.lock",
-            "reviewer-login": "hive-inspector[bot]"}, []))
+            "reviewer-login": "hive-inspector[bot]",
+            "builder-login": "hive-builder[bot]"}, []))
 
     def test_judge(self):
         self.assertEqual(hpol.resolve("judge", hpol.parse(FULL), {}), ({
@@ -307,7 +309,7 @@ class ResolveWithAFile(unittest.TestCase):
         expected = {
             "builder": {"protected-paths": "", "trusted-reviewer-apps": ""},
             "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
-                          "reviewer-login": ""},
+                          "reviewer-login": "", "builder-login": ""},
             "judge": {"inspector-login": "", "judge-login": "",
                       "auto-merge": "false", "dependency-lockfile": ""},
             "reconciler": {"trusted-apps": ""},

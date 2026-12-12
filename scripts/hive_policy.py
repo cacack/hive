@@ -157,6 +157,9 @@ ROLES = {
         "human-merge-paths": lambda p: join(p["merge"]["human_merge_paths"]),
         "dependency-lockfile": lambda p: p["review"]["dependency_lockfile"],
         "reviewer-login": lambda p: bot_login(p["apps"]["inspector"]),
+        # The App whose `in-review` label starts the Inspector:
+        # claude-code-action refuses bot actors not in its allowed_bots.
+        "builder-login": lambda p: bot_login(p["apps"]["builder"]),
     },
     "judge": {
         "inspector-login": lambda p: bot_login(p["apps"]["inspector"]),

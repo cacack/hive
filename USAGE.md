@@ -432,8 +432,8 @@ adds no paths beyond the floor, so list every path you rely on:
 
 | Key | Type | Default | Read by | What it sets |
 |---|---|---|---|---|
-| `apps.builder` | string | `""` | Reconciler | The Builder App's slug. The reconciler trusts the state labels it sets |
-| `apps.inspector` | string | `""` | Builder, Inspector, Judge, Reconciler | The Inspector App's slug. The Builder accepts its `rework`, the Inspector skips commits it already reviewed, the Judge weighs its review, and the reconciler trusts its state labels |
+| `apps.builder` | string | `""` | Inspector, Reconciler | The Builder App's slug. Its `in-review` label may start the Inspector, and the reconciler trusts the state labels it sets |
+| `apps.inspector` | string | `""` | Builder, Inspector, Judge, Reconciler | The Inspector App's slug. The Builder accepts its `rework`, the Inspector skips commits it already reviewed, its `inspected` label may start the Judge, the Judge weighs its review, and the reconciler trusts its state labels |
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
 | `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |

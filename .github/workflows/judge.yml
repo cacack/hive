@@ -276,6 +276,9 @@ jobs:
           # Same restricted path as the Planner: this job's token only reads.
           github_token: ${{ github.token }}
           allowed_non_write_users: "*"
+          # The Inspector App's `inspected` label starts this run, and the action
+          # refuses bot actors it isn't told about. Only that one App.
+          allowed_bots: ${{ needs.gate.outputs.inspector-login }}
           prompt: |
             Run the Judge for issue #${{ inputs.issue-number }}, pull request #${{ needs.gate.outputs.pr }}.
             Context file: .hive-context/context.json
