@@ -16,3 +16,6 @@ record that names the one it supersedes.
 | [0009](0009-steward-creates-release-tags.md) | The steward App creates release tags; only admins move or delete them |
 | [0010](0010-pre-screen-scope.md) | Content checks for everyone; author checks for outsiders; rate limit for everyone |
 | [0011](0011-builder-container-and-handoff.md) | The Builder works in a container and hands a patch to a script |
+| [0012](0012-rework-is-an-issue-state.md) | Rework is an issue state, with a two-round cap |
+| [0013](0013-inspector.md) | The Inspector reviews independently, read-only, as its own App |
+| [0014](0014-human-merge-paths.md) | Paths that only a person merges get `human-merge` |
