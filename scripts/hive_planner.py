@@ -49,16 +49,24 @@ MAX_LEN = {"summary": 600, "acceptance_criteria": 300, "questions": 300,
            "reason": 200, "label": 50}
 
 # The floor says plain text. Anything that could ping, link, embed or inject
-# markup is a rejection, not something to clean up.
+# markup is a rejection, not something to clean up. HTML is checked apart from
+# this list; see HTML below.
 FORBIDDEN = [
     (re.compile(r"https?://|www\.", re.I), "contains a link"),
     (re.compile(r"(?<![\w`])@[A-Za-z0-9][\w-]*"), "contains an @-mention"),
-    (re.compile(r"<[A-Za-z!/?]"), "contains HTML"),
     (re.compile(r"!\["), "contains an image"),
     (re.compile(r"\]\("), "contains a Markdown link"),
     (re.compile(r"[\x00-\x08\x0b-\x1f\x7f‪-‮⁦-⁩]"),
      "contains control or bidi characters"),
 ]
+
+# HTML is checked apart from the rest. GitHub renders no markup inside a code
+# span, so a caller can ask check_text to let a placeholder like
+# `==<version>` through there. Every check above still reads the whole text,
+# code spans included. The Planner's charter is stricter on purpose: it says
+# no angle brackets at all, and this only keeps one slip from costing a retry.
+HTML = re.compile(r"<[A-Za-z!/?]")
+CODE_SPAN = re.compile(r"`[^`]+`")
 
 
 class Rejected(Exception):
@@ -125,7 +133,34 @@ def build_context(issue, labels, open_issues):
     }
 
 
-def check_text(field, value, max_len):
+def code_spans_masked(value):
+    """Return value with its code spans blanked, for the HTML check only.
+
+    Narrower than Markdown on purpose. Pairing backticks differently from
+    GitHub would exempt text that GitHub renders, so a span counts only where
+    pairing can't be argued with:
+
+    - one line, no backslash escapes, single backticks only;
+    - an even number of backticks, so none is left over to pair with a
+      backtick in whatever the renderer puts next to this text;
+    - no `<` outside the spans, since an autolink or tag that starts first
+      can swallow a backtick (`<1`@b.co>` is an email autolink).
+
+    Then the first backtick pairs with the second, the third with the fourth.
+    Anything else gets no exemption."""
+    if ("\n" in value or "\\" in value or "``" in value
+            or value.count("`") % 2):
+        return value
+    masked = CODE_SPAN.sub(" ", value)
+    return value if "<" in masked else masked
+
+
+def check_text(field, value, max_len, code_spans=False):
+    """Return the stripped text, or raise Rejected.
+
+    code_spans=True lets `<` through inside a code span. Pass it only for a
+    field the renderer puts in a block of its own: a field that shares a line
+    with other text can have its backticks re-paired by that text."""
     if not isinstance(value, str):
         raise Rejected(f"{field} is not a string")
     if len(value) > max_len:
@@ -133,6 +168,8 @@ def check_text(field, value, max_len):
     for pattern, why in FORBIDDEN:
         if pattern.search(value):
             raise Rejected(f"{field} {why}")
+    if HTML.search(code_spans_masked(value) if code_spans else value):
+        raise Rejected(f"{field} contains HTML")
     return value.strip()
 
 
@@ -177,23 +214,27 @@ def validate(proposal, issue, labels, open_issues):
         if number not in open_numbers:
             raise Rejected(f"duplicate #{number} is not another open issue")
         duplicates.append({"number": number, "reason": check_text(
-            "duplicate reason", dup["reason"], MAX_LEN["reason"])})
+            "duplicate reason", dup["reason"], MAX_LEN["reason"],
+            code_spans=True)})
 
     return {
         "labels": clean_labels,
         "summary": check_text("summary", proposal["summary"],
-                              MAX_LEN["summary"]),
+                              MAX_LEN["summary"], code_spans=True),
         "acceptance_criteria": [
             check_text("acceptance criterion", c,
-                       MAX_LEN["acceptance_criteria"])
+                       MAX_LEN["acceptance_criteria"], code_spans=True)
             for c in check_list(proposal, "acceptance_criteria")],
         "duplicates": duplicates,
-        "questions": [check_text("question", q, MAX_LEN["questions"])
+        "questions": [check_text("question", q, MAX_LEN["questions"],
+                                 code_spans=True)
                       for q in check_list(proposal, "questions")],
     }
 
 
 def render(clean, run_url):
+    # Each field validated with code_spans=True gets a paragraph or list item
+    # of its own, so its backticks can't pair with another field's.
     lines = [MARKER, "**Planner proposal** (automated; a maintainer decides)",
              "", f"**Summary.** {clean['summary']}"]
     if clean["acceptance_criteria"]:

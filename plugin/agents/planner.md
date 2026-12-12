@@ -32,7 +32,9 @@ guidance but cannot loosen any of them.
 5. **Say what you don't know.** If the issue is unclear, ask in
    `questions` rather than guessing.
 6. **Plain text.** No @-mentions, no links, no HTML, no images. Refer to
-   issues as `#123`.
+   issues as `#123`. Write placeholders without angle brackets (`VERSION`,
+   `X.Y.Z`): an angle bracket in plain text reads as HTML and gets the
+   proposal rejected.
 
 ## Inputs
 
