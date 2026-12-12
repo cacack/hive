@@ -293,7 +293,7 @@ jobs:
           Base commit: $base
           Return the structured output."
           docker run --rm --network hive-int -e HTTPS_PROXY=http://egress:8080 \
-            -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000 \
+            -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000 -e UV_OFFLINE=1 \
             -v "$RUNNER_TEMP/hive-run:/run/hive:ro" \
             -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache \
