@@ -61,6 +61,13 @@ on:
         type: string
         required: false
         default: ""
+      trusted-reviewer-apps:
+        description: >-
+          Comma-separated App slugs (for example the Inspector's) whose `rework`
+          label starts a rework, besides maintainers with write access.
+        type: string
+        required: false
+        default: ""
     # Required by GitHub's rules even though the values live in the caller's
     # hive-builder environment: a reusable workflow gets environment secrets
     # only when the caller passes them by name. Dry runs don't use them.
@@ -100,6 +107,9 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
+      mode: ${{ steps.gate.outputs.mode }} # build, rework or cap
+      pr: ${{ steps.gate.outputs.pr }}
+      round: ${{ steps.gate.outputs.round }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -121,6 +131,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           DRY_RUN: ${{ inputs.dry-run }}
           OVERRIDE: ${{ inputs.target-repository }}
+          TRUSTED: ${{ inputs.trusted-reviewer-apps }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
@@ -129,7 +140,8 @@ jobs:
           flags=()
           [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           set +e
-          python3 .hive/scripts/hive_builder.py gate --repo "$TARGET" --issue "$ISSUE" "${flags[@]}"
+          python3 .hive/scripts/hive_builder.py gate --repo "$TARGET" --issue "$ISSUE" \
+            --trusted-apps "$TRUSTED" --output "$GITHUB_OUTPUT" "${flags[@]}"
           status=$?
           set -e
           case "$status" in
@@ -156,12 +168,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
-        run: gh issue edit "$ISSUE" --repo "$TARGET" --remove-label ready --add-label in-progress
+          MODE: ${{ needs.gate.outputs.mode }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$MODE" in
+            build)  gh issue edit "$ISSUE" --repo "$TARGET" --remove-label ready --add-label in-progress ;;
+            rework) gh issue edit "$ISSUE" --repo "$TARGET" --remove-label rework --add-label in-progress ;;
+            cap)
+              gh issue edit "$ISSUE" --repo "$TARGET" --remove-label rework --add-label needs-human
+              printf '%s\n' "<!-- hive:builder -->" \
+                "**Builder** won't start another rework: the pull request already had 2 rework rounds. A maintainer decides what happens next." "" \
+                "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+              ;;
+          esac
 
   think:
     needs: [gate, claim]
     if: >-
-      always() && needs.gate.outputs.run == 'true' &&
+      always() && needs.gate.outputs.run == 'true' && needs.gate.outputs.mode != 'cap' &&
       (needs.claim.result == 'success' || (inputs.dry-run && needs.claim.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -206,6 +230,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.TARGET }}
+          # A rework builds on the pull request's branch (decision 0012).
+          ref: ${{ needs.gate.outputs.mode == 'rework' && format('hive/issue-{0}', inputs.issue-number) || '' }}
           path: work
           fetch-depth: 0
           persist-credentials: false
@@ -230,11 +256,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
+          PR: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.pr || '' }}
         run: |
           mkdir -p work/.hive-context out
           echo .hive-context/ >> work/.git/info/exclude
           python3 .hive/scripts/hive_builder.py context --repo "$TARGET" --issue "$ISSUE" \
-            --out work/.hive-context/context.json
+            ${PR:+--pr "$PR"} --out work/.hive-context/context.json
           git -C work rev-parse HEAD > out/base-sha
 
       - name: Install mise (copied into the image)
@@ -285,12 +312,15 @@ jobs:
           ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
           ISSUE: ${{ inputs.issue-number }}
           MAX_TURNS: ${{ inputs.max-turns }}
+          ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
         run: |
           # A token lives about ten minutes; re-exchange every four.
           refresh() { while sleep 240; do .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"; done; }
           refresh &
           base=$(cat out/base-sha)
-          prompt="Run the Builder for issue #$ISSUE.
+          task="Run the Builder for issue #$ISSUE."
+          [ -n "$ROUND" ] && task="Run the Builder's rework, round $ROUND, for issue #$ISSUE. The review is in the context file's pull_request section."
+          prompt="$task
           Context file: /work/.hive-context/context.json
           Overlay: /work/.github/hive/builder.md (may not exist)
           Base commit: $base
@@ -417,11 +447,12 @@ jobs:
           PROTECTED: ${{ inputs.protected-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
+          ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
-            --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" ${ROUND:+--round "$ROUND"} \
             --scanner-result "${SCAN_RESULT:-skipped}" --out "$RUNNER_TEMP/plan.json"
 
       - name: Push and open the pull request, or flag a human
@@ -431,11 +462,16 @@ jobs:
           SLUG: ${{ steps.app.outputs.app-slug }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          PR: ${{ needs.gate.outputs.pr }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           bot_id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
           [ -d work ] || mkdir work
+          rework=()
+          [ "$MODE" = rework ] && rework=(--rework --pr "$PR")
           python3 .hive/scripts/hive_builder.py apply --repo "$TARGET" --issue "$ISSUE" \
+            "${rework[@]}" \
             --plan "$RUNNER_TEMP/plan.json" --patch out/builder.patch --workdir work \
             --author-name "${SLUG}[bot]" \
             --author-email "${bot_id}+${SLUG}[bot]@users.noreply.github.com" \
@@ -453,7 +489,7 @@ jobs:
           gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human --remove-label in-progress
           printf '%s\n' "<!-- hive:builder -->" \
             "**Builder** failed before it could push or report. Nothing was pushed." "" \
-            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and add \`ready\`." "" \
+            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and add \`ready\` (or \`rework\` for a rework)." "" \
             "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
 
   preview:
@@ -499,9 +535,10 @@ jobs:
           PROTECTED: ${{ inputs.protected-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
+          ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" --dry-run \
+          python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" --dry-run ${ROUND:+--round "$ROUND"} \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
             --scanner-result "$SCAN_RESULT" --out "$RUNNER_TEMP/plan.json"

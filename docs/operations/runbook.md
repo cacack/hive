@@ -66,7 +66,14 @@ pushed.
   its preflight, most often because the App secrets didn't arrive (the
   caller must pass them by name; see USAGE, step 7).
 
-To retry: remove `needs-human` and `in-progress`, add `ready`.
+To retry: remove `needs-human` and `in-progress`, add `ready` (or
+`rework`, if it was a rework).
+
+### "won't start another rework"
+
+The pull request already had two rework rounds. Review it yourself: merge
+it, fix it by hand, or close it and the issue. The Judge takes this over
+when it exists.
 
 ## A new issue got no Planner run
 

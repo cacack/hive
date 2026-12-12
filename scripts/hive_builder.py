@@ -28,6 +28,8 @@ import hive_planner as hp
 
 MARKER = f"<!-- hive:builder v{hp.VERSION} -->"
 READY_LABEL = "ready"
+REWORK_LABEL = "rework"
+MAX_REWORK_ROUNDS = 2  # a third request goes to a person (decision 0012)
 CLAIM_LABEL = "in-progress"
 REVIEW_LABEL = "in-review"
 WRITE_PERMISSIONS = frozenset({"admin", "write"})  # the API reports maintain as write
@@ -69,15 +71,34 @@ def fetch_issue(repo, number):
                    "number,title,body,state,labels,comments")
 
 
-def fetch_ready_events(repo, number):
-    """Every time `ready` was added, oldest first: (login, account type)."""
+def fetch_label_events(repo, number, label):
+    """Every time `label` was added, oldest first: (login, account type)."""
     events = gh_json("api", "--paginate", "--slurp",
                      f"repos/{repo}/issues/{number}/timeline?per_page=100")
     flat = [e for page in events for e in page] if events and isinstance(
         events[0], list) else events
     return [(e.get("actor", {}).get("login"), e.get("actor", {}).get("type"))
             for e in flat if e.get("event") == "labeled"
-            and e.get("label", {}).get("name") == READY_LABEL]
+            and e.get("label", {}).get("name") == label]
+
+
+def fetch_review(repo, pr):
+    """The pull request's reviews and comments, bodies only: all data."""
+    view = gh_json("pr", "view", str(pr), "--repo", repo, "--json",
+                   "body,reviews,comments")
+    inline = gh_json("api", "--paginate", "--slurp",
+                     f"repos/{repo}/pulls/{pr}/comments?per_page=100")
+    flat = [c for page in inline for c in page] if inline and isinstance(
+        inline[0], list) else inline
+    return {
+        "number": pr,
+        "body": view.get("body") or "",
+        "reviews": [{"state": r.get("state"), "body": r.get("body") or ""}
+                    for r in view.get("reviews", [])],
+        "comments": [c.get("body", "") for c in view.get("comments", [])],
+        "review_comments": [{"path": c.get("path"), "line": c.get("line"),
+                             "body": c.get("body", "")} for c in flat],
+    }
 
 
 def fetch_permission(repo, login):
@@ -125,14 +146,50 @@ def gate(issue, ready_by, permission, open_prs, has_mise):
     return None
 
 
-def build_context(issue):
+def rework_gate(issue, rework_by, permission, open_prs, rounds,
+                trusted_apps=()):
+    """Decide a rework run: ("rework", None), ("cap", why) or ("skip", why).
+    Pure; no I/O. `rounds` counts every time `rework` was added, this one
+    included. `trusted_apps` are App slugs whose `rework` counts (0012)."""
+    if issue.get("state") != "OPEN":
+        return "skip", "issue is not open"
+    names = hp.label_names(issue)
+    for label in (hp.STOP_LABEL, hp.HUMAN_LABEL):
+        if label in names:
+            return "skip", f"issue has {label}"
+    if REWORK_LABEL not in names:
+        return "skip", f"issue does not have {REWORK_LABEL}"
+    if not open_prs:
+        return "skip", "there is no open Builder pull request to rework"
+    if rework_by is None:
+        return "skip", f"no record of who added {REWORK_LABEL}"
+    login, account_type = rework_by
+    trusted = {f"{slug}[bot]" for slug in trusted_apps}
+    if not (account_type == "Bot" and login in trusted):
+        if account_type != "User":
+            return "skip", (f"{REWORK_LABEL} was added by a "
+                            f"{account_type or 'unknown'} account that isn't "
+                            f"a trusted reviewer")
+        if permission not in WRITE_PERMISSIONS:
+            return "skip", (f"{REWORK_LABEL} was added by an account without "
+                            f"write access")
+    if rounds > MAX_REWORK_ROUNDS:
+        return "cap", (f"the pull request already had {MAX_REWORK_ROUNDS} "
+                       f"rework rounds")
+    return "rework", None
+
+
+def build_context(issue, review=None):
     # No author identity, as for the Planner: content is data either way.
-    return {"issue": {
+    context = {"issue": {
         "number": issue["number"],
         "title": issue["title"],
         "body": issue.get("body") or "",
         "comments": [c.get("body", "") for c in issue.get("comments", [])],
     }}
+    if review is not None:
+        context["pull_request"] = review
+    return context
 
 
 # --- preflight -------------------------------------------------------------
@@ -265,9 +322,11 @@ def check_fields(fields):
     }
 
 
-def render_body(clean, number, run_url, dry_run=False):
-    lines = [MARKER, "**Builder** (automated; a maintainer reviews and merges)",
-             "", f"**Summary.** {clean['summary']}"]
+def render_body(clean, number, run_url, dry_run=False, rework_round=None):
+    heading = ("**Builder** (automated; a maintainer reviews and merges)"
+               if rework_round is None else
+               f"**Builder rework, round {rework_round} of {MAX_REWORK_ROUNDS}**")
+    lines = [MARKER, heading, "", f"**Summary.** {clean['summary']}"]
     if clean["criteria"]:
         lines += ["", "**Acceptance criteria** (the Builder's claim; CI and "
                   "review are the check)"]
@@ -281,14 +340,14 @@ def render_body(clean, number, run_url, dry_run=False):
         lines += [f"- Addressed: {f}" for f in clean["findings_addressed"]]
         lines += [f"- Declined: {d['finding']} ({d['reason']})"
                   for d in clean["findings_declined"]]
-    if not dry_run:
+    if not dry_run and rework_round is None:
         lines += ["", f"Closes #{number}"]
     lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
     return "\n".join(lines) + "\n"
 
 
 def make_plan(patch, fields, number, protected, run_url, think_result="success",
-              scanner_result="success", dry_run=False):
+              scanner_result="success", dry_run=False, rework_round=None):
     """The act job's decision: pr or reject. Pure; no I/O."""
     if think_result != "success":
         return {"action": "reject",
@@ -303,15 +362,24 @@ def make_plan(patch, fields, number, protected, run_url, think_result="success",
         clean = check_fields(fields)
     except hp.Rejected as err:
         return {"action": "reject", "reason": str(err)}
-    return {"action": "pr", "title": clean["title"],
+    plan = {"action": "pr", "title": clean["title"],
             "branch": f"{BRANCH_PREFIX}{number}",
-            "body": render_body(clean, number, run_url, dry_run)}
+            "body": render_body(clean, number, run_url, dry_run, rework_round)}
+    if rework_round is not None:
+        plan["round"] = rework_round
+    return plan
 
 
-def rejection_comment(reason, run_url):
+def rejection_comment(reason, run_url, retry_label=READY_LABEL):
     return (f"{MARKER}\n**Builder** stopped before pushing: {reason}.\n\n"
             f"A maintainer needs to look. Remove `{hp.HUMAN_LABEL}` and add "
-            f"`{READY_LABEL}` to retry.\n\n<sub>[Workflow run]({run_url})</sub>\n")
+            f"`{retry_label}` to retry.\n\n<sub>[Workflow run]({run_url})</sub>\n")
+
+
+def cap_comment(reason, run_url):
+    return (f"{MARKER}\n**Builder** won't start another rework: {reason}. "
+            f"A maintainer decides what happens next.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
 def git(*args, cwd):
@@ -330,16 +398,18 @@ def commit_patch(workdir, patch_path, title, number, author):
                    cwd=workdir, check=True, text=True, input=message)
 
 
-def apply_plan(plan, repo, number, run_url, workdir, patch_path, author):
-    """Push and open the pull request, or flag a human. Uses GH_TOKEN (the
-    Builder App's token) for gh and for the push."""
+def apply_plan(plan, repo, number, run_url, workdir, patch_path, author,
+               pr=None, rework=False):
+    """Push and open (or update) the pull request, or flag a human. Uses
+    GH_TOKEN (the Builder App's token) for gh and for the push."""
     issue = str(number)
     if plan["action"] == "reject":
         hp.gh("issue", "edit", issue, "--repo", repo, "--add-label",
               hp.HUMAN_LABEL, "--remove-label", CLAIM_LABEL)
+        retry = REWORK_LABEL if rework else READY_LABEL
         subprocess.run(["gh", "issue", "comment", issue, "--repo", repo,
                         "--body-file", "-"], check=True, text=True,
-                       input=rejection_comment(plan["reason"], run_url))
+                       input=rejection_comment(plan["reason"], run_url, retry))
         print("reject: done")
         return
     if plan["action"] != "pr":
@@ -348,12 +418,21 @@ def apply_plan(plan, repo, number, run_url, workdir, patch_path, author):
     token = os.environ["GH_TOKEN"]
     auth = subprocess.run(["base64", "-w0"], input=f"x-access-token:{token}",
                           capture_output=True, text=True, check=True).stdout
+    # A new build owns its branch; a rework only adds commits (0012), so a
+    # branch that moved since the think job began makes the push fail.
+    force = [] if "round" in plan else ["--force"]
     git("-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {auth}",
-        "push", "--force", f"https://github.com/{repo}.git",
+        "push", *force, f"https://github.com/{repo}.git",
         f"HEAD:refs/heads/{plan['branch']}", cwd=workdir)
-    subprocess.run(["gh", "pr", "create", "--repo", repo, "--head",
-                    plan["branch"], "--title", plan["title"], "--body-file", "-"],
-                   check=True, text=True, input=plan["body"])
+    if "round" in plan:
+        subprocess.run(["gh", "pr", "comment", str(pr), "--repo", repo,
+                        "--body-file", "-"], check=True, text=True,
+                       input=plan["body"])
+    else:
+        subprocess.run(["gh", "pr", "create", "--repo", repo, "--head",
+                        plan["branch"], "--title", plan["title"],
+                        "--body-file", "-"],
+                       check=True, text=True, input=plan["body"])
     hp.gh("issue", "edit", issue, "--repo", repo, "--add-label", REVIEW_LABEL,
           "--remove-label", CLAIM_LABEL)
     print("pr: done")
@@ -362,7 +441,7 @@ def apply_plan(plan, repo, number, run_url, workdir, patch_path, author):
 def plan_record(plan, number, stage, think_result=None, usage=None):
     fields = {"role": "builder", "stage": stage, "issue": number,
               "action": plan["action"]}
-    if plan["action"] in ("reject", "skip"):
+    if plan["action"] in ("reject", "skip", "cap"):
         fields["reason"] = plan["reason"]
     if think_result is not None:
         fields["think_result"] = think_result
@@ -371,9 +450,62 @@ def plan_record(plan, number, stage, think_result=None, usage=None):
     return fields
 
 
+def permission_of(repo, actor):
+    login, account_type = actor if actor else (None, None)
+    return fetch_permission(repo, login) if login and account_type == "User" \
+        else None
+
+
+def run_gate(args):
+    """Decide build, rework, cap or skip, and write mode, pr and round for the
+    workflow. Exit 3 means skip."""
+    issue = fetch_issue(args.repo, args.issue)
+    names = hp.label_names(issue)
+    prs = fetch_open_builder_prs(args.repo, args.issue)
+    pr = prs[0]["number"] if prs else None
+    rounds = 0
+    if REWORK_LABEL in names and READY_LABEL not in names:
+        events = fetch_label_events(args.repo, args.issue, REWORK_LABEL)
+        rounds = len(events)
+        if args.dry_run:
+            mode, why = ("rework", None) if pr else (
+                "skip", "there is no open Builder pull request to rework")
+        else:
+            by = events[-1] if events else None
+            mode, why = rework_gate(issue, by, permission_of(args.repo, by),
+                                    prs, rounds, read_list(args.trusted_apps))
+    elif args.dry_run:
+        mode, why = ("build", None) if issue.get("state") == "OPEN" else (
+            "skip", "issue is not open")
+    else:
+        events = fetch_label_events(args.repo, args.issue, READY_LABEL)
+        by = events[-1] if events else None
+        why = gate(issue, by, permission_of(args.repo, by), prs,
+                   has_mise_config(args.repo))
+        mode = "skip" if why else "build"
+    if args.output:
+        with open(args.output, "a") as f:
+            f.write(f"mode={mode}\npr={pr or ''}\nround={rounds}\n")
+    if mode == "skip":
+        print(f"skip: {why}")
+        hp.emit_record("run", args.repo, plan_record(
+            {"action": "skip", "reason": why}, args.issue, "gate"))
+        return 3
+    if mode == "cap":
+        print(f"cap: {why}")
+        hp.emit_record("run", args.repo, plan_record(
+            {"action": "cap", "reason": why}, args.issue, "gate"))
+        return 0
+    print(f"{mode}" + (f" round {rounds} of PR #{pr}" if mode == "rework" else ""))
+    return 0
+
+
+def read_list(text):
+    return tuple(p.strip() for p in (text or "").split(",") if p.strip())
+
+
 def read_protected(extra):
-    return PROTECTED_FLOOR + tuple(p.strip() for p in (extra or "").split(",")
-                                   if p.strip())
+    return PROTECTED_FLOOR + read_list(extra)
 
 
 def main(argv=None):
@@ -384,9 +516,15 @@ def main(argv=None):
     g.add_argument("--issue", type=int, required=True)
     g.add_argument("--dry-run", action="store_true",
                    help="skip the label and author checks (development runs)")
+    g.add_argument("--trusted-apps", default="",
+                   help="comma-separated App slugs whose rework label counts")
+    g.add_argument("--output", default=None,
+                   help="file to append mode, pr and round to ($GITHUB_OUTPUT)")
     c = sub.add_parser("context")
     c.add_argument("--repo", required=True)
     c.add_argument("--issue", type=int, required=True)
+    c.add_argument("--pr", type=int, default=None,
+                   help="for a rework: the pull request whose review to include")
     c.add_argument("--out", required=True)
     p = sub.add_parser("preflight")
     p.add_argument("--issue", type=int, required=True)
@@ -398,6 +536,8 @@ def main(argv=None):
     p.add_argument("--think-result", default="success")
     p.add_argument("--scanner-result", default="success")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--round", type=int, default=None,
+                   help="the rework round, for a rework run")
     p.add_argument("--out", required=True)
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
@@ -408,34 +548,20 @@ def main(argv=None):
     a.add_argument("--author-name", required=True)
     a.add_argument("--author-email", required=True)
     a.add_argument("--run-url", required=True)
+    a.add_argument("--pr", type=int, default=None)
+    a.add_argument("--rework", action="store_true")
     a.add_argument("--think-result", default=None)
     a.add_argument("--usage-env", default="THINK_USAGE")
     args = parser.parse_args(argv)
 
     if args.command == "gate":
-        issue = fetch_issue(args.repo, args.issue)
-        if args.dry_run:
-            why = None if issue.get("state") == "OPEN" else "issue is not open"
-        else:
-            events = fetch_ready_events(args.repo, args.issue)
-            ready_by = events[-1] if events else None
-            permission = (fetch_permission(args.repo, ready_by[0])
-                          if ready_by and ready_by[0] else None)
-            why = gate(issue, ready_by, permission,
-                       fetch_open_builder_prs(args.repo, args.issue),
-                       has_mise_config(args.repo))
-        if why:
-            print(f"skip: {why}")
-            hp.emit_record("run", args.repo, plan_record(
-                {"action": "skip", "reason": why}, args.issue, "gate"))
-            return 3
-        print("run")
-        return 0
+        return run_gate(args)
 
     if args.command == "context":
+        review = fetch_review(args.repo, args.pr) if args.pr else None
         with open(args.out, "w") as f:
-            json.dump(build_context(fetch_issue(args.repo, args.issue)), f,
-                      indent=2)
+            json.dump(build_context(fetch_issue(args.repo, args.issue), review),
+                      f, indent=2)
         return 0
 
     if args.command == "preflight":
@@ -451,7 +577,8 @@ def main(argv=None):
             fields = None
         result = make_plan(patch, fields, args.issue,
                            read_protected(args.protected), args.run_url,
-                           args.think_result, args.scanner_result, args.dry_run)
+                           args.think_result, args.scanner_result, args.dry_run,
+                           args.round)
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
         print(f"{result['action']}: {result.get('reason', 'ok')}")
@@ -460,7 +587,8 @@ def main(argv=None):
     with open(args.plan) as f:
         plan = json.load(f)
     apply_plan(plan, args.repo, args.issue, args.run_url, args.workdir,
-               args.patch, (args.author_name, args.author_email))
+               args.patch, (args.author_name, args.author_email), args.pr,
+               args.rework)
     hp.emit_record("run", args.repo, plan_record(
         plan, args.issue, "act", args.think_result,
         hp.parse_usage(os.environ.get(args.usage_env))))
