@@ -54,13 +54,16 @@ def fetch_builder_pr(repo, number):
 
 
 def fetch_pr(repo, number):
-    """A pull request by number, or None when it does not exist."""
+    """A pull request by number, or None when it does not exist. Any other
+    failure (auth, network) raises: it is not a reason to skip quietly."""
     try:
         return hb.gh_json("pr", "view", str(number), "--repo", repo, "--json",
                           "number,state,headRefOid,headRefName,"
                           "isCrossRepository,labels,title,body,files")
-    except subprocess.CalledProcessError:
-        return None
+    except subprocess.CalledProcessError as e:
+        if "Could not resolve to a PullRequest" in (e.stderr or ""):
+            return None
+        raise
 
 
 def fetch_reviewed_commits(repo, pr, reviewer_login):

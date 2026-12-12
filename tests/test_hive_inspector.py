@@ -167,6 +167,23 @@ class GatePr(unittest.TestCase):
                       hi.gate_pr(human_pr(), True, {"def5678"}))
 
 
+class FetchPr(unittest.TestCase):
+    def failing(self, stderr):
+        return mock.patch.object(
+            hi.hb, "gh_json", side_effect=hi.subprocess.CalledProcessError(
+                1, ["gh"], stderr=stderr))
+
+    def test_a_number_that_is_no_pull_request_is_none(self):
+        with self.failing("GraphQL: Could not resolve to a PullRequest with "
+                          "the number of 61. (repository.pullRequest)"):
+            self.assertIsNone(hi.fetch_pr("o/r", 61))
+
+    def test_any_other_failure_is_an_error_not_a_skip(self):
+        with self.failing("HTTP 401: Bad credentials"):
+            with self.assertRaises(hi.subprocess.CalledProcessError):
+                hi.fetch_pr("o/r", 61)
+
+
 class GatePrCommand(unittest.TestCase):
     def run_gate(self, pr, *extra, reviewed=("def5678",)):
         out = io.StringIO()
