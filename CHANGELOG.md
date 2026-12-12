@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.4.0](https://github.com/cacack/hive/compare/v0.3.1...v0.4.0) (2026-12-12)
+
+
+### chore
+
+* release 0.4.0 ([7f2c0f7](https://github.com/cacack/hive/commit/7f2c0f7b568f5ccf78b33884ed91c86ac028539e))
+
+
+### Features
+
+* Builder rework (decision 0012) ([c43d410](https://github.com/cacack/hive/commit/c43d410063465e76fc06c518eeea937fefdd959d))
+* Inspector role with the human-merge path rule (decisions 0013, 0014) ([8f664f4](https://github.com/cacack/hive/commit/8f664f45d44e047b54e5a1148fb953b48814a389))
+
+
+### Bug Fixes
+
+* keep Builder-written Claude Code config out of other roles' sessions ([75b710f](https://github.com/cacack/hive/commit/75b710fefc9df62a6f9a50ba2b717776d90603c3))
+
+
+### Documentation
+
+* decision 0015, the Judge rules on merge and scripts keep a veto ([c9e0111](https://github.com/cacack/hive/commit/c9e0111412eb47ba9384a640cd8f7e712f94640a))
+* decisions 0012-0014 (rework state, Inspector, human-merge paths) ([520f293](https://github.com/cacack/hive/commit/520f2936816476105376bc2e795c5259b8d75e78))
+* Inspector adoption, overview, runbook ([e4e1228](https://github.com/cacack/hive/commit/e4e12282018dab0859b0ffaaafb1d245f74bf463))
+
 ## [0.3.1](https://github.com/cacack/hive/compare/v0.3.0...v0.3.1) (2026-12-12)
 
 
