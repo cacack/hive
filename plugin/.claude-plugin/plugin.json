@@ -1,6 +1,6 @@
 {
   "name": "hive",
   "description": "Role charters for hive agents. Loaded from a pinned hive checkout by the hive reusable workflows.",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "license": "AGPL-3.0-only"
 }
