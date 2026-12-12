@@ -207,6 +207,59 @@ class Plan(unittest.TestCase):
         self.assertEqual(plan["action"], "reject")
 
 
+class ReworkGate(unittest.TestCase):
+    PR = [{"number": 53}]
+
+    def decide(self, labels=("rework",), by=MAINTAINER, permission="write",
+               prs=PR, rounds=1, trusted=("cacack-hive-inspector",)):
+        return hb.rework_gate(issue(labels), by, permission, list(prs), rounds,
+                              trusted)
+
+    def test_maintainer_rework_runs(self):
+        self.assertEqual(self.decide(), ("rework", None))
+
+    def test_trusted_app_rework_runs(self):
+        self.assertEqual(self.decide(by=("cacack-hive-inspector[bot]", "Bot"),
+                                     permission=None)[0], "rework")
+
+    def test_other_app_is_ignored(self):
+        mode, why = self.decide(by=("someone-else[bot]", "Bot"), permission=None)
+        self.assertEqual(mode, "skip")
+        self.assertIn("trusted reviewer", why)
+
+    def test_user_without_write_is_ignored(self):
+        self.assertEqual(self.decide(permission="read")[0], "skip")
+
+    def test_needs_an_open_pull_request(self):
+        self.assertIn("no open Builder pull request", self.decide(prs=())[1])
+
+    def test_third_round_goes_to_a_person(self):
+        self.assertEqual(self.decide(rounds=2)[0], "rework")
+        mode, why = self.decide(rounds=3)
+        self.assertEqual(mode, "cap")
+        self.assertIn("2 rework rounds", why)
+
+    def test_stop_and_human_labels_win(self):
+        for label in ("agent-stop", "needs-human"):
+            with self.subTest(label=label):
+                self.assertEqual(self.decide(labels=("rework", label))[0], "skip")
+
+    def test_rework_plan_comments_instead_of_closing(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1)
+        self.assertEqual(plan["round"], 1)
+        self.assertIn("rework, round 1 of 2", plan["body"])
+        self.assertNotIn("Closes", plan["body"])
+
+    def test_context_includes_the_review(self):
+        review = {"number": 53, "body": "b", "reviews": [], "comments": [],
+                  "review_comments": [{"path": "a.py", "line": 3, "body": "x"}]}
+        context = hb.build_context(issue(), review)
+        self.assertEqual(context["pull_request"]["review_comments"][0]["path"],
+                         "a.py")
+        self.assertNotIn("pull_request", hb.build_context(issue()))
+
+
 class CommitPatch(unittest.TestCase):
     """The act job passes the patch path relative to its own directory while
     git runs inside the checkout; that mismatch broke the first real run."""

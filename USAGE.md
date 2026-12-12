@@ -169,6 +169,7 @@ The Builder turns an issue a maintainer marks `ready` into a pull request
   gh label create ready       --repo OWNER/REPO --color 0E8A16 --description "Approved for the Builder (maintainers only)"
   gh label create in-progress --repo OWNER/REPO --color FBCA04 --description "The Builder is working on it"
   gh label create in-review   --repo OWNER/REPO --color 1D76DB --description "A Builder pull request is open"
+  gh label create rework      --repo OWNER/REPO --color D93F0B --description "The Builder addresses the pull request's review (maintainers or the Inspector)"
   ```
 
 - **A Builder App** with Contents, Pull requests and Issues write and
@@ -211,10 +212,17 @@ jobs:
       anthropic-workspace-id: wrkspc_...
       # Optional: more paths the Builder may not change.
       # protected-paths: pyproject.toml, docs/security/
+      # Optional: Apps whose `rework` label counts, besides maintainers.
+      # trusted-reviewer-apps: my-hive-inspector
     secrets:
       BUILDER_APP_ID: ${{ secrets.BUILDER_APP_ID }}
       BUILDER_PRIVATE_KEY: ${{ secrets.BUILDER_PRIVATE_KEY }}
 ```
+
+To ask for changes on a Builder pull request, review it, then add
+`rework` to the issue. The Builder adds commits to the same branch and
+moves the issue back to `in-review`. After two rounds, a third `rework`
+gets `needs-human` instead ([0012](docs/decisions/0012-rework-is-an-issue-state.md)).
 
 The secrets exist only in the `hive-builder` environment. GitHub gives a
 reusable workflow environment secrets only when the caller passes them by

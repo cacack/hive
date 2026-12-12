@@ -23,6 +23,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `triaged` | Planner proposal posted | Planner act job |
 | `ready` | Approved for building | A maintainer only |
 | `in-progress`, `in-review` | Building, and pull request open | Builder claim and act jobs |
+| `rework` | The Builder should address its pull request's review | A maintainer, or a trusted reviewer App |
 | `released` | Reserved for a later role | A later act job |
 | `needs-human` | A run was held, rejected or failed | Any act job, or the reconciler |
 | `agent-stop` | Every role takes no action here | A maintainer only |
@@ -35,7 +36,10 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | (none) or `needs-triage` | `triaged` | Planner act job | v0.1 |
 | `triaged` | `ready` | A maintainer (write access, not a bot) | planned |
 | `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready` | v0.3 |
-| `in-progress` | `in-review` | Builder act job, when it opens a pull request | v0.3 |
+| `in-progress` | `in-review` | Builder act job, when it opens or updates a pull request | v0.3 |
+| `in-review` | `rework` | A maintainer, or a trusted reviewer App ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
+| `rework` | `in-progress` | Builder claim job, within two rounds | v0.4 |
+| `rework` | `needs-human` | Builder claim job, on a third round | v0.4 |
 | `in-review` | `released` | Release act job | planned |
 | any | `needs-human` | Any act job (including a pre-screen hold), or the reconciler | v0.1 |
 | `needs-triage` | `needs-human` | The reconciler, when the Planner hasn't finished in time | v0.2 |
