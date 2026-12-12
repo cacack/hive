@@ -117,3 +117,17 @@ The Inspector's path rule found a change to a path the repository lists
 as human-merge ([0014](../decisions/0014-human-merge-paths.md)): its
 review names the paths. Review those parts yourself and merge by hand.
 The label stays through later reworks; nothing merges it automatically.
+
+## The Judge held a merge ruling
+
+The Judge ruled merge, but a scripted check stopped it; its comment says
+which (CI, `human-merge`, `needs-human`, or the repository's autonomy level).
+The pull request gets `human-merge`. Review it and merge by hand, or fix
+what held it and run the Judge again.
+
+## The Judge asked a person
+
+A `human` ruling adds `needs-human` with the question in the Judge's
+comment: usually policy, or evidence it couldn't settle from the code.
+Decide, say so on the pull request, then merge it yourself or remove
+`needs-human` and add `rework` with your directions.

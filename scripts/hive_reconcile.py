@@ -55,16 +55,18 @@ def role_is_trusted(role_name):
     return role_name in TRUSTED_ROLES
 
 
-def actor_is_trusted(login, role_of):
-    """role_of(login) returns the actor's role_name on the repository."""
+def actor_is_trusted(login, role_of, trusted_apps=()):
+    """role_of(login) returns the actor's role_name on the repository.
+    `trusted_apps` are the hive's own App slugs: they set state labels as
+    part of their roles but hold no repository role."""
     if not login:
         return False
-    if login == ACTIONS_BOT:
+    if login == ACTIONS_BOT or login in {f"{a}[bot]" for a in trusted_apps}:
         return True
     return role_is_trusted(role_of(login) or "")
 
 
-def setters_from_timeline(events, wanted, role_of):
+def setters_from_timeline(events, wanted, role_of, trusted_apps=()):
     """The latest `labeled` event for each label in `wanted`."""
     latest = {}
     for event in events:
@@ -77,7 +79,8 @@ def setters_from_timeline(events, wanted, role_of):
         if name not in latest or at >= latest[name][1]:
             login = (event.get("actor") or {}).get("login")
             latest[name] = (login, at)
-    return {name: Setter(login or "", actor_is_trusted(login, role_of), at)
+    return {name: Setter(login or "",
+                         actor_is_trusted(login, role_of, trusted_apps), at)
             for name, (login, at) in latest.items()}
 
 
@@ -181,14 +184,14 @@ def fetch_open_issues(repo):
                          "number,createdAt,labels"))
 
 
-def fetch_setters(repo, issue, role_of):
+def fetch_setters(repo, issue, role_of, trusted_apps=()):
     names = {label["name"] for label in issue["labels"]} & STATE_LABELS
     if not names:
         return {}
     events = gh_lines("api", "--paginate",
                       f"repos/{repo}/issues/{issue['number']}/timeline",
                       "--jq", ".[]")
-    return setters_from_timeline(events, names, role_of)
+    return setters_from_timeline(events, names, role_of, trusted_apps)
 
 
 def act(repo, workflow, number, decision, labels):
@@ -250,7 +253,10 @@ def sweep(args, now=None):
     decisions, errors = [], []
     for number, issue in issues.items():
         try:
-            setters = fetch_setters(args.repo, issue, role_of)
+            setters = fetch_setters(args.repo, issue, role_of,
+                                    tuple(a.strip() for a in
+                                          args.trusted_apps.split(",")
+                                          if a.strip()))
             decisions.append((number, decide(issue, setters, now, cfg)))
         except subprocess.CalledProcessError as e:
             errors.append((number, f"could not read the issue ({e.returncode})"))
@@ -284,6 +290,8 @@ def main(argv=None):
     s.add_argument("--grace-minutes", type=int, default=30)
     s.add_argument("--stuck-hours", type=int, default=6)
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--trusted-apps", default="",
+                   help="comma-separated hive App slugs whose state labels count")
     s.add_argument("--summary", help="file to append the report to")
     args = parser.parse_args(argv)
     if args.max_dispatch < 0:

@@ -1,0 +1,381 @@
+name: Judge
+
+# Judge: a ruling on a reviewed Builder pull request (decision 0015).
+#
+#   gate   no AI, read-only token   anything to rule on? waits for CI
+#   think  AI, read-only token      weigh the evidence; merge, rework or human
+#   act    no AI, Judge App token   the scripted veto, then merge, ask for a
+#                                   rework, or flag a person
+#
+# The veto can only make the outcome more careful. See docs/decisions.
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: Issue whose reviewed Builder pull request to rule on.
+        type: number
+        required: true
+      anthropic-organization-id:
+        description: Anthropic organization UUID (an identifier, not a secret).
+        type: string
+        required: true
+      anthropic-federation-rule-id:
+        description: Workload identity federation rule ID (fdrl_...).
+        type: string
+        required: true
+      anthropic-service-account-id:
+        description: Service account the federated token acts as (svac_...).
+        type: string
+        required: true
+      anthropic-workspace-id:
+        description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
+        type: string
+        required: false
+        default: ""
+      inspector-login:
+        description: The Inspector App's bot login, whose review is the evidence.
+        type: string
+        required: true
+      judge-login:
+        description: The Judge App's bot login, to rule once per commit.
+        type: string
+        required: true
+      auto-merge:
+        description: >-
+          Whether this repository allows automatic merges of ordinary code
+          (its autonomy level). When false, a merge ruling is held for a person.
+        type: boolean
+        required: false
+        default: false
+      dry-run:
+        description: Development runs. Rule and print the result instead of acting on it.
+        type: boolean
+        required: false
+        default: false
+      target-repository:
+        description: Dry runs only. The repository to rule in, instead of this one.
+        type: string
+        required: false
+        default: ""
+    # Pass by name; the values come from the caller's hive-judge environment
+    # (GitHub's rule for environment secrets in reusable workflows).
+    secrets:
+      JUDGE_APP_ID:
+        required: false
+      JUDGE_PRIVATE_KEY:
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: hive-judge-${{ github.repository }}-${{ inputs.issue-number }}
+  cancel-in-progress: false
+
+env:
+  TARGET: ${{ inputs.target-repository || github.repository }}
+  # A third model, different from the Builder's and the Inspector's, so a
+  # merge needs two independent models to agree (decision 0015).
+  CLAUDE_MODEL: claude-fable-5-2
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      pr: ${{ steps.gate.outputs.pr }}
+      head: ${{ steps.gate.outputs.head }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          OVERRIDE: ${{ inputs.target-repository }}
+          INSPECTOR: ${{ inputs.inspector-login }}
+          JUDGE: ${{ inputs.judge-login }}
+        run: |
+          if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
+            echo "target-repository is only for dry runs" >&2
+            exit 1
+          fi
+          flags=()
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
+          set +e
+          python3 .hive/scripts/hive_judge.py gate --repo "$TARGET" --issue "$ISSUE" \
+            --inspector-login "$INSPECTOR" --judge-login "$JUDGE" \
+            --output "$GITHUB_OUTPUT" "${flags[@]}"
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+      # The ruling weighs CI's result, so wait (up to 20 minutes) for every
+      # check on the head commit to finish. Still pending after that, the
+      # veto holds any merge ruling.
+      - name: Wait for CI
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.gate.outputs.pr }}
+        run: |
+          for _ in $(seq 1 40); do
+            pending=$(gh pr checks "$PR" --repo "$TARGET" --json bucket \
+              --jq '[.[] | select(.bucket == "pending")] | length' 2>/dev/null || echo 1)
+            [ "$pending" = 0 ] && break
+            sleep 30
+          done
+          gh pr checks "$PR" --repo "$TARGET" --json name,bucket \
+            --jq '.[] | "\(.bucket)\t\(.name)"' || true
+
+  think:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write # Workload identity federation to the Claude API
+    outputs:
+      ruling: ${{ steps.claude.outputs.structured_output }}
+      usage: ${{ steps.usage.outputs.json }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the pull request's head (read-only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.TARGET }}
+          ref: ${{ needs.gate.outputs.head }}
+          persist-credentials: false
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Build context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          PR: ${{ needs.gate.outputs.pr }}
+          INSPECTOR: ${{ inputs.inspector-login }}
+        run: |
+          # The checkout is the Builder's unmerged commit. Claude Code reads
+          # these to start helper programs, so they go before Claude starts
+          # (with --strict-mcp-config below as a second guard).
+          rm -rf .mcp.json .claude
+          mkdir -p .hive-context
+          python3 .hive/scripts/hive_judge.py context --repo "$TARGET" --issue "$ISSUE" \
+            --inspector-login "$INSPECTOR" --out .hive-context/context.json
+          gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
+
+      - name: Load output schema
+        id: schema
+        run: echo "json=$(jq -c . .hive/schemas/judge.schema.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Think
+        id: claude
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          anthropic_organization_id: ${{ inputs.anthropic-organization-id }}
+          anthropic_federation_rule_id: ${{ inputs.anthropic-federation-rule-id }}
+          anthropic_service_account_id: ${{ inputs.anthropic-service-account-id }}
+          anthropic_workspace_id: ${{ inputs.anthropic-workspace-id }}
+          # Same restricted path as the Planner: this job's token only reads.
+          github_token: ${{ github.token }}
+          allowed_non_write_users: "*"
+          prompt: |
+            Run the Judge for issue #${{ inputs.issue-number }}, pull request #${{ needs.gate.outputs.pr }}.
+            Context file: .hive-context/context.json
+            Diff file: .hive-context/pr.diff
+            Overlay: .github/hive/judge.md (may not exist)
+            Return the structured output.
+          claude_args: >-
+            --plugin-dir .hive/plugin
+            --agent hive:judge
+            --model ${{ env.CLAUDE_MODEL }}
+            --max-turns 30
+            --setting-sources user
+            --strict-mcp-config
+            --tools Read,Glob,Grep
+            --allowedTools Read,Glob,Grep
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+      - name: Read usage
+        id: usage
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          usage=$(jq -c '[.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}' "$EXECUTION_FILE")
+          echo "json=$usage" >> "$GITHUB_OUTPUT"
+
+  act:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true' && !inputs.dry-run && needs.think.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: hive-judge
+    permissions:
+      contents: read
+      issues: write # only for the failure report; everything else uses the App token
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Check the App secrets arrived
+        env:
+          APP_ID: ${{ secrets.JUDGE_APP_ID }}
+          APP_KEY: ${{ secrets.JUDGE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo "::error::JUDGE_APP_ID or JUDGE_PRIVATE_KEY is empty. The caller must pass both by name, and they must exist in its hive-judge environment."
+            exit 1
+          fi
+
+      - name: Judge App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.JUDGE_APP_ID }}
+          private-key: ${{ secrets.JUDGE_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Validate the ruling and apply the veto
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          HEAD: ${{ needs.gate.outputs.head }}
+          RULING: ${{ needs.think.outputs.ruling }}
+          AUTO_MERGE: ${{ inputs.auto-merge }}
+          THINK_RESULT: ${{ needs.think.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$RULING" > "$RUNNER_TEMP/ruling.json"
+          flags=()
+          [ "$AUTO_MERGE" = true ] && flags+=(--auto-merge)
+          python3 .hive/scripts/hive_judge.py plan --repo "$TARGET" --issue "$ISSUE" \
+            --head "$HEAD" --ruling "$RUNNER_TEMP/ruling.json" "${flags[@]}" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+
+      - name: Carry out the ruling
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          PR: ${{ needs.gate.outputs.pr }}
+          HEAD: ${{ needs.gate.outputs.head }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .hive/scripts/hive_judge.py apply --repo "$TARGET" --issue "$ISSUE" \
+            --pr "$PR" --head "$HEAD" --plan "$RUNNER_TEMP/plan.json" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT"
+
+      - name: Report a failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # The think job's cost is recorded even though act failed.
+          python3 .hive/scripts/hive_builder.py record --repo "$TARGET" --issue "$ISSUE" \
+            --role judge --reason "the act job failed before it could report" \
+            --think-result "$THINK_RESULT" || true
+          gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human
+          printf '%s\n' "<!-- hive:judge -->" \
+            "**Judge** failed before it could carry out a ruling." "" \
+            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and run the Judge again." "" \
+            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+
+  preview:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true' && inputs.dry-run && needs.think.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Validate and print the ruling (dry run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          HEAD: ${{ needs.gate.outputs.head }}
+          RULING: ${{ needs.think.outputs.ruling }}
+          AUTO_MERGE: ${{ inputs.auto-merge }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$RULING" > "$RUNNER_TEMP/ruling.json"
+          flags=()
+          [ "$AUTO_MERGE" = true ] && flags+=(--auto-merge)
+          python3 .hive/scripts/hive_judge.py plan --repo "$TARGET" --issue "$ISSUE" \
+            --head "$HEAD" --ruling "$RUNNER_TEMP/ruling.json" "${flags[@]}" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+          echo "usage: $THINK_USAGE"
+          jq -r '.action, "veto: \(.veto // [])", "", (.body // .reason // "")' "$RUNNER_TEMP/plan.json"
