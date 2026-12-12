@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.3](https://github.com/cacack/hive/compare/v0.5.2...v0.5.3) (2026-12-12)
+
+
+### Features
+
+* add per-repository policy file loader ([354877f](https://github.com/cacack/hive/commit/354877fd39f53bf66af6aa94a50deb7bf6357077)), closes [#39](https://github.com/cacack/hive/issues/39)
+* **inspector:** add a pull-request mode for human pull requests ([48c55dd](https://github.com/cacack/hive/commit/48c55dd60f339a0ea308d27ed50519bc8ce06a67)), closes [#40](https://github.com/cacack/hive/issues/40)
+* **inspector:** review a person's pull request on request ([5355f74](https://github.com/cacack/hive/commit/5355f7473b04cef9a6e54630cb610c2854a9674d)), closes [#40](https://github.com/cacack/hive/issues/40)
+* read each role's policy from .github/hive/hive.toml ([6ef1322](https://github.com/cacack/hive/commit/6ef132259acacb437a2de9c382c679f366f36be0)), closes [#39](https://github.com/cacack/hive/issues/39)
+
+
+### Bug Fixes
+
+* **inspector:** only a missing pull request is a gate skip ([5686267](https://github.com/cacack/hive/commit/568626791bb524eb2da4950136ce995a66b3ba73)), closes [#40](https://github.com/cacack/hive/issues/40)
+* let the triggering App start the Inspector and the Judge ([6780f9a](https://github.com/cacack/hive/commit/6780f9ac743374294fee6a20aac9e89b00a7b61c))
+* let the triggering App start the Inspector and the Judge ([9c34cbb](https://github.com/cacack/hive/commit/9c34cbbf7e3a5727e3074964c3a5d581596fbdc4))
+
 ## [0.5.2](https://github.com/cacack/hive/compare/v0.5.1...v0.5.2) (2026-12-12)
 
 
