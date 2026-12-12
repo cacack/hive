@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.2](https://github.com/cacack/hive/compare/v0.5.1...v0.5.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **judge:** merge with a prose body so changelogs don't list changes twice ([e736a19](https://github.com/cacack/hive/commit/e736a19ae553e01218e67b246fd9ac4716ddabb4))
+
+
+### Documentation
+
+* add flows page and bring role docs up to v0.5 ([3457f40](https://github.com/cacack/hive/commit/3457f401acf5084aa248491f1f491ee3aade0c3a))
+* describe the dependency source the reviewers read ([b40b8c6](https://github.com/cacack/hive/commit/b40b8c68c02b09fad9afc6a3f8aabbcdad6d9aa1))
+
 ## [0.5.1](https://github.com/cacack/hive/compare/v0.5.0...v0.5.1) (2026-12-12)
 
 
