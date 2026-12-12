@@ -3,6 +3,8 @@
 How to adopt hive in a repository, one role at a time. Replace
 `OWNER/REPO` with yours. Start with the Planner and the reconciler (steps
 1 to 6); each later role is optional and builds on the ones before it.
+[The rollout runbook](docs/operations/rollout.md) gives the order, the
+checks between roles, and how to move to a newer release.
 
 ## What each role needs
 

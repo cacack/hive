@@ -1,5 +1,9 @@
 # Runbook
 
+What to do when a run stops, holds or surprises you. To add hive to a
+repository or move it to a newer release, see
+[the rollout runbook](rollout.md).
+
 ## Stop the hive on one issue
 
 Add `agent-stop`. Every role checks it at the gate and again before
