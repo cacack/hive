@@ -1,0 +1,248 @@
+# Flows: who wakes whom, and as which identity
+
+The [overview](overview.md) says what each role does and which labels
+exist. This page follows one issue through the hive and shows, at each
+step, what started the run, which credential it used, and which model
+did the thinking.
+
+## Who wakes whom
+
+No role calls another. Each leaves a label, and the label event starts
+the next role's caller workflow.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as Maintainer
+    participant I as Issue and pull request
+    participant P as Planner
+    participant B as Builder
+    participant N as Inspector
+    participant J as Judge
+    participant CI as CI
+
+    Note over I: Anyone opens an issue
+    I->>P: issues.opened
+    P->>I: proposal comment, triaged (GITHUB_TOKEN)
+    Note over P,I: GITHUB_TOKEN labels wake nothing. The next step is a person.
+
+    M->>I: ready
+    I->>B: issues.labeled: ready
+    B->>I: in-progress (claim job, GITHUB_TOKEN)
+    B->>I: push hive/issue-N, open pull request, in-review (Builder App)
+    I->>CI: pull_request
+    I->>N: issues.labeled: in-review
+
+    alt blocking or major findings
+        N->>I: review: request changes, rework (Inspector App)
+        I->>B: issues.labeled: rework (two rounds at most)
+    else no rework needed
+        N->>I: review, inspected (Inspector App)
+        I->>J: issues.labeled: inspected
+    end
+
+    J-->>CI: wait for checks on the head commit
+    alt merge ruling, and the scripted veto allows it
+        J->>I: merge (Judge App)
+    else merge ruling, held by the veto
+        J->>I: ruling comment, human-merge
+    else rework ruling
+        J->>I: rework
+        I->>B: issues.labeled: rework
+    else human ruling
+        J->>I: question, needs-human
+    end
+```
+
+| Role | Started by | The event exists because | Also started by |
+|---|---|---|---|
+| Planner | `issues.opened`, or `needs-triage` added | A person opened or relabeled the issue | The reconciler, through `workflow_dispatch` |
+| Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | Manual dispatch |
+| Inspector | `in-review` added | The Builder App set it. Events an App causes start workflows; events `GITHUB_TOKEN` causes don't ([0006](../decisions/0006-app-identity-for-act-jobs.md)) | Manual dispatch |
+| Judge | `inspected` added | The Inspector App set it | Manual dispatch |
+| Reconciler | A schedule | — | Manual dispatch (a dry run by default) |
+
+The reconciler dispatches only the Planner today. A missed `in-review` or
+`inspected` event is recovered by dispatching that role's caller by hand.
+
+Every gate re-reads the issue before going on, so a duplicate or late
+event does nothing ([0005](../decisions/0005-level-triggered.md)).
+
+## Label states
+
+```mermaid
+stateDiagram-v2
+    [*] --> needs_triage: reconciler, missed event
+    [*] --> triaged: Planner
+    needs_triage --> triaged: Planner
+    triaged --> ready: maintainer
+    ready --> in_progress: Builder claim
+    in_progress --> in_review: Builder act
+    in_review --> rework: Inspector, or a maintainer
+    in_review --> inspected: Inspector
+    rework --> in_progress: Builder claim, rounds 1 and 2
+    rework --> needs_human: Builder claim, round 3
+    inspected --> rework: Judge
+    inspected --> needs_human: Judge
+    inspected --> [*]: Judge merges, or a maintainer does
+    needs_human --> needs_triage: maintainer, retry
+```
+
+Any state can also move to `needs-human` (a hold, a rejection or a
+failure), and `agent-stop` halts every role in any state. The full table
+is in the [overview](overview.md#transitions).
+
+## Credentials
+
+A run uses two kinds of credential, and they never meet in one job: the
+job that talks to Claude can't write to GitHub, and the job that writes
+to GitHub runs no AI ([0002](../decisions/0002-think-act.md)).
+
+### Claude: workload identity federation
+
+No API key is stored. Each think job trades its GitHub identity for a
+short-lived Claude token
+([0003](../decisions/0003-workload-identity-federation.md),
+[setup guide](../guides/workload-identity-federation.md)).
+
+```mermaid
+sequenceDiagram
+    participant T as Think job
+    participant G as GitHub OIDC
+    participant A as Claude platform
+    participant C as Claude API
+
+    T->>G: request an identity token (id-token: write)
+    G-->>T: signed token: repository, ref, event, job_workflow_ref
+    T->>A: exchange it, naming the rule and service account
+    A->>A: check the claims against the federation rule
+    A-->>T: token for the hive workspace, 10 minutes
+    T->>C: run the role's session
+```
+
+The rule only passes a listed repository, on the default branch, on an
+`issues` or `workflow_dispatch` event, from a job inside one of hive's
+reusable workflows. Anything else gets no token
+([0007](../decisions/0007-shared-federation-rule.md)). The workspace's
+spend limit is the ceiling on cost.
+
+The Builder differs because its session has Bash. The runner makes the
+exchange and writes the token to a file; the container mounts that file
+read-only and Claude Code reads it through a key helper. The runner
+re-exchanges every four minutes. The container has no GitHub token and no
+way to request an identity token, and its only route out is a proxy that
+allows the Claude API alone
+([0011](../decisions/0011-builder-container-and-handoff.md)).
+
+### GitHub: a job token to read, an App token to write
+
+```mermaid
+sequenceDiagram
+    participant Act as Act job (no AI)
+    participant E as Environment (default branch only)
+    participant GH as GitHub
+
+    Act->>E: read the role's App ID and private key
+    Note over Act,E: The caller passes the secrets by name
+    Act->>GH: mint an installation token: one repository, named permissions
+    GH-->>Act: token, expires with the job
+    Act->>GH: validated action: push, review, label, or merge
+```
+
+Gate and think jobs use the workflow's `GITHUB_TOKEN`, read-only. The
+Planner's act job uses it too, with `issues: write`, since nothing needs
+to wake after it. From the Builder on, each act job mints a token for its
+own App.
+
+## Identities
+
+| Role | Job | AI | GitHub credential | Can write | Claude |
+|---|---|---|---|---|---|
+| Planner | gate | no | `GITHUB_TOKEN` | nothing | — |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | act | no | `GITHUB_TOKEN` | issues | — |
+| Builder | gate | no | `GITHUB_TOKEN` | nothing | — |
+| | claim | no | `GITHUB_TOKEN` | issues (the label swap) | — |
+| | think | yes, in a container | none inside the container | nothing | federation, exchanged on the runner |
+| | act | no | Builder App, `hive-builder` environment | contents, pull requests, issues | — |
+| Inspector | gate | no | `GITHUB_TOKEN` | nothing | — |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | act | no | Inspector App, `hive-inspector` environment | pull requests, issues | — |
+| Judge | gate | no | `GITHUB_TOKEN`, with `checks: read` | nothing | — |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | act | no | Judge App, `hive-judge` environment | contents (the merge), pull requests, issues | — |
+| Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner | — |
+
+Each App is separate, so branch rules can tell the roles apart: a review
+the Builder needs can't come from the Builder, and only the Judge App
+merges. None of them belongs in a ruleset's bypass list. The Builder App
+has no Workflows permission, so GitHub refuses any push of its that
+changes a workflow. App act jobs also hold `GITHUB_TOKEN` with
+`issues: write`, used only to report a failure that happens before the
+App token exists.
+
+Dry runs replace the act job with a read-only `preview` job that prints
+what would have happened.
+
+## Whose word counts
+
+Authority comes from a verified identity, never from text
+([0001](../decisions/0001-zero-trust.md)). These are the identity checks,
+and where they run:
+
+| Signal | Counts when it comes from | Checked by |
+|---|---|---|
+| `ready` | An account with write access that isn't a bot, per the issue timeline | Builder gate |
+| `rework` | An account with write access, or an App the caller lists in `trusted-reviewer-apps` | Builder gate |
+| Any state label | An account with triage access or above, `github-actions[bot]`, or an App the caller lists in `trusted-apps`. Otherwise the issue is flagged `needs-human` | Reconciler |
+| `needs-triage` as a retry | A person with triage access; that run skips the pre-screen | Planner gate |
+| The review the Judge weighs | The login the caller names in `inspector-login` | Judge gate |
+| A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
+| A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
+
+Two things follow that are easy to miss:
+
+- **The lists are part of the control surface.** Adding an App to
+  `trusted-reviewer-apps` or `trusted-apps` lets it move work forward.
+  Change them the way you would change a ruleset.
+- **A maintainer's own tools are the maintainer.** If a local agent or
+  script uses a maintainer's GitHub login, its `ready` or merge is that
+  maintainer's, as far as GitHub and hive can tell. hive's Apps can never
+  pass the "account with write access that isn't a bot" check; what a
+  maintainer's own tools may do is decided by that maintainer's local
+  permissions, not by hive.
+
+## Models
+
+| Role | Model | Why this one | Tools | Turn limit | Job timeout |
+|---|---|---|---|---|---|
+| Planner | `claude-sonnet-5-5` | — | Read, Glob, Grep | 15 | 10 min |
+| Builder | `claude-sonnet-5-5` | — | Read, Glob, Grep, Edit, Write, Bash, Agent, Skill | 60 (`max-turns`) | 45 min |
+| Inspector | `claude-opus-5-5` | Different from the Builder's, so the review doesn't share its blind spots ([0013](../decisions/0013-inspector.md)) | Read, Glob, Grep | 30 | 20 min |
+| Judge | `claude-fable-5-2` | Different from both, so an automatic merge needs two independent models to agree ([0015](../decisions/0015-judge-rules-on-merge.md)) | Read, Glob, Grep | 30 | 20 min |
+
+The reconciler, the pre-screen and every gate and act job use no model.
+
+Models are set in hive's workflows, not by the caller, so a model change
+is a hive release and reaches a repository only when it moves its pin.
+The Claude Code version is pinned the same way. If the Builder's model
+changes, check that the Inspector's and the Judge's still differ from it
+and from each other.
+
+## Autonomy is the repository's setting
+
+hive doesn't decide how much a repository lets it do. The caller sets
+that, per kind of action:
+
+| Caller input | What it controls |
+|---|---|
+| `auto-merge` (Judge, default `false`) | Whether a merge ruling on ordinary code merges, or waits for a person |
+| `human-merge-paths` (Inspector) | Paths whose changes only a person merges, whatever the Judge rules ([0014](../decisions/0014-human-merge-paths.md)) |
+| `protected-paths` (Builder) | Paths the Builder may never push at all |
+
+A useful rule for raising a level: turn it up only once the control that
+makes it safe exists. For example, allow automatic merges after CI
+enforces a coverage floor, and take a path off `human-merge-paths` after
+CI exercises it against the real thing instead of a mock. Whatever the
+settings, hive never merges past a failing required check, and it never
+changes its own caller workflows.

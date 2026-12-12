@@ -18,7 +18,8 @@ including the maintainer's own issues and the hive's own output.
 
 ## Status
 
-Early. Four roles are available, plus the reconciler that keeps them going:
+Early. Four roles are available, plus two scripted helpers (the reconciler
+and the pre-screen) that run no AI:
 
 | Role | What it does | Status |
 |---|---|---|
@@ -60,6 +61,7 @@ store or leak. Full setup is in [USAGE.md](USAGE.md).
 - [USAGE.md](USAGE.md): adopt a role in a repository
 - [CONSTITUTION.md](CONSTITUTION.md): mission, principles, non-goals
 - [docs/architecture/overview.md](docs/architecture/overview.md): roles, events, trust boundaries
+- [docs/architecture/flows.md](docs/architecture/flows.md): who wakes whom, credentials, identities and models, with diagrams
 - [docs/decisions/](docs/decisions/): why it's built this way
 - [docs/guides/workload-identity-federation.md](docs/guides/workload-identity-federation.md): Claude Console setup
 - [docs/operations/runbook.md](docs/operations/runbook.md): stopping, retrying, reading rejections

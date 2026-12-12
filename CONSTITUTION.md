@@ -34,7 +34,9 @@ moving, and want every agent action to be bounded, visible and reversible.
 ## Non-goals
 
 - A general agent platform or framework.
-- Autonomous merges or releases in the 0.x series.
+- Merging without a repository's opt-in. Automatic merges are off unless
+  the caller turns them on, and scripted checks can always stop one.
+- Autonomous releases in the 0.x series.
 - GitHub Enterprise Server (the workflows rely on github.com-only contexts).
 - Running code from an issue in any intake role.
 

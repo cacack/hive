@@ -15,6 +15,16 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
 | Judge | deciding | A Builder pull request reaches `inspected` | Rules merge, rework or human on a third model; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | v0.5 |
 
+Three more roles are designed and not built. An **Explorer** (acting)
+scouts on a schedule for upstream changes and ideas, and hands survey
+issues to the Planner. An **Oracle** (deciding) answers whether a proposal
+serves the maintainer's stated goals; it never adds to them. A
+**Chronicler** (acting) reads the [run records](#run-records) and proposes
+changes to charters, overlays and thresholds, which a maintainer approves.
+
+[flows.md](flows.md) follows one issue through the roles, with the
+credential and model used at each step.
+
 ## Labels are the state machine
 
 | Label | Meaning | Set by |
@@ -35,7 +45,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 |---|---|---|---|
 | (none) | `needs-triage` | The reconciler, for an issue whose event was missed | v0.2 |
 | (none) or `needs-triage` | `triaged` | Planner act job | v0.1 |
-| `triaged` | `ready` | A maintainer (write access, not a bot) | planned |
+| `triaged` | `ready` | A maintainer (write access, not a bot) | v0.3, by the Builder's gate |
 | `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready` | v0.3 |
 | `in-progress` | `in-review` | Builder act job, when it opens or updates a pull request | v0.3 |
 | `in-review` | `rework` | A maintainer, or the Inspector act job on blocking or major findings ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
@@ -145,4 +155,5 @@ Controls enforced outside the prompt:
 - One concurrent run per issue.
 - The [pre-screen](pre-screen.md) and a rate limit on new issues, before
   any token is spent.
-- Harden Runner on every job (audit mode in v0.1; see the runbook).
+- Harden Runner on every job (block mode on the Builder's think job, audit
+  mode elsewhere; see the runbook).

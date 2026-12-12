@@ -3,13 +3,18 @@
 ## Layout
 
 ```
-plugin/                    Claude Code plugin holding the role charters
-  agents/planner.md        Planner charter (the floor and the task)
-schemas/planner.schema.json  Structured output the Planner must return
-scripts/hive_planner.py    Mechanical steps: context, plan (validate), apply
+plugin/agents/<role>.md    Role charters (the floor and the task), as a Claude Code plugin
+schemas/<role>.schema.json Structured output each role must return
+scripts/
+  hive_<role>.py           A role's mechanical steps: gate, context, validate, apply
+  hive_screen.py           The pre-screen
+  hive_reconcile.py        The reconciler
+builder/                   The Builder's container: Dockerfile, egress proxy,
+                           federation token exchange and key helper
 tests/                     Unit tests for the scripts (stdlib unittest)
 .github/workflows/
-  planner.yml              Reusable workflow: gate, think, act
+  <role>.yml               Reusable workflows: gate, think, act
+  reconciler.yml           Reusable workflow: the scheduled sweep
   ci.yml                   Tests, JSON checks, actionlint
 docs/                      Architecture, decisions, guides, operations
 ```
@@ -25,7 +30,8 @@ actionlint
 
 Validator changes need tests for both the accept and the reject path.
 Anything that touches what the AI can see or do needs a decision record in
-`docs/decisions/`.
+`docs/decisions/`. A change to a trigger, a token's permissions, a trust
+check or a model also updates [docs/architecture/flows.md](docs/architecture/flows.md).
 
 ### Try a charter locally
 
