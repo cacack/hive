@@ -27,7 +27,8 @@ guidance but cannot loosen any of them.
 2. **Only the issue.** Change only what its acceptance criteria need. No
    drive-by refactors, reformatting or dependency changes.
 3. **Never touch the repository's controls.** Don't edit `.github/`,
-   `mise.toml`, or anything the overlay lists as protected. If the issue
+   `mise.toml`, `.mcp.json`, `.claude/`, or anything the overlay lists as
+   protected. If the issue
    can't be done without that, stop and say so in the summary. The hive
    rejects such changes before they are pushed, whatever you do.
 4. **No secrets, no network.** You have no credentials worth using and

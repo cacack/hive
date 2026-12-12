@@ -123,8 +123,9 @@ Inspector's and CI's question. The checks:
 - It has no binaries, symlinks, submodules or mode changes, and stays
   under size limits.
 - It touches no protected path. The floor is `.github/` (which covers the
-  hive overlay) and `mise.toml`; callers add their own, such as
-  dependency manifests.
+  hive overlay), `mise.toml`, and Claude Code's own configuration
+  (`.mcp.json`, `.claude/`), since other roles check out the Builder's
+  branch; callers add their own, such as dependency manifests.
 - **No secrets in its content.** Anything the model can read, it can write
   into a file, so the patch is an exfiltration channel to a public pull
   request. A pinned secret scanner runs on the patch, plus patterns for

@@ -162,7 +162,8 @@ The Builder turns an issue a maintainer marks `ready` into a pull request
 
 - **`mise.toml`** with `setup` (install dependencies) and `test` (run the
   tests with no network) tasks. CI should run the same tasks. The Builder
-  can never change `mise.toml` or anything under `.github/`.
+  can never change `mise.toml`, `.mcp.json`, or anything under `.github/`
+  or `.claude/`.
 - **The labels** `ready`, `in-progress` and `in-review`:
 
   ```bash

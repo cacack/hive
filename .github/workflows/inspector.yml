@@ -169,6 +169,10 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           PR: ${{ needs.gate.outputs.pr }}
         run: |
+          # The checkout is the Builder's unmerged commit. Claude Code reads
+          # these to start helper programs, so they go before Claude starts
+          # (with --strict-mcp-config below as a second guard).
+          rm -rf .mcp.json .claude
           mkdir -p .hive-context
           python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" --issue "$ISSUE" \
             --out .hive-context/context.json
@@ -201,6 +205,7 @@ jobs:
             --model ${{ env.CLAUDE_MODEL }}
             --max-turns 30
             --setting-sources user
+            --strict-mcp-config
             --tools Read,Glob,Grep
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'
