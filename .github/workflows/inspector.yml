@@ -1,0 +1,345 @@
+name: Inspector
+
+# Inspector: an independent review of a Builder pull request (decision 0013).
+#
+#   gate   no AI, read-only token      is there a new commit to review?
+#   think  AI, read-only token         read the issue, the claims and the
+#                                      diff; return a structured verdict
+#   act    no AI, Inspector App token  path rule (0014), post the review,
+#                                      ask for a rework on serious findings
+#
+# The AI never holds a write token and never runs code. See docs/decisions.
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: Issue whose Builder pull request to review.
+        type: number
+        required: true
+      anthropic-organization-id:
+        description: Anthropic organization UUID (an identifier, not a secret).
+        type: string
+        required: true
+      anthropic-federation-rule-id:
+        description: Workload identity federation rule ID (fdrl_...).
+        type: string
+        required: true
+      anthropic-service-account-id:
+        description: Service account the federated token acts as (svac_...).
+        type: string
+        required: true
+      anthropic-workspace-id:
+        description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
+        type: string
+        required: false
+        default: ""
+      human-merge-paths:
+        description: >-
+          Comma-separated paths or globs that only a person merges (decision
+          0014). A matching pull request gets the human-merge label. A path
+          ending in / covers everything under it.
+        type: string
+        required: false
+        default: ""
+      reviewer-login:
+        description: The Inspector App's bot login, to skip commits it already reviewed.
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: Development runs. Review and print the result instead of posting it.
+        type: boolean
+        required: false
+        default: false
+      target-repository:
+        description: Dry runs only. The repository to review in, instead of this one.
+        type: string
+        required: false
+        default: ""
+    # Pass by name; the values come from the caller's hive-inspector
+    # environment (GitHub's rule for environment secrets in reusable workflows).
+    secrets:
+      INSPECTOR_APP_ID:
+        required: false
+      INSPECTOR_PRIVATE_KEY:
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: hive-inspector-${{ github.repository }}-${{ inputs.issue-number }}
+  cancel-in-progress: false
+
+env:
+  TARGET: ${{ inputs.target-repository || github.repository }}
+  # A different model from the Builder's, so the review doesn't share its
+  # blind spots (decision 0013).
+  CLAUDE_MODEL: claude-opus-5-5
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      pr: ${{ steps.gate.outputs.pr }}
+      head: ${{ steps.gate.outputs.head }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          OVERRIDE: ${{ inputs.target-repository }}
+          REVIEWER: ${{ inputs.reviewer-login }}
+        run: |
+          if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
+            echo "target-repository is only for dry runs" >&2
+            exit 1
+          fi
+          flags=()
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
+          set +e
+          python3 .hive/scripts/hive_inspector.py gate --repo "$TARGET" --issue "$ISSUE" \
+            --reviewer "$REVIEWER" --output "$GITHUB_OUTPUT" "${flags[@]}"
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+  think:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write # Workload identity federation to the Claude API
+    outputs:
+      review: ${{ steps.claude.outputs.structured_output }}
+      usage: ${{ steps.usage.outputs.json }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the pull request's head (read-only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.TARGET }}
+          ref: ${{ needs.gate.outputs.head }}
+          persist-credentials: false
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Build context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          PR: ${{ needs.gate.outputs.pr }}
+        run: |
+          # The checkout is the Builder's unmerged commit. Claude Code reads
+          # these to start helper programs, so they go before Claude starts
+          # (with --strict-mcp-config below as a second guard).
+          rm -rf .mcp.json .claude
+          mkdir -p .hive-context
+          python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" --issue "$ISSUE" \
+            --out .hive-context/context.json
+          gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
+
+      - name: Load output schema
+        id: schema
+        run: echo "json=$(jq -c . .hive/schemas/inspector.schema.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Think
+        id: claude
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          anthropic_organization_id: ${{ inputs.anthropic-organization-id }}
+          anthropic_federation_rule_id: ${{ inputs.anthropic-federation-rule-id }}
+          anthropic_service_account_id: ${{ inputs.anthropic-service-account-id }}
+          anthropic_workspace_id: ${{ inputs.anthropic-workspace-id }}
+          # Same restricted path as the Planner: this job's token only reads.
+          github_token: ${{ github.token }}
+          allowed_non_write_users: "*"
+          prompt: |
+            Run the Inspector for issue #${{ inputs.issue-number }}, pull request #${{ needs.gate.outputs.pr }}.
+            Context file: .hive-context/context.json
+            Diff file: .hive-context/pr.diff
+            Overlay: .github/hive/inspector.md (may not exist)
+            Return the structured output.
+          claude_args: >-
+            --plugin-dir .hive/plugin
+            --agent hive:inspector
+            --model ${{ env.CLAUDE_MODEL }}
+            --max-turns 30
+            --setting-sources user
+            --strict-mcp-config
+            --tools Read,Glob,Grep
+            --allowedTools Read,Glob,Grep
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+      - name: Read usage
+        id: usage
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          usage=$(jq -c '[.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}' "$EXECUTION_FILE")
+          echo "json=$usage" >> "$GITHUB_OUTPUT"
+
+  act:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true' && !inputs.dry-run && needs.think.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: hive-inspector
+    permissions:
+      contents: read
+      issues: write # only for the failure report; everything else uses the App token
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Check the App secrets arrived
+        env:
+          APP_ID: ${{ secrets.INSPECTOR_APP_ID }}
+          APP_KEY: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo "::error::INSPECTOR_APP_ID or INSPECTOR_PRIVATE_KEY is empty. The caller must pass both by name, and they must exist in its hive-inspector environment."
+            exit 1
+          fi
+
+      - name: Inspector App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.INSPECTOR_APP_ID }}
+          private-key: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Validate the review and apply the path rule
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          REVIEW: ${{ needs.think.outputs.review }}
+          HUMAN_MERGE: ${{ inputs.human-merge-paths }}
+          THINK_RESULT: ${{ needs.think.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
+          python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" --issue "$ISSUE" \
+            --review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          PR: ${{ needs.gate.outputs.pr }}
+          HEAD: ${{ needs.gate.outputs.head }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .hive/scripts/hive_inspector.py apply --repo "$TARGET" --issue "$ISSUE" \
+            --pr "$PR" --head "$HEAD" --plan "$RUNNER_TEMP/plan.json" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT"
+
+      - name: Report a failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human
+          printf '%s\n' "<!-- hive:inspector -->" \
+            "**Inspector** failed before it could post a review." "" \
+            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and run the Inspector again." "" \
+            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+
+  preview:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true' && inputs.dry-run && needs.think.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Validate and print the review (dry run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          REVIEW: ${{ needs.think.outputs.review }}
+          HUMAN_MERGE: ${{ inputs.human-merge-paths }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
+          python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" --issue "$ISSUE" \
+            --review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+          echo "usage: $THINK_USAGE"
+          jq -r '.action, (.event // .reason), "rework: \(.rework // false)", "human-merge: \(.matches)", "", (.body // "")' "$RUNNER_TEMP/plan.json"

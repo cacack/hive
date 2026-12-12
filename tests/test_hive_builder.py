@@ -91,7 +91,8 @@ class Patch(unittest.TestCase):
 
     def test_rejects_protected_floor(self):
         for path in (".github/workflows/ci.yml", ".github/hive/builder.md",
-                     "mise.toml"):
+                     "mise.toml", ".mcp.json", ".claude/settings.json",
+                     ".claude/agents/x.md"):
             with self.subTest(path=path):
                 self.assertIn("protected", hb.check_patch(diff(path), PROTECTED))
 

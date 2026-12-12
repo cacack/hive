@@ -11,7 +11,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Planner | acting | Issue opened, or `needs-triage` added | Proposes labels, acceptance criteria, duplicates, questions. Reads only | v0.1 |
 | Product owner | deciding | A schedule | Ranks the backlog and proposes what's next | planned |
 | Builder | acting | `ready` (set by a maintainer) | Builds, tests and reviews once in a container; a script checks the patch and opens a pull request ([0011](../decisions/0011-builder-container-and-handoff.md)) | v0.3 |
-| Inspector | deciding | Pull request opened or updated | Reviews independently of whoever built it | planned |
+| Inspector | deciding | A Builder pull request reaches `in-review` | Reviews independently, read-only, on a different model; posts the review as its own App ([0013](../decisions/0013-inspector.md)) | v0.4 |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
 | Judge | deciding | A Builder pull request reviewed by the Inspector, with CI finished; a deadlock between roles | Rules merge, rework or human; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | planned |
 
@@ -37,7 +37,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `triaged` | `ready` | A maintainer (write access, not a bot) | planned |
 | `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready` | v0.3 |
 | `in-progress` | `in-review` | Builder act job, when it opens or updates a pull request | v0.3 |
-| `in-review` | `rework` | A maintainer, or a trusted reviewer App ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
+| `in-review` | `rework` | A maintainer, or the Inspector act job on blocking or major findings ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
 | `rework` | `in-progress` | Builder claim job, within two rounds | v0.4 |
 | `rework` | `needs-human` | Builder claim job, on a third round | v0.4 |
 | `in-review` | `released` | Release act job | planned |
