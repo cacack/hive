@@ -72,8 +72,9 @@ To retry: remove `needs-human` and `in-progress`, add `ready` (or
 ### "won't start another rework"
 
 The pull request already had two rework rounds. Review it yourself: merge
-it, fix it by hand, or close it and the issue. The Judge takes this over
-when it exists.
+it, fix it by hand, or close it and the issue. Decision
+[0015](../decisions/0015-judge-rules-on-merge.md) gives this case to the
+Judge; that part isn't built yet.
 
 ## A new issue got no Planner run
 
@@ -101,15 +102,20 @@ injection attempts.
 
 ## Egress
 
-v0.1 runs Harden Runner in **audit** mode on every job, so it records
-outbound connections without blocking them. After the first runs, collect
-the endpoints from the Harden Runner insights, then switch the jobs to
-`egress-policy: block` with that allow list in a release.
+The Builder's think job runs Harden Runner in **block** mode, and its
+container reaches only the Claude API through the egress proxy, whose log
+lists every refused connection. Every other job still runs Harden Runner
+in **audit** mode, which records outbound connections without blocking
+them. Moving those to `egress-policy: block` with an allow list from the
+Harden Runner insights is still to do.
 
 ## Costs
 
-Each run is capped at 15 turns and a 10-minute job timeout. The workspace
-spend limit is the hard ceiling; check usage in the Console by workspace.
+Each role has a turn limit and a job timeout
+([the table](../architecture/flows.md#models)). The workspace spend limit
+is the hard ceiling; check usage in the Console by workspace. Every run's
+cost is also in its `hive-record:` line, including runs whose act job
+failed.
 
 ## A pull request got `human-merge`
 

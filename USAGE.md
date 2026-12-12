@@ -1,6 +1,32 @@
 # Using hive
 
-How to adopt the Planner in a repository. Replace `OWNER/REPO` with yours.
+How to adopt hive in a repository, one role at a time. Replace
+`OWNER/REPO` with yours. Start with the Planner and the reconciler (steps
+1 to 6); each later role is optional and builds on the ones before it.
+
+## What each role needs
+
+| Role | Labels | GitHub App (repository permissions) | Environment and secrets | Caller workflow | Step |
+|---|---|---|---|---|---|
+| Planner | `needs-triage`, `triaged`, `needs-human`, `agent-stop`, `spam` | — | — | `hive-planner.yml` | 1–3 |
+| Reconciler | — | — | — | `hive-reconciler.yml` | 4 |
+| Builder | `ready`, `in-progress`, `in-review`, `rework` | Contents, Pull requests, Issues: write | `hive-builder`: `BUILDER_APP_ID`, `BUILDER_PRIVATE_KEY` | `hive-builder.yml`, plus `mise.toml` | 7 |
+| Inspector | `human-merge` | Pull requests, Issues: write; Contents: read | `hive-inspector`: `INSPECTOR_APP_ID`, `INSPECTOR_PRIVATE_KEY` | `hive-inspector.yml` | 8 |
+| Judge | `inspected` | Contents, Pull requests, Issues: write | `hive-judge`: `JUDGE_APP_ID`, `JUDGE_PRIVATE_KEY` | `hive-judge.yml` | 9 |
+
+Every role with an AI also needs the repository in the federation rule's
+list (step 1). Each environment allows deployments from the default
+branch only, and no App goes in a ruleset's bypass list.
+
+The roles name each other in three places, which are easy to miss:
+
+- the Builder's `trusted-reviewer-apps` lists the Inspector and Judge Apps;
+- the reconciler's `trusted-apps` lists all three Apps;
+- the Judge's `inspector-login` and `judge-login`, and the Inspector's
+  `reviewer-login`, name the Apps' bot logins.
+
+[docs/architecture/flows.md](docs/architecture/flows.md) shows how the
+pieces connect.
 
 ## 1. Set up Claude access
 
@@ -24,8 +50,9 @@ gh label create agent-stop   --repo OWNER/REPO --color 000000 --description "Hiv
 gh label create spam         --repo OWNER/REPO --color 000000 --description "The pre-screen holds this author's later issues"
 ```
 
-`ready`, `in-progress`, `in-review` and `released` are reserved for later
-roles. If they exist, the Planner treats them as state labels too.
+The later roles add their own labels (steps 7 to 9), and `released` is
+reserved. The Planner treats all of them as state labels and never
+proposes them.
 
 Give your other labels clear descriptions. The Planner chooses labels by
 their descriptions.
@@ -230,7 +257,8 @@ reusable workflow environment secrets only when the caller passes them by
 name; hive's act job, which names the environment, receives them. Left
 out, they arrive empty, and the act job stops with an error. Add `ready` to a triaged issue to start it.
 Changes the Builder must never push belong in `protected-paths`; changes
-it may push but that need a human before merging are a later role's job.
+it may push but that need a human before merging belong in the Inspector's
+`human-merge-paths` (step 8).
 
 If your repository runs GitHub's dependency review with a license
 allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
@@ -383,6 +411,8 @@ role.
 
 A Planner run is one Claude session capped at 15 turns and 10 minutes; a
 typical run costs a few cents. A Builder run is longer: it builds, tests and
-runs a six-reviewer panel, and a small feature cost about $1 in testing. Put
+runs a six-reviewer panel, and a small feature cost about $1 in testing. An
+Inspector review of that change cost about $0.25 and the Judge's ruling
+about $0.30. Put
 the service account in a dedicated workspace with a spend limit, so a flood
 of issues has a hard ceiling.
