@@ -53,7 +53,7 @@ MAX_LEN = {"summary": 600, "acceptance_criteria": 300, "questions": 300,
 # this list; see HTML below.
 FORBIDDEN = [
     (re.compile(r"https?://|www\.", re.I), "contains a link"),
-    (re.compile(r"(?<![\w`])@[A-Za-z0-9][\w-]*"), "contains an @-mention"),
+    (re.compile(r"(?<!\w)@[A-Za-z0-9][\w-]*"), "contains an @-mention"),
     (re.compile(r"!\["), "contains an image"),
     (re.compile(r"\]\("), "contains a Markdown link"),
     (re.compile(r"[\x00-\x08\x0b-\x1f\x7f‪-‮⁦-⁩]"),
