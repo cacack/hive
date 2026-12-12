@@ -48,6 +48,15 @@ on:
         type: boolean
         required: false
         default: false
+      dependency-lockfile:
+        description: >-
+          Path to a uv.lock. Its wheels are downloaded (hash-checked, never
+          built or run) and unpacked for the reviewer to read, so it can
+          check a library's real API. Read from the default branch, never
+          the pull request. Empty: off.
+        type: string
+        required: false
+        default: ""
       dry-run:
         description: Development runs. Rule and print the result instead of acting on it.
         type: boolean
@@ -201,6 +210,21 @@ jobs:
             --inspector-login "$INSPECTOR" --out .hive-context/context.json
           gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
 
+      # Source to read, never to run: wheels from the default branch's
+      # lockfile, checked against its hashes (scripts/hive_deps.py).
+      - name: Fetch dependency source
+        if: inputs.dependency-lockfile != ''
+        continue-on-error: true # the review can go on without it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCKFILE: ${{ inputs.dependency-lockfile }}
+        run: |
+          base=$(gh repo view "$TARGET" --json defaultBranchRef --jq .defaultBranchRef.name)
+          gh api "repos/$TARGET/contents/$LOCKFILE?ref=$base" --jq .content | base64 -d > "$RUNNER_TEMP/base.lock"
+          python3 .hive/scripts/hive_deps.py --lock "$RUNNER_TEMP/base.lock" --out .hive-context/deps
+          # Package files are data. Drop anything Claude Code itself would read.
+          find .hive-context/deps \( -name CLAUDE.md -o -name .mcp.json -o -name .claude \) -prune -exec rm -rf {} +
+
       - name: Load output schema
         id: schema
         run: echo "json=$(jq -c . .hive/schemas/judge.schema.json)" >> "$GITHUB_OUTPUT"
@@ -220,6 +244,7 @@ jobs:
             Run the Judge for issue #${{ inputs.issue-number }}, pull request #${{ needs.gate.outputs.pr }}.
             Context file: .hive-context/context.json
             Diff file: .hive-context/pr.diff
+            Dependency source (read-only, may not exist): .hive-context/deps/
             Overlay: .github/hive/judge.md (may not exist)
             Return the structured output.
           claude_args: >-
