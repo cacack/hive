@@ -172,6 +172,16 @@ class Fields(unittest.TestCase):
         with self.assertRaises(hb.hp.Rejected):
             hb.check_fields(fields(criteria=bad))
 
+    def test_code_span_does_not_exempt_html(self):
+        # criterion and evidence share a line, so a stray backtick in one
+        # would re-pair the other's span and leave its HTML outside.
+        bad = [{"criterion": "see the ` note", "status": "met",
+                "evidence": "` <img src=x> `"}]
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields(fields(criteria=bad))
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields(fields(summary="`<version>`"))
+
     def test_rejects_long_title(self):
         with self.assertRaises(hb.hp.Rejected):
             hb.check_fields(fields(title="x" * 73))

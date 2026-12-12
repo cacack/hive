@@ -23,7 +23,12 @@ comment says why and links the run.
   an overlay.
 - **"… contains a link / @-mention / HTML"**: the proposal broke the
   plain-text floor. Read the issue for an injection attempt before
-  retrying.
+  retrying. The Planner alone lets an angle bracket through inside a
+  code span, as in `` `pkg==<version>` ``, and only when the field is one
+  line with no backslash, no doubled or unpaired backtick, and no `<`
+  outside the spans. A harmless placeholder that misses those conditions
+  is still reported as HTML; rewording it in the issue (`VERSION`) and
+  re-queuing clears it.
 - **"Pre-screen held this issue"**: the comment lists the checks that
   fired. Read the issue as data, then either release it (below), close it,
   or label it `spam` so the author's next issues are held too. Hidden

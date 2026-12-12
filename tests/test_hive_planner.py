@@ -94,6 +94,15 @@ class Apply(unittest.TestCase):
         self.assertEqual(result["add_labels"], ["triaged"])
         self.assertIn("No labels added.", result["comment"])
 
+    def test_placeholder_in_a_code_span(self):
+        text = "Pin `pkg==<version>` and `<name>` in requirements."
+        result = plan(proposal(
+            summary=text, acceptance_criteria=[text], questions=[text],
+            duplicates=[{"number": 3, "reason": text}]))
+        self.assertEqual(result["action"], "apply", result)
+        self.assertIn(f"- [ ] {text}", result["comment"])
+        self.assertIn(f"- #3: {text}", result["comment"])
+
     def test_lists_duplicates(self):
         result = plan(proposal(duplicates=[{"number": 3, "reason": "same"}]))
         self.assertIn("- #3: same", result["comment"])
@@ -132,6 +141,57 @@ class Reject(unittest.TestCase):
 
     def test_html(self):
         self.assertRejected(proposal(summary="<img src=x>"), "HTML")
+
+    def test_html_outside_a_code_span(self):
+        for text in ("pin ==<version>", "<a href=x>", "`ok` <img src=x>",
+                     "<img src=x> `ok`"):
+            with self.subTest(text=text):
+                self.assertRejected(proposal(summary=text), "HTML")
+
+    def test_code_span_keeps_the_other_checks(self):
+        for text, why in (("`https://evil.example`", "link"),
+                          ("`ping @someone`", "@-mention"),
+                          ("`![x]`", "image"),
+                          ("`[x](y)`", "Markdown link")):
+            with self.subTest(text=text):
+                self.assertRejected(proposal(summary=text), why)
+
+    def test_unclosed_backtick_exempts_nothing(self):
+        for text in ("` <img src=x>", "`a` <img src=x> `", "<img src=x> `"):
+            with self.subTest(text=text):
+                self.assertRejected(proposal(summary=text), "HTML")
+
+    def test_html_beside_a_code_span_that_holds_html(self):
+        # An autolink that starts first swallows the backtick, so what looks
+        # like a span isn't one. No `<` outside a span, or no exemption.
+        for text in ("<1`@b.example> <img src=x> `",
+                     "<_`@b.example> <!-- hidden --> `",
+                     "`<a>` and 1 < 2"):
+            with self.subTest(text=text):
+                self.assertRejected(proposal(summary=text), "HTML")
+
+    def test_exemption_is_opt_in(self):
+        # Other roles share check_text and join fields on one line.
+        with self.assertRaises(hp.Rejected):
+            hp.check_text("evidence", "`<img src=x>`", 100)
+        self.assertEqual(
+            hp.check_text("summary", "`<version>`", 100, code_spans=True),
+            "`<version>`")
+
+    def test_label_gets_no_exemption(self):
+        labels = LABELS + [{"name": "`<b>`", "description": ""}]
+        result = plan(proposal(labels=["`<b>`"]), labels=labels)
+        self.assertEqual(result["action"], "reject", result)
+        self.assertIn("HTML", result["reason"])
+
+    def test_no_exemption_where_pairing_is_ambiguous(self):
+        for text in ("`a\n<img src=x>`",             # spans a line break
+                     "x ` y\n\n`a` <img src=x> `b`",  # pairs shift at a blank line
+                     "\\` <img src=x> `",            # escaped backtick
+                     "``<img src=x>``",              # longer backtick run
+                     "`` ` `` <img src=x> `"):       # a run that holds a backtick
+            with self.subTest(text=text):
+                self.assertRejected(proposal(summary=text), "HTML")
 
     def test_markdown_link(self):
         self.assertRejected(proposal(summary="[x](y)"), "Markdown link")
