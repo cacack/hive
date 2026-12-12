@@ -139,6 +139,18 @@ class Reject(unittest.TestCase):
         self.assertEqual(plan(proposal(summary="mail a@b.example"))["action"],
                          "apply")
 
+    def test_mention_after_a_backtick(self):
+        # A backtick in front is no exemption: unclosed, or paired with an
+        # earlier one, it leaves the mention outside any code span. Inside a
+        # closed span it is rejected too, like every other mention.
+        for text in ("`@someone", "see `@someone for this", "`a` `@someone",
+                     "`a`@someone", "`@someone`"):
+            with self.subTest(text=text):
+                self.assertRejected(proposal(summary=text), "@-mention")
+                # The Builder, Inspector and Judge call it this way.
+                with self.assertRaisesRegex(hp.Rejected, "@-mention"):
+                    hp.check_text("evidence", text, 100)
+
     def test_html(self):
         self.assertRejected(proposal(summary="<img src=x>"), "HTML")
 
@@ -164,11 +176,15 @@ class Reject(unittest.TestCase):
     def test_html_beside_a_code_span_that_holds_html(self):
         # An autolink that starts first swallows the backtick, so what looks
         # like a span isn't one. No `<` outside a span, or no exemption.
+        # The mention check now stops the first two earlier, so read the
+        # masking itself.
         for text in ("<1`@b.example> <img src=x> `",
                      "<_`@b.example> <!-- hidden --> `",
                      "`<a>` and 1 < 2"):
             with self.subTest(text=text):
-                self.assertRejected(proposal(summary=text), "HTML")
+                self.assertEqual(hp.code_spans_masked(text), text)
+                self.assertRejected(proposal(summary=text), "")
+        self.assertRejected(proposal(summary="`<a>` and 1 < 2"), "HTML")
 
     def test_exemption_is_opt_in(self):
         # Other roles share check_text and join fields on one line.
