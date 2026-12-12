@@ -63,12 +63,30 @@ claims.job_workflow_ref.startsWith("cacack/hive/.github/workflows/")
   in a reusable workflow; it names the reusable workflow and the ref the
   caller pinned. Matching hive's workflows directory covers every role, so
   another workflow in a listed repository can't get a token, even on
-  `main`.
+  `main`. The one exception is
+  [hive's own repository](#hives-own-repository).
 - Issue and manual-dispatch events run on the default branch, so `ref` is
   `refs/heads/main`.
 
 A separate rule and workspace for one repository is only worth it when it
 needs its own spend limit or usage view.
+
+### hive's own repository
+
+hive runs its own roles ([0018](../decisions/0018-hive-on-hive.md)), so
+its rule lists `cacack/hive` beside the other repositories:
+
+```
+claims.repository in ["cacack/hive", "OWNER/REPO-A", "OWNER/REPO-B"] &&
+```
+
+The rest of the condition is unchanged, and on this one repository it
+checks less. Every workflow file in hive lives under
+`cacack/hive/.github/workflows/`, so any of them on `main` passes the
+workflow check on an issue or dispatch event, not only the roles. What
+stands in for it there is the ruleset on `main`: a workflow gets there
+only through a maintainer's merge, and the Builder can't push anything
+under `.github/`.
 
 ## Checking it
 

@@ -1,0 +1,36 @@
+name: Hive Planner
+
+# hive's own Planner, on this repository (decision 0018). It calls the
+# released workflow by commit SHA, never ./.github/workflows/planner.yml:
+# the roles here run the last release, not the code on main.
+
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to plan
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  planner:
+    # New issues, or a maintainer asking for a retry with needs-triage.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.action == 'opened' ||
+      github.event.label.name == 'needs-triage'
+    uses: cacack/hive/.github/workflows/planner.yml@a48a14bf205aadb92ca4679f2a4bd2d31538fd7d # v0.5.4
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01R9AKTGnFJQn72FPYWxbDt8
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
