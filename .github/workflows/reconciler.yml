@@ -36,6 +36,14 @@ on:
         type: boolean
         required: false
         default: false
+      trusted-apps:
+        description: >-
+          Comma-separated slugs of the hive's own Apps (Builder, Inspector,
+          Judge). Their state labels count as trusted; they hold no
+          repository role.
+        type: string
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -75,10 +83,11 @@ jobs:
           GRACE_MINUTES: ${{ inputs.grace-minutes }}
           STUCK_HOURS: ${{ inputs.stuck-hours }}
           DRY_RUN: ${{ inputs.dry-run }}
+          TRUSTED_APPS: ${{ inputs.trusted-apps }}
         run: |
           args=(sweep --repo "$REPO" --planner-workflow "$PLANNER_WORKFLOW"
                 --since "$SINCE" --max-dispatch "$MAX_DISPATCH"
                 --grace-minutes "$GRACE_MINUTES" --stuck-hours "$STUCK_HOURS"
-                --summary "$GITHUB_STEP_SUMMARY")
+                --trusted-apps "$TRUSTED_APPS" --summary "$GITHUB_STEP_SUMMARY")
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           python3 .hive/scripts/hive_reconcile.py "${args[@]}"

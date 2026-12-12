@@ -22,13 +22,13 @@ import re
 import subprocess
 import sys
 
-VERSION = "0.3.1"  # x-release-please-version
+VERSION = "0.4.1"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
 
 # Labels the hive manages itself. The Planner may never propose them.
 STATE_LABELS = frozenset({
     "needs-triage", "triaged", "ready", "in-progress", "in-review",
-    "released", "agent-stop", "needs-human",
+    "rework", "inspected", "released", "agent-stop", "needs-human",
 })
 STOP_LABEL = "agent-stop"
 DONE_LABEL = "triaged"

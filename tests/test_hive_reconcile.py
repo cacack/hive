@@ -213,5 +213,15 @@ class RecordTest(unittest.TestCase):
                       hr.summarize(rows, True, []))
 
 
+class TrustedApps(unittest.TestCase):
+    def test_hive_apps_are_trusted_without_a_role(self):
+        no_role = lambda login: None
+        self.assertTrue(hr.actor_is_trusted("cacack-hive-builder[bot]", no_role,
+                                            ("cacack-hive-builder",)))
+        self.assertFalse(hr.actor_is_trusted("cacack-hive-builder[bot]", no_role))
+        self.assertFalse(hr.actor_is_trusted("other[bot]", no_role,
+                                             ("cacack-hive-builder",)))
+
+
 if __name__ == "__main__":
     unittest.main()

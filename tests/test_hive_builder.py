@@ -261,6 +261,31 @@ class ReworkGate(unittest.TestCase):
         self.assertNotIn("pull_request", hb.build_context(issue()))
 
 
+class FailureRecord(unittest.TestCase):
+    def test_record_keeps_the_think_cost(self):
+        import io
+        import json
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        env = {"THINK_USAGE": '{"cost_usd": 1.06, "turns": 8, "duration_ms": 30000}'}
+        old = dict(os.environ)
+        os.environ.update(env)
+        try:
+            with redirect_stdout(out):
+                hb.main(["record", "--repo", "o/r", "--issue", "34", "--role",
+                         "builder", "--reason", "act failed",
+                         "--think-result", "success"])
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        line = out.getvalue().strip()
+        self.assertTrue(line.startswith(hb.hp.RECORD_PREFIX))
+        record = json.loads(line[len(hb.hp.RECORD_PREFIX):])
+        self.assertEqual((record["role"], record["stage"], record["action"]),
+                         ("builder", "act", "failed"))
+        self.assertEqual(record["usage"]["cost_usd"], 1.06)
+
+
 class CommitPatch(unittest.TestCase):
     """The act job passes the patch path relative to its own directory while
     git runs inside the checkout; that mismatch broke the first real run."""

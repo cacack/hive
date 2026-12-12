@@ -13,7 +13,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Builder | acting | `ready` (set by a maintainer) | Builds, tests and reviews once in a container; a script checks the patch and opens a pull request ([0011](../decisions/0011-builder-container-and-handoff.md)) | v0.3 |
 | Inspector | deciding | A Builder pull request reaches `in-review` | Reviews independently, read-only, on a different model; posts the review as its own App ([0013](../decisions/0013-inspector.md)) | v0.4 |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
-| Judge | deciding | A Builder pull request reviewed by the Inspector, with CI finished; a deadlock between roles | Rules merge, rework or human; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | planned |
+| Judge | deciding | A Builder pull request reaches `inspected` | Rules merge, rework or human on a third model; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | v0.5 |
 
 ## Labels are the state machine
 
@@ -24,6 +24,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `ready` | Approved for building | A maintainer only |
 | `in-progress`, `in-review` | Building, and pull request open | Builder claim and act jobs |
 | `rework` | The Builder should address its pull request's review | A maintainer, or a trusted reviewer App |
+| `inspected` | Reviewed; the Judge rules next | Inspector act job |
 | `released` | Reserved for a later role | A later act job |
 | `needs-human` | A run was held, rejected or failed | Any act job, or the reconciler |
 | `agent-stop` | Every role takes no action here | A maintainer only |
@@ -40,6 +41,10 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `in-review` | `rework` | A maintainer, or the Inspector act job on blocking or major findings ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
 | `rework` | `in-progress` | Builder claim job, within two rounds | v0.4 |
 | `rework` | `needs-human` | Builder claim job, on a third round | v0.4 |
+| `in-review` | `inspected` | Inspector act job, when it doesn't ask for a rework | v0.5 |
+| `inspected` | `rework` | Judge act job, on a rework ruling | v0.5 |
+| `inspected` | `needs-human` | Judge act job, on a human ruling | v0.5 |
+| `inspected` | (merged) | Judge act job, on a merge ruling the scripted checks allow | v0.5 |
 | `in-review` | `released` | Release act job | planned |
 | any | `needs-human` | Any act job (including a pre-screen hold), or the reconciler | v0.1 |
 | `needs-triage` | `needs-human` | The reconciler, when the Planner hasn't finished in time | v0.2 |
@@ -103,17 +108,20 @@ validator together.
 
 ## Run records
 
-Every Planner run (gate skip or deferral, or act) and every reconciler sweep prints one
-line to its job log: `hive-record: ` followed by a JSON object. It holds what
-the run decided and why, including the reconciler's skips and the think
-job's cost, turns and duration; never issue text or the model's transcript.
+Every role run (gate skip or deferral, or act) and every reconciler sweep
+prints one line to its job log: `hive-record: ` followed by a JSON object.
+It holds what the run decided and why, including the reconciler's skips and
+the think job's cost, turns and duration; never issue text or the model's
+transcript. When an act job fails before its normal record, its failure
+step still prints one (`action: failed`) with the think job's cost, so no
+spend goes unrecorded.
 Labels and comments already live on the issue; records keep the rest, which
 Actions deletes with the logs (at most 90 days for public repositories).
 
 Common fields: `schema` (now 1), `kind` (`run`), `role`, `hive` (version),
 `repo`, `run_id`, `run_attempt`, `at`. A harvester that copies records out
-reads them only from hive's own jobs (the Planner's `gate` and `act`, the
-reconciler's `sweep`), and treats them as untrusted data like any other
+reads them only from hive's own jobs (each role's `gate` and `act`, the
+reconciler's `sweep`; never a think job, whose log the model could shape), and treats them as untrusted data like any other
 input. Nothing in the hive reads a record back to decide anything: labels
 stay the only state.
 
