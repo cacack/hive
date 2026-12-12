@@ -18,14 +18,15 @@ including the maintainer's own issues and the hive's own output.
 
 ## Status
 
-Early. Two roles are available, plus the reconciler that keeps them going:
+Early. Three roles are available, plus the reconciler that keeps them going:
 
 | Role | What it does | Status |
 |---|---|---|
 | Planner | On a new issue: proposes labels, acceptance criteria, possible duplicates and questions | v0.1 |
 | Reconciler | On a schedule, no AI: restarts the Planner where an event was missed, flags stuck or invalid issues | v0.2 |
 | Pre-screen | Before the Planner's AI runs, no AI: holds issues with mechanical signs of abuse for a maintainer, and rate-limits new issues | v0.2 |
-| Builder | On `ready`: implements the issue in a container with no GitHub credentials, tests and reviews it once, then a script checks the patch and opens a pull request | v0.3 |
+| Builder | On `ready`: implements the issue in a container with no GitHub credentials, tests and reviews it once, then a script checks the patch and opens a pull request. On `rework`: addresses the review, at most twice | v0.3, rework v0.4 |
+| Inspector | On a Builder pull request: reviews it independently, read-only, on a different model; requests a rework on serious findings and marks human-merge paths | v0.4 |
 
 Other roles are designed but not built. See
 [the architecture overview](docs/architecture/overview.md).

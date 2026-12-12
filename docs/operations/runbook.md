@@ -110,3 +110,10 @@ the endpoints from the Harden Runner insights, then switch the jobs to
 
 Each run is capped at 15 turns and a 10-minute job timeout. The workspace
 spend limit is the hard ceiling; check usage in the Console by workspace.
+
+## A pull request got `human-merge`
+
+The Inspector's path rule found a change to a path the repository lists
+as human-merge ([0014](../decisions/0014-human-merge-paths.md)): its
+review names the paths. Review those parts yourself and merge by hand.
+The label stays through later reworks; nothing merges it automatically.
