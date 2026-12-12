@@ -37,6 +37,10 @@ MAX_ITEMS = {"criteria": 10, "findings": 15}
 
 def fetch_builder_pr(repo, number):
     """The open Builder pull request for an issue, or None."""
+    override = os.environ.get("HIVE_PR_OVERRIDE")
+    if override:  # spike only: review a human pull request
+        return hb.gh_json("pr", "view", override, "--repo", repo, "--json",
+                          "number,headRefOid,body,title,files")
     prs = hb.gh_json("pr", "list", "--repo", repo, "--state", "open", "--head",
                      f"{hb.BRANCH_PREFIX}{number}", "--json",
                      "number,headRefOid,body,title,files")

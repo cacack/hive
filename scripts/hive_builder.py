@@ -70,6 +70,14 @@ def gh_json(*args):
 
 
 def fetch_issue(repo, number):
+    if os.environ.get("HIVE_PR_OVERRIDE"):  # spike only: the PR stands in
+        pr = gh_json("pr", "view", os.environ["HIVE_PR_OVERRIDE"], "--repo", repo,
+                     "--json", "number,title,body,state,labels,comments")
+        return pr
+    return _fetch_issue(repo, number)
+
+
+def _fetch_issue(repo, number):
     return gh_json("issue", "view", str(number), "--repo", repo, "--json",
                    "number,title,body,state,labels,comments")
 

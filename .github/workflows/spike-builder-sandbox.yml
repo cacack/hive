@@ -16,6 +16,9 @@ on:
       issue-number:
         type: number
         default: 34
+      pr-override:
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -32,7 +35,9 @@ jobs:
       issue-number: ${{ fromJSON(inputs.issue-number) }}
       target-repository: ${{ inputs.target-repository }}
       dry-run: true
-      human-merge-paths: pyproject.toml, uv.lock, src/zwave_js_ui_mcp/commands*.py
+      human-merge-paths: pyproject.toml, uv.lock, mise.lock, src/zwave_js_ui_mcp/commands*.py, tests/test_boundaries.py
+      pr-override: ${{ inputs.pr-override }}
+      dependency-lockfile: uv.lock
       anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
       anthropic-federation-rule-id: fdrl_01PHskTYfepAJAS5mJD6c9S4
       anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA

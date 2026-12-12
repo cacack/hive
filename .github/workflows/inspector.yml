@@ -47,6 +47,11 @@ on:
         type: string
         required: false
         default: ""
+      pr-override:
+        description: Spike only. Review this pull request number instead of a Builder PR.
+        type: string
+        required: false
+        default: ""
       dependency-lockfile:
         description: >-
           Path to a uv.lock. Its wheels are downloaded (hash-checked, never
@@ -82,6 +87,7 @@ concurrency:
 
 env:
   TARGET: ${{ inputs.target-repository || github.repository }}
+  HIVE_PR_OVERRIDE: ${{ inputs.pr-override }}
   # A different model from the Builder's, so the review doesn't share its
   # blind spots (decision 0013).
   CLAUDE_MODEL: claude-opus-5-5
