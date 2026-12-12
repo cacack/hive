@@ -1,0 +1,480 @@
+name: Builder
+
+# Builder: one approved issue in, one checked pull request out (decision 0011).
+#
+#   gate   no AI, read-only token       is there anything to do?
+#   claim  no AI, GITHUB_TOKEN          ready -> in-progress
+#   think  AI in a container            build, test, self-review; the runner
+#                                       makes the patch, not the model
+#   act    no AI, Builder App token     PR preflight, then push and open the
+#                                       pull request, or flag a human
+#
+# Claude runs only inside a container with no GitHub credentials, behind a
+# proxy that allows only the Claude API. See docs/decisions/0011.
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: Issue to build. It must hold `ready`.
+        type: number
+        required: true
+      anthropic-organization-id:
+        description: Anthropic organization UUID (an identifier, not a secret).
+        type: string
+        required: true
+      anthropic-federation-rule-id:
+        description: Workload identity federation rule ID (fdrl_...).
+        type: string
+        required: true
+      anthropic-service-account-id:
+        description: Service account the federated token acts as (svac_...).
+        type: string
+        required: true
+      anthropic-workspace-id:
+        description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
+        type: string
+        required: false
+        default: ""
+      protected-paths:
+        description: >-
+          Comma-separated paths or globs the Builder may not change, beyond the
+          floor (.github/ and mise.toml). A path ending in / covers everything
+          under it.
+        type: string
+        required: false
+        default: ""
+      max-turns:
+        description: Turn limit for the Builder's session.
+        type: number
+        required: false
+        default: 60
+      dry-run:
+        description: >-
+          Development runs: skip the label checks and the claim, build, run the
+          preflight, and print the pull request instead of opening it.
+        type: boolean
+        required: false
+        default: false
+      target-repository:
+        description: Dry runs only. The repository to build in, instead of this one.
+        type: string
+        required: false
+        default: ""
+    secrets:
+      BUILDER_APP_ID:
+        description: Read from the caller's hive-builder environment.
+        required: false
+      BUILDER_PRIVATE_KEY:
+        description: Read from the caller's hive-builder environment.
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: hive-builder-${{ github.repository }}-${{ inputs.issue-number }}
+  cancel-in-progress: false
+
+env:
+  TARGET: ${{ inputs.target-repository || github.repository }}
+  CLAUDE_CODE_VERSION: 2.1.332
+  CLAUDE_MODEL: claude-sonnet-5-5
+  MISE_VERSION: 2026.11.14
+  # The maintainer's public plugins, for the self-review (decision 0011).
+  PLUGINS_SHA: d7fd62e17486228cf602835dc4b0c3df4f7cc8f9
+  PROXY_IMAGE: python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  IMAGE: hive-builder:local
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          OVERRIDE: ${{ inputs.target-repository }}
+        run: |
+          if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
+            echo "target-repository is only for dry runs" >&2
+            exit 1
+          fi
+          flags=()
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
+          set +e
+          python3 .hive/scripts/hive_builder.py gate --repo "$TARGET" --issue "$ISSUE" "${flags[@]}"
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+  claim:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && !inputs.dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      # GITHUB_TOKEN's label events start no workflows, so this can't loop.
+      - name: Claim the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+        run: gh issue edit "$ISSUE" --repo "$TARGET" --remove-label ready --add-label in-progress
+
+  think:
+    needs: [gate, claim]
+    if: >-
+      always() && needs.gate.outputs.run == 'true' &&
+      (needs.claim.result == 'success' || (inputs.dry-run && needs.claim.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+      id-token: write # federation; exchanged on the runner, never in the container
+    outputs:
+      usage: ${{ steps.result.outputs.usage }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.anthropic.com:443
+            claude.ai:443
+            downloads.claude.ai:443
+            storage.googleapis.com:443
+            github.com:443
+            api.github.com:443
+            codeload.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            mise.jdx.dev:443
+            mise-versions.jdx.dev:443
+            tuf-repo-cdn.sigstore.dev:443
+            rekor.sigstore.dev:443
+            fulcio.sigstore.dev:443
+            pypi.org:443
+            files.pythonhosted.org:443
+            registry-1.docker.io:443
+            auth.docker.io:443
+            production.cloudflare.docker.com:443
+            archive.ubuntu.com:80
+            security.ubuntu.com:80
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.TARGET }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Check out the review plugins (pinned)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cacack/claude-code-plugins
+          ref: ${{ env.PLUGINS_SHA }}
+          path: .plugins
+          persist-credentials: false
+
+      - name: Build context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+        run: |
+          mkdir -p work/.hive-context out
+          echo .hive-context/ >> work/.git/info/exclude
+          python3 .hive/scripts/hive_builder.py context --repo "$TARGET" --issue "$ISSUE" \
+            --out work/.hive-context/context.json
+          git -C work rev-parse HEAD > out/base-sha
+
+      - name: Install mise (copied into the image)
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+
+      - name: Build the image, the network and the egress proxy
+        run: |
+          ctx="$RUNNER_TEMP/image"
+          mkdir -p "$ctx"
+          cp .hive/builder/Dockerfile "$ctx/"
+          cp "$(command -v mise)" "$ctx/mise"
+          docker build -q --build-arg CLAUDE_CODE_VERSION="$CLAUDE_CODE_VERSION" -t "$IMAGE" "$ctx"
+          # internal: no route out and no DNS. Only the proxy sits on both networks.
+          docker network create --internal hive-int
+          docker run -d --name egress --network bridge -e ALLOW=api.anthropic.com \
+            -v "$PWD/.hive/builder/proxy.py:/proxy.py:ro" "$PROXY_IMAGE" python -u /proxy.py
+          docker network connect hive-int egress
+
+      # Before the AI, with network: the repository's own reviewed setup.
+      - name: Set up tools and dependencies
+        run: |
+          docker run --rm -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+            -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
+            bash -c 'mise trust && mise install && mise run setup'
+
+      - name: Exchange the federation token
+        env:
+          ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ inputs.anthropic-service-account-id }}
+          ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/hive-run"
+          cp .hive/builder/key-helper.sh "$RUNNER_TEMP/hive-run/"
+          .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"
+
+      - name: Build
+        id: claude
+        continue-on-error: true
+        env:
+          ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ inputs.anthropic-service-account-id }}
+          ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
+          ISSUE: ${{ inputs.issue-number }}
+          MAX_TURNS: ${{ inputs.max-turns }}
+        run: |
+          # A token lives about ten minutes; re-exchange every four.
+          refresh() { while sleep 240; do .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"; done; }
+          refresh &
+          base=$(cat out/base-sha)
+          prompt="Run the Builder for issue #$ISSUE.
+          Context file: /work/.hive-context/context.json
+          Overlay: /work/.github/hive/builder.md (may not exist)
+          Base commit: $base
+          Return the structured output."
+          docker run --rm --network hive-int -e HTTPS_PROXY=http://egress:8080 \
+            -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000 \
+            -v "$RUNNER_TEMP/hive-run:/run/hive:ro" \
+            -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+            -v uv-cache:/home/builder/.cache \
+            -v "$PWD/.hive/plugin:/hive/plugin:ro" -v "$PWD/.plugins:/plugins:ro" \
+            -w /work "$IMAGE" \
+            claude -p "$prompt" --output-format json \
+              --settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}' \
+              --setting-sources user \
+              --plugin-dir /hive/plugin --plugin-dir /plugins/plugins/delivery \
+              --agent hive:builder \
+              --model "$CLAUDE_MODEL" --max-turns "$MAX_TURNS" \
+              --tools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill \
+              --allowedTools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill \
+              --json-schema "$(jq -c . .hive/schemas/builder.schema.json)" \
+            > "$RUNNER_TEMP/result.json"
+
+      # The runner writes the patch from the workspace, not the model.
+      - name: Collect the result
+        id: result
+        if: always()
+        run: |
+          base=$(cat out/base-sha)
+          git -C work add -A
+          git -C work diff --cached --binary "$base" > out/builder.patch
+          git -C work diff --cached --stat "$base"
+          jq '.structured_output // null' "$RUNNER_TEMP/result.json" > out/fields.json 2>/dev/null \
+            || echo null > out/fields.json
+          usage=$(jq -c '{cost_usd: .total_cost_usd, turns: .num_turns, duration_ms}' \
+            "$RUNNER_TEMP/result.json" 2>/dev/null || echo '{}')
+          echo "usage=$usage" >> "$GITHUB_OUTPUT"
+          echo "usage: $usage"
+          docker logs egress 2>&1 | sort | uniq -c | sort -rn | head -10
+
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: builder-result
+          path: out/
+          retention-days: 7
+
+      - name: Fail if the build failed
+        if: steps.claude.outcome != 'success'
+        run: exit 1
+
+  act:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true' && !inputs.dry-run && needs.think.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: hive-builder
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Builder App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BUILDER_APP_ID }}
+          private-key: ${{ secrets.BUILDER_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Download the result
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: builder-result
+          path: out
+
+      - name: Check out the base commit
+        if: steps.download.outcome == 'success'
+        run: |
+          git clone --quiet --no-checkout "https://github.com/$TARGET.git" work
+          git -C work checkout --quiet "$(cat out/base-sha)"
+
+      - name: Scan the patch for secrets
+        id: scan
+        if: steps.download.outcome == 'success'
+        continue-on-error: true
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" stdin --no-banner --redact --exit-code 1 < out/builder.patch
+
+      - name: PR preflight
+        env:
+          ISSUE: ${{ inputs.issue-number }}
+          PROTECTED: ${{ inputs.protected-paths }}
+          THINK_RESULT: ${{ needs.think.result }}
+          SCAN_RESULT: ${{ steps.scan.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" \
+            --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
+            --scanner-result "${SCAN_RESULT:-skipped}" --out "$RUNNER_TEMP/plan.json"
+
+      - name: Push and open the pull request, or flag a human
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bot_id=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          [ -d work ] || mkdir work
+          python3 .hive/scripts/hive_builder.py apply --repo "$TARGET" --issue "$ISSUE" \
+            --plan "$RUNNER_TEMP/plan.json" --patch out/builder.patch --workdir work \
+            --author-name "${SLUG}[bot]" \
+            --author-email "${bot_id}+${SLUG}[bot]@users.noreply.github.com" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT"
+
+  preview:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true' && inputs.dry-run && needs.think.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Download the result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: builder-result
+          path: out
+
+      - name: Scan the patch for secrets
+        id: scan
+        continue-on-error: true
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" stdin --no-banner --redact --exit-code 1 < out/builder.patch
+
+      - name: PR preflight (dry run)
+        env:
+          ISSUE: ${{ inputs.issue-number }}
+          PROTECTED: ${{ inputs.protected-paths }}
+          THINK_RESULT: ${{ needs.think.result }}
+          SCAN_RESULT: ${{ steps.scan.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" --dry-run \
+            --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
+            --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
+            --scanner-result "$SCAN_RESULT" --out "$RUNNER_TEMP/plan.json"
+          jq -r '.action, (.title // .reason), (.body // "")' "$RUNNER_TEMP/plan.json"
+          git apply --stat out/builder.patch || true

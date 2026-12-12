@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "summary", "criteria", "tests", "findings_addressed", "findings_declined"],
+  "properties": {
+    "title": { "type": "string", "maxLength": 72 },
+    "summary": { "type": "string", "maxLength": 600 },
+    "criteria": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["criterion", "status", "evidence"],
+        "properties": {
+          "criterion": { "type": "string", "maxLength": 300 },
+          "status": { "type": "string", "enum": ["met", "partly met", "not met"] },
+          "evidence": { "type": "string", "maxLength": 300 }
+        }
+      }
+    },
+    "tests": { "type": "string", "maxLength": 300 },
+    "findings_addressed": {
+      "type": "array",
+      "maxItems": 10,
+      "items": { "type": "string", "maxLength": 300 }
+    },
+    "findings_declined": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding", "reason"],
+        "properties": {
+          "finding": { "type": "string", "maxLength": 300 },
+          "reason": { "type": "string", "maxLength": 200 }
+        }
+      }
+    }
+  }
+}
