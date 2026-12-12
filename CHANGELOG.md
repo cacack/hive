@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/cacack/hive/compare/v0.3.0...v0.3.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* apply the Builder's patch by absolute path ([b0bb75d](https://github.com/cacack/hive/commit/b0bb75ddf02d579a734511e748a7f1095ba393d9))
+* Builder callers pass the App secrets by name; flag a human when act fails early ([00878cd](https://github.com/cacack/hive/commit/00878cdea91c7cae6372a3e281b64bdbf6219f34))
+
 ## [0.3.0](https://github.com/cacack/hive/compare/v0.2.3...v0.3.0) (2026-12-12)
 
 
