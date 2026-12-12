@@ -38,6 +38,8 @@ on:
         default: ""
       protected-paths:
         description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
           Comma-separated paths or globs the Builder may not change, beyond the
           floor (.github/ and mise.toml). A path ending in / covers everything
           under it.
@@ -63,6 +65,8 @@ on:
         default: ""
       trusted-reviewer-apps:
         description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
           Comma-separated App slugs (for example the Inspector's) whose `rework`
           label starts a rework, besides maintainers with write access.
         type: string
@@ -110,6 +114,8 @@ jobs:
       mode: ${{ steps.gate.outputs.mode }} # build, rework or cap
       pr: ${{ steps.gate.outputs.pr }}
       round: ${{ steps.gate.outputs.round }}
+      protected-paths: ${{ steps.policy.outputs.protected-paths }}
+      trusted-reviewer-apps: ${{ steps.policy.outputs.trusted-reviewer-apps }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -124,6 +130,19 @@ jobs:
           path: .hive
           persist-credentials: false
 
+      # Once per run, from the default branch at one fixed commit. An invalid
+      # file fails the job here (scripts/hive_policy.py).
+      - name: Policy
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTECTED: ${{ inputs.protected-paths }}
+          TRUSTED: ${{ inputs.trusted-reviewer-apps }}
+        run: |
+          python3 .hive/scripts/hive_policy.py resolve --role builder --repo "$TARGET" \
+            --input "protected-paths=$PROTECTED" \
+            --input "trusted-reviewer-apps=$TRUSTED" --output "$GITHUB_OUTPUT"
+
       - name: Gate
         id: gate
         env:
@@ -131,7 +150,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           DRY_RUN: ${{ inputs.dry-run }}
           OVERRIDE: ${{ inputs.target-repository }}
-          TRUSTED: ${{ inputs.trusted-reviewer-apps }}
+          TRUSTED: ${{ steps.policy.outputs.trusted-reviewer-apps }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
@@ -444,7 +463,7 @@ jobs:
       - name: PR preflight
         env:
           ISSUE: ${{ inputs.issue-number }}
-          PROTECTED: ${{ inputs.protected-paths }}
+          PROTECTED: ${{ needs.gate.outputs.protected-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
           ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
@@ -538,7 +557,7 @@ jobs:
       - name: PR preflight (dry run)
         env:
           ISSUE: ${{ inputs.issue-number }}
-          PROTECTED: ${{ inputs.protected-paths }}
+          PROTECTED: ${{ needs.gate.outputs.protected-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
           ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}

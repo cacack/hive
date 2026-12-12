@@ -51,8 +51,8 @@ The PR preflight refused the patch, or the think job failed. Nothing was
 pushed.
 
 - **"… touches a protected path"**: the change needs `.github/`,
-  `mise.toml` or a caller-protected path. Make that part by hand, then
-  retry.
+  `mise.toml` or a path in the policy file's `builder.protected_paths`.
+  Make that part by hand, then retry.
 - **"… looks like" a credential, or "the secret scanner flagged the
   patch"**: treat it as a possible exfiltration attempt. Download the
   `builder-result` artifact from the run and read the patch before

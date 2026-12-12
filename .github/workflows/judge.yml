@@ -34,15 +34,25 @@ on:
         required: false
         default: ""
       inspector-login:
-        description: The Inspector App's bot login, whose review is the evidence.
+        description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
+          The Inspector App's bot login, whose review is the evidence.
         type: string
-        required: true
+        required: false
+        default: ""
       judge-login:
-        description: The Judge App's bot login, to rule once per commit.
+        description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
+          The Judge App's bot login, to rule once per commit.
         type: string
-        required: true
+        required: false
+        default: ""
       auto-merge:
         description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
           Whether this repository allows automatic merges of ordinary code
           (its autonomy level). When false, a merge ruling is held for a person.
         type: boolean
@@ -50,6 +60,8 @@ on:
         default: false
       dependency-lockfile:
         description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
           Path to a uv.lock. Its wheels are downloaded (hash-checked, never
           built or run) and unpacked for the reviewer to read, so it can
           check a library's real API. Read from the default branch, never
@@ -100,6 +112,10 @@ jobs:
       run: ${{ steps.gate.outputs.run }}
       pr: ${{ steps.gate.outputs.pr }}
       head: ${{ steps.gate.outputs.head }}
+      inspector-login: ${{ steps.policy.outputs.inspector-login }}
+      judge-login: ${{ steps.policy.outputs.judge-login }}
+      auto-merge: ${{ steps.policy.outputs.auto-merge }}
+      dependency-lockfile: ${{ steps.policy.outputs.dependency-lockfile }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -114,6 +130,22 @@ jobs:
           path: .hive
           persist-credentials: false
 
+      # Once per run, from the default branch at one fixed commit. An invalid
+      # file fails the job here (scripts/hive_policy.py).
+      - name: Policy
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSPECTOR: ${{ inputs.inspector-login }}
+          JUDGE: ${{ inputs.judge-login }}
+          AUTO_MERGE: ${{ inputs.auto-merge }}
+          LOCKFILE: ${{ inputs.dependency-lockfile }}
+        run: |
+          python3 .hive/scripts/hive_policy.py resolve --role judge --repo "$TARGET" \
+            --input "inspector-login=$INSPECTOR" --input "judge-login=$JUDGE" \
+            --input "auto-merge=$AUTO_MERGE" \
+            --input "dependency-lockfile=$LOCKFILE" --output "$GITHUB_OUTPUT"
+
       - name: Gate
         id: gate
         env:
@@ -121,11 +153,15 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           DRY_RUN: ${{ inputs.dry-run }}
           OVERRIDE: ${{ inputs.target-repository }}
-          INSPECTOR: ${{ inputs.inspector-login }}
-          JUDGE: ${{ inputs.judge-login }}
+          INSPECTOR: ${{ steps.policy.outputs.inspector-login }}
+          JUDGE: ${{ steps.policy.outputs.judge-login }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
+            exit 1
+          fi
+          if [ -z "$INSPECTOR" ] || [ -z "$JUDGE" ]; then
+            echo "::error::The Judge needs the Inspector's and the Judge's bot logins. Set apps.inspector and apps.judge in .github/hive/hive.toml on the default branch of $TARGET (or, until the next release, pass the inspector-login and judge-login inputs)."
             exit 1
           fi
           flags=()
@@ -199,7 +235,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
           PR: ${{ needs.gate.outputs.pr }}
-          INSPECTOR: ${{ inputs.inspector-login }}
+          INSPECTOR: ${{ needs.gate.outputs.inspector-login }}
         run: |
           # The checkout is the Builder's unmerged commit. Claude Code reads
           # these to start helper programs, so they go before Claude starts
@@ -213,11 +249,11 @@ jobs:
       # Source to read, never to run: wheels from the default branch's
       # lockfile, checked against its hashes (scripts/hive_deps.py).
       - name: Fetch dependency source
-        if: inputs.dependency-lockfile != ''
+        if: needs.gate.outputs.dependency-lockfile != ''
         continue-on-error: true # the review can go on without it
         env:
           GH_TOKEN: ${{ github.token }}
-          LOCKFILE: ${{ inputs.dependency-lockfile }}
+          LOCKFILE: ${{ needs.gate.outputs.dependency-lockfile }}
         run: |
           base=$(gh repo view "$TARGET" --json defaultBranchRef --jq .defaultBranchRef.name)
           gh api "repos/$TARGET/contents/$LOCKFILE?ref=$base" --jq .content | base64 -d > "$RUNNER_TEMP/base.lock"
@@ -319,7 +355,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           HEAD: ${{ needs.gate.outputs.head }}
           RULING: ${{ needs.think.outputs.ruling }}
-          AUTO_MERGE: ${{ inputs.auto-merge }}
+          AUTO_MERGE: ${{ needs.gate.outputs.auto-merge }}
           THINK_RESULT: ${{ needs.think.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -391,7 +427,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           HEAD: ${{ needs.gate.outputs.head }}
           RULING: ${{ needs.think.outputs.ruling }}
-          AUTO_MERGE: ${{ inputs.auto-merge }}
+          AUTO_MERGE: ${{ needs.gate.outputs.auto-merge }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

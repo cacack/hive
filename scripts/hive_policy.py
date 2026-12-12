@@ -15,6 +15,7 @@ is still set gets a warning. An invalid file fails the run. Stdlib only.
 
 import argparse
 import base64
+import re
 import subprocess
 import sys
 import tomllib
@@ -23,10 +24,12 @@ import hive_builder as hb
 
 POLICY_PATH = ".github/hive/hive.toml"
 MERGE_MODES = ("human", "auto")
+APP_SLUG = re.compile(r"[A-Za-z0-9-]*")
 
 # The schema's one home: table -> key -> (kind, default). A kind is `str`,
-# `list` (of strings), or a tuple of the strings allowed. Every default is
-# as strict as the legacy inputs' defaults.
+# `list` (of strings), or a tuple of the strings allowed. Every default
+# equals the legacy input's default. For the two path lists that default is
+# empty, which protects nothing extra (see LOOSE_WHEN_EMPTY).
 SCHEMA = {
     "apps": {"builder": (str, ""), "inspector": (str, ""), "judge": (str, "")},
     "builder": {"protected_paths": (list, ())},  # beyond hb.PROTECTED_FLOOR
@@ -46,8 +49,23 @@ def check_string(where, value, in_list=False):
     if "\n" in value or "\r" in value:
         raise PolicyError(f"{where} contains a line break")
     if in_list and "," in value:
-        # Lists are written comma-separated; a comma would split the item.
-        raise PolicyError(f"{where} contains a comma")
+        # Lists are written comma-separated (hb.read_list splits them again),
+        # so a comma would split the item.
+        raise PolicyError(f"{where} contains a comma; give each path its own "
+                          f"item")
+    if in_list and not value.strip():
+        raise PolicyError(f"{where} is empty")
+    return value
+
+
+def check_slug(where, value):
+    """An App is named by its slug. The legacy login inputs ended in `[bot]`,
+    and a comma would name two Apps, so neither may pass."""
+    if value.endswith("[bot]"):
+        raise PolicyError(f'{where} is an App slug; drop the "[bot]"')
+    if not APP_SLUG.fullmatch(value):
+        raise PolicyError(f"{where} is not an App slug (letters, digits and "
+                          f"hyphens only)")
     return value
 
 
@@ -81,6 +99,8 @@ def parse(text):
                               for item in given[key])
             else:
                 value = check_string(where, given[key])
+                if table == "apps":
+                    check_slug(where, value)
                 if kind is not str and value not in kind:
                     raise PolicyError(
                         f"{where} is not one of: {', '.join(kind)}")
@@ -149,7 +169,18 @@ ROLES = {
         "trusted-apps": lambda p: join(s for s in p["apps"].values() if s),
     },
 }
+
+# LEGACY: the caller inputs these three tables describe are deprecated
+# (cacack/hive#39). When the inputs are removed from the workflows, delete
+# the tables, `read_inputs`, `--input` and the legacy half of `resolve`.
 LEGACY_DEFAULTS = {"auto-merge": "false"}  # every other input defaults to ""
+# Inputs that hold a comma-separated list. Their readers strip whitespace
+# around each item, so a line break in one (a folded YAML scalar) is harmless.
+LIST_INPUTS = frozenset({"protected-paths", "trusted-reviewer-apps",
+                         "human-merge-paths", "trusted-apps"})
+# Path lists where empty is the loose end: the policy key each one moved to.
+LOOSE_WHEN_EMPTY = {"protected-paths": "builder.protected_paths",
+                    "human-merge-paths": "merge.human_merge_paths"}
 
 
 def resolve(role, policy, inputs):
@@ -157,7 +188,9 @@ def resolve(role, policy, inputs):
 
     `settings` maps each output name to the string written for it. `policy`
     is None when there is no file: the legacy inputs come back unchanged.
-    With a file, the file wins."""
+    With a file, the file wins. The one exception raises PolicyError: a
+    path list the caller still sets and the file leaves empty, because
+    letting the file win there would silently drop a protection."""
     outputs = ROLES[role]
     unknown = sorted(set(inputs) - set(outputs))
     if unknown:
@@ -166,11 +199,18 @@ def resolve(role, policy, inputs):
               for name in outputs}
     if policy is None:
         return legacy, []
+    settings = {name: read(policy) for name, read in outputs.items()}
+    for name, key in LOOSE_WHEN_EMPTY.items():
+        if name in outputs and hb.read_list(legacy[name]) and not settings[name]:
+            raise PolicyError(
+                f"the caller's `{name}` input lists paths, but {POLICY_PATH} "
+                f"has no {key}. Move the paths into the file, or remove the "
+                f"input if they should no longer apply")
     warnings = [
         f"{POLICY_PATH} sets this repository's policy, so the "
         f"`{name}` input is ignored; remove it from the caller workflow"
         for name in outputs if legacy[name] != LEGACY_DEFAULTS.get(name, "")]
-    return {name: read(policy) for name, read in outputs.items()}, warnings
+    return settings, warnings
 
 
 def read_inputs(pairs):
@@ -179,6 +219,8 @@ def read_inputs(pairs):
         name, sep, value = pair.partition("=")
         if not sep:
             raise ValueError(f"--input {pair!r} is not name=value")
+        if name in LIST_INPUTS:
+            value = " ".join(value.split())
         if "\n" in value or "\r" in value:
             raise ValueError(f"--input {name} contains a line break")
         inputs[name] = value
@@ -200,10 +242,13 @@ def main(argv=None, gh_json=hb.gh_json):
     try:
         inputs = read_inputs(args.input)
         text, sha = fetch(args.repo, gh_json)
-        policy = None if text is None else parse(text)
+        try:
+            policy = None if text is None else parse(text)
+        except PolicyError as e:
+            raise PolicyError(f"{POLICY_PATH} is invalid: {e}") from None
         settings, warnings = resolve(args.role, policy, inputs)
     except PolicyError as e:
-        print(f"::error::{POLICY_PATH} is invalid: {e}")
+        print(f"::error::{e}")
         return 1
     except ValueError as e:
         print(f"::error::{e}")

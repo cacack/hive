@@ -4,6 +4,7 @@ import base64
 import contextlib
 import io
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -159,6 +160,24 @@ class Parse(unittest.TestCase):
     def test_rejects_a_comma_in_a_list_item(self):
         self.assert_invalid('[builder]\nprotected_paths = ["a,b"]\n',
                             "contains a comma")
+
+    def test_rejects_a_blank_list_item(self):
+        for item in ("", " "):
+            with self.subTest(item=item):
+                self.assert_invalid(
+                    f'[merge]\nhuman_merge_paths = ["{item}"]\n', "is empty")
+
+    def test_rejects_a_login_where_a_slug_belongs(self):
+        # The legacy login inputs ended in [bot]; pasting one would become
+        # "name[bot][bot]" and match no App.
+        self.assert_invalid('[apps]\ninspector = "hive-inspector[bot]"\n',
+                            'apps.inspector is an App slug; drop the "[bot]"')
+
+    def test_rejects_a_slug_that_would_name_two_apps(self):
+        for slug in ("a,b", "a b", "a_b"):
+            with self.subTest(slug=slug):
+                self.assert_invalid(f'[apps]\njudge = "{slug}"\n',
+                                    "apps.judge is not an App slug")
 
 
 class Fetch(unittest.TestCase):
@@ -334,6 +353,22 @@ class ResolveWithAFile(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("`auto-merge`", warnings[0])
 
+    def test_a_path_list_the_file_would_drop_is_an_error(self):
+        # Empty is the loose end for the two path lists, so the file may not
+        # win silently over a caller that still lists paths.
+        policy = hpol.parse('[apps]\ninspector = "hive-inspector"\n')
+        cases = (("builder", "protected-paths", "builder.protected_paths"),
+                 ("inspector", "human-merge-paths", "merge.human_merge_paths"))
+        for role, name, key in cases:
+            with self.subTest(role=role):
+                with self.assertRaises(hpol.PolicyError) as caught:
+                    hpol.resolve(role, policy, {name: "uv.lock, src/"})
+                self.assertIn(f"`{name}`", str(caught.exception))
+                self.assertIn(key, str(caught.exception))
+                # A blank input lists nothing, so there is nothing to drop.
+                self.assertEqual(
+                    hpol.resolve(role, policy, {name: " , "})[0][name], "")
+
     def test_unset_inputs_do_not_warn(self):
         inputs = {"inspector-login": "", "judge-login": "",
                   "auto-merge": "false", "dependency-lockfile": ""}
@@ -403,6 +438,60 @@ class Cli(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("::error::", printed)
         self.assertNotIn("auto-merge=true", printed)
+
+    def test_a_folded_list_input_still_works(self):
+        # `protected-paths: >` keeps a trailing line break, and the readers
+        # have always stripped whitespace around each item.
+        code, printed = self.run_cli(
+            FakeApi({}), "--role", "builder", "--input",
+            "protected-paths=docs/,\ninfra/\n")
+        self.assertEqual(code, 0)
+        self.assertIn("protected-paths=docs/, infra/\n", printed)
+
+    def test_a_dropped_path_list_fails_closed(self):
+        code, printed = self.run_cli(
+            FakeApi({MAIN_SHA: LOOSE}), "--role", "inspector", "--input",
+            "human-merge-paths=uv.lock")
+        self.assertNotEqual(code, 0)
+        self.assertIn("::error::the caller's `human-merge-paths`", printed)
+        self.assertNotIn("human-merge-paths=", printed)
+
+    def test_an_unreadable_file_names_the_path_once(self):
+        api = FakeApi({MAIN_SHA: FULL})
+        real = api.__call__
+
+        def directory(*args):
+            found = real(*args)
+            return [found] if "/contents/" in args[1] else found
+        code, printed = self.run_cli(directory, "--role", "judge")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(printed.count(hpol.POLICY_PATH), 1)
+
+
+class Workflows(unittest.TestCase):
+    """The output names are a contract between ROLES and each workflow's
+    Policy step. A name misspelled in YAML is an empty string, not an error."""
+
+    ROOT = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows"
+
+    def test_each_policy_step_passes_and_reads_its_roles_names(self):
+        for role, outputs in hpol.ROLES.items():
+            with self.subTest(role=role):
+                text = (self.ROOT / f"{role}.yml").read_text()
+                self.assertIn(f"resolve --role {role} ", text)
+                self.assertEqual(
+                    set(re.findall(r'--input "([a-z-]+)=', text)), set(outputs))
+                self.assertEqual(
+                    set(re.findall(r"steps\.policy\.outputs\.([a-z-]+)", text)),
+                    set(outputs))
+                # A job output keeps the name of the step output it carries.
+                for name, source in re.findall(
+                        r"^ +([a-z-]+): \$\{\{ steps\.policy\.outputs\."
+                        r"([a-z-]+) \}\}", text, re.M):
+                    self.assertEqual(name, source)
+                self.assertLessEqual(
+                    set(re.findall(r"needs\.gate\.outputs\.([a-z-]+)", text))
+                    & set().union(*hpol.ROLES.values()), set(outputs))
 
 
 if __name__ == "__main__":
