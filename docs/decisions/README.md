@@ -21,3 +21,4 @@ record that names the one it supersedes.
 | [0014](0014-human-merge-paths.md) | Paths that only a person merges get `human-merge` |
 | [0015](0015-judge-rules-on-merge.md) | The Judge rules on every Builder pull request; scripts keep a veto |
 | [0016](0016-policy-file.md) | One policy file per repository, read from the default branch |
+| [0017](0017-human-pr-review.md) | The Inspector reviews a human pull request on request, as a comment |

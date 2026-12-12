@@ -297,7 +297,11 @@ on:
       issue:
         description: Issue whose Builder pull request to review
         type: number
-        required: true
+        required: false
+      pr:
+        description: Or a pull request with no hive issue to review
+        type: number
+        required: false
 
 permissions: {}
 
@@ -311,7 +315,9 @@ jobs:
       pull-requests: read
       id-token: write
     with:
-      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      # Exactly one of the two is set; the other is 0.
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue || '0') }}
+      pr-number: ${{ fromJSON(inputs.pr || '0') }}
       anthropic-organization-id: <org-uuid>
       anthropic-federation-rule-id: fdrl_...
       anthropic-service-account-id: svac_...
@@ -320,6 +326,11 @@ jobs:
       INSPECTOR_APP_ID: ${{ secrets.INSPECTOR_APP_ID }}
       INSPECTOR_PRIVATE_KEY: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
 ```
+
+A label event sets `issue-number`. A dispatch sets whichever of `issue`
+and `pr` you fill in; fill in both or neither and the gate fails with an
+error. `pr` is for
+[a pull request with no hive issue](#review-a-pull-request-on-request).
 
 In [the policy file](#the-policy-file), name the Inspector App in
 `apps.inspector` and list the paths only a person merges (dependencies,
@@ -332,6 +343,53 @@ must react to `rework` as well as `ready`
 (`contains(fromJSON('["ready","rework"]'), github.event.label.name)`), and
 `apps.inspector` must be set: the Builder accepts `rework` only from a
 maintainer or from the Apps named there and in `apps.judge`.
+
+### Review a pull request on request
+
+The Inspector can also review a pull request that has no hive issue: one
+you opened, or one your local AI session opened
+([0017](docs/decisions/0017-human-pr-review.md)). It is off until the
+repository opts in.
+
+1. Move every hive pin to a release that knows the key
+   ([why](#the-policy-file): a new key is unknown to a role on an older
+   pin), and give the Inspector's caller the `pr` input shown above.
+2. Opt in, in [the policy file](#the-policy-file):
+
+   ```toml
+   [review]
+   human_prs = true
+   ```
+
+3. Ask for a review:
+
+   ```bash
+   gh workflow run hive-inspector.yml --repo OWNER/REPO -f pr=N
+   ```
+
+The review is a pull request comment from the Inspector App, never an
+approval or a change request, so it neither satisfies nor blocks a
+required review. Its first line says what the Inspector concluded
+(would approve, would request changes, or comments). Below that come a summary, the
+claims the pull request's title and body make with each one checked
+against the diff, and any findings. A change to a path in
+`merge.human_merge_paths` also gets the `human-merge` label. No issue is
+touched and the Judge doesn't run: you merge it.
+
+Each request reviews the head commit once. After a push, run the command
+again. The Inspector recognizes its own earlier review by `apps.inspector`;
+with that key unset, every request reviews again.
+
+The gate refuses, and the run ends with nothing posted, when:
+
+- the repository hasn't opted in;
+- the pull request comes from a fork;
+- it is a Builder pull request (dispatch with `-f issue=N` instead);
+- it is closed, doesn't exist, or has `agent-stop`;
+- the Inspector already reviewed its head commit.
+
+The gate job's log gives the reason
+([runbook](docs/operations/runbook.md#a-requested-review-posted-nothing)).
 
 ## 9. Optional: add the Judge
 
@@ -420,6 +478,7 @@ protected_paths = ["docs/security/"]
 
 [review]
 dependency_lockfile = "uv.lock"
+human_prs = false
 
 [merge]
 ordinary = "human"
@@ -437,6 +496,7 @@ adds no paths beyond the floor, so list every path you rely on:
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
 | `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
+| `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |
 | `merge.human_merge_paths` | list of strings | `[]` | Inspector | Paths whose changes only a person merges ([0014](docs/decisions/0014-human-merge-paths.md)) |
 

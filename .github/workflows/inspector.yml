@@ -1,6 +1,6 @@
 name: Inspector
 
-# Inspector: an independent review of a Builder pull request (decision 0013).
+# Inspector: an independent review of a pull request (decision 0013).
 #
 #   gate   no AI, read-only token      is there a new commit to review?
 #   think  AI, read-only token         read the issue, the claims and the
@@ -8,15 +8,31 @@ name: Inspector
 #   act    no AI, Inspector App token  path rule (0014), post the review,
 #                                      ask for a rework on serious findings
 #
+# Two modes, one per run. `issue-number` reviews the Builder's pull request
+# for that issue. `pr-number` reviews a pull request a person opened, which
+# has no issue: the repository opts in with `review.human_prs`, and the
+# review is always a comment.
+#
 # The AI never holds a write token and never runs code. See docs/decisions.
 
 on:
   workflow_call:
     inputs:
       issue-number:
-        description: Issue whose Builder pull request to review.
+        description: >-
+          Issue whose Builder pull request to review. Set this or `pr-number`,
+          not both.
         type: number
-        required: true
+        required: false
+        default: 0
+      pr-number:
+        description: >-
+          A pull request a person opened, to review on request. It needs
+          `review.human_prs = true` in `.github/hive/hive.toml`. Set this or
+          `issue-number`, not both.
+        type: number
+        required: false
+        default: 0
       anthropic-organization-id:
         description: Anthropic organization UUID (an identifier, not a secret).
         type: string
@@ -93,7 +109,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: hive-inspector-${{ github.repository }}-${{ inputs.issue-number }}
+  # Keyed by mode, so issue 7 and pull request 7 don't share a group.
+  group: hive-inspector-${{ github.repository }}-${{ inputs.pr-number && 'pr' || 'issue' }}-${{ inputs.pr-number || inputs.issue-number }}
   cancel-in-progress: false
 
 env:
@@ -114,6 +131,11 @@ jobs:
       run: ${{ steps.gate.outputs.run }}
       pr: ${{ steps.gate.outputs.pr }}
       head: ${{ steps.gate.outputs.head }}
+      # The run's mode, chosen once in the gate step: `pr` or `issue`, and
+      # the flag and number every later hive_inspector.py call passes.
+      mode: ${{ steps.gate.outputs.mode }}
+      subject-flag: ${{ steps.gate.outputs.subject-flag }}
+      subject-number: ${{ steps.gate.outputs.subject-number }}
       human-merge-paths: ${{ steps.policy.outputs.human-merge-paths }}
       dependency-lockfile: ${{ steps.policy.outputs.dependency-lockfile }}
       reviewer-login: ${{ steps.policy.outputs.reviewer-login }}
@@ -154,18 +176,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
+          PR_NUMBER: ${{ inputs.pr-number }}
           DRY_RUN: ${{ inputs.dry-run }}
           OVERRIDE: ${{ inputs.target-repository }}
           REVIEWER: ${{ steps.policy.outputs.reviewer-login }}
+          HUMAN_PRS: ${{ steps.policy.outputs.human-prs }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
             exit 1
           fi
-          flags=()
+          if [ "$ISSUE" != 0 ] && [ "$PR_NUMBER" != 0 ]; then
+            echo "::error::Both issue-number and pr-number are set. Set exactly one: issue-number for a Builder pull request, pr-number for a pull request a person opened."
+            exit 1
+          fi
+          if [ "$ISSUE" = 0 ] && [ "$PR_NUMBER" = 0 ]; then
+            echo "::error::Neither issue-number nor pr-number is set. Set exactly one: issue-number for a Builder pull request, pr-number for a pull request a person opened."
+            exit 1
+          fi
+          # The one place the mode is chosen; later steps read these outputs.
+          if [ "$PR_NUMBER" != 0 ]; then
+            mode=pr subject_flag=--pr subject_number=$PR_NUMBER
+            flags=(--human-prs "$HUMAN_PRS" --summary "$GITHUB_STEP_SUMMARY")
+          else
+            mode=issue subject_flag=--issue subject_number=$ISSUE
+            flags=()
+          fi
+          {
+            echo "mode=$mode"
+            echo "subject-flag=$subject_flag"
+            echo "subject-number=$subject_number"
+          } >> "$GITHUB_OUTPUT"
           [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           set +e
-          python3 .hive/scripts/hive_inspector.py gate --repo "$TARGET" --issue "$ISSUE" \
+          python3 .hive/scripts/hive_inspector.py gate --repo "$TARGET" "$subject_flag" "$subject_number" \
             --reviewer "$REVIEWER" --output "$GITHUB_OUTPUT" "${flags[@]}"
           status=$?
           set -e
@@ -212,17 +256,67 @@ jobs:
       - name: Build context
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ inputs.issue-number }}
+          SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
+          SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
           PR: ${{ needs.gate.outputs.pr }}
+          HEAD: ${{ needs.gate.outputs.head }}
+          MODE: ${{ needs.gate.outputs.mode }}
         run: |
-          # The checkout is the Builder's unmerged commit. Claude Code reads
-          # these to start helper programs, so they go before Claude starts
-          # (with --strict-mcp-config below as a second guard).
+          # The checkout is an unmerged commit. Claude Code reads these to
+          # start helper programs, so they go before Claude starts (with
+          # --strict-mcp-config below as a second guard).
           rm -rf .mcp.json .claude
           mkdir -p .hive-context
-          python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" --issue "$ISSUE" \
-            --out .hive-context/context.json
+          # A person can push at any time. The diff first, then the head
+          # check: a push since the gate would make this the diff of a commit
+          # that isn't the one checked out, and `context --head` fails the
+          # job when the head has moved. A Builder pull request is held still
+          # by its issue's state, so that path stays as it was.
+          flags=()
+          [ "$MODE" = pr ] && flags+=(--head "$HEAD")
           gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
+          python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
+            --out .hive-context/context.json "${flags[@]}"
+
+      # The Builder can't change `.github/`, but a person's pull request can.
+      # Its copy of `.github/hive/` must never be the guidance the reviewer
+      # reads, so the directory goes and the overlay comes back from the
+      # default branch. Its `CLAUDE.md` files go too: Claude Code loads them
+      # as guidance on its own. The diff file still shows what the pull
+      # request changed in any of them.
+      - name: Remove the head's guidance and take the overlay from the default branch
+        if: needs.gate.outputs.mode == 'pr'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Every memory file outside hive's own checkout. A line break in a
+          # path is replaced, so a path can't write a workflow command.
+          find . -path ./.hive -prune -o \( -name CLAUDE.md -o -name CLAUDE.local.md \) -prune -print0 \
+            | while IFS= read -r -d '' file; do
+                rm -rf -- "$file"
+                printf 'removed: %s\n' "${file//[$'\n\r']/?}"
+              done
+          # A link here would send the writes below somewhere else.
+          if [ -L .github ]; then rm -f .github; fi
+          rm -rf .github/hive
+          base=$(gh repo view "$TARGET" --json defaultBranchRef --jq .defaultBranchRef.name)
+          set +e
+          gh api "repos/$TARGET/contents/.github/hive/inspector.md?ref=$base" \
+            --jq 'if type == "object" and .type == "file" and .encoding == "base64" then .content else error("not a readable file") end' \
+            > "$RUNNER_TEMP/overlay.b64" 2> "$RUNNER_TEMP/overlay.err"
+          status=$?
+          set -e
+          if [ "$status" = 0 ]; then
+            mkdir -p .github/hive
+            base64 -d < "$RUNNER_TEMP/overlay.b64" > .github/hive/inspector.md
+            echo "overlay: .github/hive/inspector.md from $base"
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/overlay.err"; then
+            echo "overlay: none on $base"
+          else
+            cat "$RUNNER_TEMP/overlay.err" >&2
+            echo "::error::Could not read .github/hive/inspector.md from $base."
+            exit 1
+          fi
 
       # Source to read, never to run: wheels from the default branch's
       # lockfile, checked against its hashes (scripts/hive_deps.py).
@@ -258,7 +352,7 @@ jobs:
           # refuses bot actors it isn't told about. Only that one App.
           allowed_bots: ${{ needs.gate.outputs.builder-login }}
           prompt: |
-            Run the Inspector for issue #${{ inputs.issue-number }}, pull request #${{ needs.gate.outputs.pr }}.
+            Run the Inspector for ${{ needs.gate.outputs.mode == 'pr' && format('pull request #{0}, which has no issue', needs.gate.outputs.pr) || format('issue #{0}, pull request #{1}', needs.gate.outputs.subject-number, needs.gate.outputs.pr) }}.
             Context file: .hive-context/context.json
             Diff file: .hive-context/pr.diff
             Dependency source (read-only, may not exist): .hive-context/deps/
@@ -332,49 +426,74 @@ jobs:
       - name: Validate the review and apply the path rule
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          ISSUE: ${{ inputs.issue-number }}
+          SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
+          SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
           REVIEW: ${{ needs.think.outputs.review }}
           HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
-          python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" --issue "$ISSUE" \
+          python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
 
       - name: Post the review
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          ISSUE: ${{ inputs.issue-number }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
+          SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
           PR: ${{ needs.gate.outputs.pr }}
           HEAD: ${{ needs.gate.outputs.head }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python3 .hive/scripts/hive_inspector.py apply --repo "$TARGET" --issue "$ISSUE" \
-            --pr "$PR" --head "$HEAD" --plan "$RUNNER_TEMP/plan.json" \
+          # --pr is the pull request to post on. In pull-request mode the
+          # subject is that same pull request, and --human-pr says so.
+          flags=()
+          [ "$MODE" = pr ] && flags+=(--human-pr)
+          python3 .hive/scripts/hive_inspector.py apply --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
+            --pr "$PR" "${flags[@]}" --head "$HEAD" --plan "$RUNNER_TEMP/plan.json" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT"
 
       - name: Report a failure
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ inputs.issue-number }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
+          SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # The think job's cost is recorded even though act failed.
-          python3 .hive/scripts/hive_builder.py record --repo "$TARGET" --issue "$ISSUE" \
+          python3 .hive/scripts/hive_builder.py record --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --role inspector --reason "the act job failed before it could report" \
             --think-result "$THINK_RESULT" || true
-          gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human
+          if [ "$MODE" = pr ]; then
+            # No issue, so no label: only a comment on the pull request. This
+            # job's own token can't write to a pull request, so the comment
+            # needs the App token. The job has already failed either way.
+            if [ -z "$APP_TOKEN" ]; then
+              echo "No App token was minted, so no comment is posted on the pull request."
+              exit 0
+            fi
+            printf '%s\n' "<!-- hive:inspector -->" \
+              "**Inspector** failed before it could post a review." "" \
+              "A maintainer needs to look at the run. To retry, run the Inspector again." "" \
+              "<sub>[Workflow run]($RUN_URL)</sub>" \
+              | GH_TOKEN="$APP_TOKEN" gh pr comment "$SUBJECT_NUMBER" --repo "$TARGET" --body-file - || true
+            exit 0
+          fi
+          gh issue edit "$SUBJECT_NUMBER" --repo "$TARGET" --add-label needs-human
           printf '%s\n' "<!-- hive:inspector -->" \
             "**Inspector** failed before it could post a review." "" \
             "A maintainer needs to look at the run. To retry, remove \`needs-human\` and run the Inspector again." "" \
-            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$SUBJECT_NUMBER" --repo "$TARGET" --body-file -
 
   preview:
     needs: [gate, think]
@@ -401,7 +520,8 @@ jobs:
       - name: Validate and print the review (dry run)
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ inputs.issue-number }}
+          SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
+          SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
           REVIEW: ${{ needs.think.outputs.review }}
           HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
           THINK_RESULT: ${{ needs.think.result }}
@@ -409,7 +529,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
-          python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" --issue "$ISSUE" \
+          python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
           echo "usage: $THINK_USAGE"

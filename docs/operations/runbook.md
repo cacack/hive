@@ -124,6 +124,49 @@ as human-merge ([0014](../decisions/0014-human-merge-paths.md)): its
 review names the paths. Review those parts yourself and merge by hand.
 The label stays through later reworks; nothing merges it automatically.
 
+## A requested review posted nothing
+
+You dispatched the Inspector with a pull request number
+([USAGE](../../USAGE.md#review-a-pull-request-on-request)) and no review
+appeared. Open the run. No issue is labeled in this mode, so the run and
+the pull request are the only places to look.
+
+**The run succeeded, with the think and act jobs skipped.** The gate
+refused. The run's summary page says why (`Inspector skipped pull request
+#N: ...`), and the gate's log has the same reason on a `skip:` line:
+
+- **"has not opted in to reviews of human pull requests"**: set
+  `review.human_prs = true` in the policy file, after moving every hive
+  pin.
+- **"the pull request does not exist"**: check the number. An issue
+  number goes in the `issue` input.
+- **"the pull request is not open"**: reopen it, then dispatch again.
+- **"the pull request comes from a fork"**: hive doesn't review fork pull
+  requests. Review it yourself.
+- **"this is a Builder pull request"**: dispatch with the issue's number
+  in `issue` instead.
+- **"pull request has agent-stop"**: remove the label if the hold is
+  over.
+- **"the Inspector already reviewed this commit"**: its review is already
+  on the pull request. It reviews again after a push.
+
+**The gate job failed.** Its log names the cause: both `issue` and `pr`
+were filled in, or neither; the policy file is invalid; or GitHub couldn't
+be read (authentication, network). Fix the input or the file, or run it
+again.
+
+**The pull request got "Inspector could not review".** The think job
+failed, or its output broke the review's rules; the comment says which and
+links the run. A push between the gate and the review fails the think job
+on purpose ("the pull request changed since the gate"). Dispatch again, or
+review the pull request yourself.
+
+**The act job failed.** Most often the App secrets didn't arrive (the
+caller must pass them by name; see USAGE, step 8). Then nothing is posted,
+since the comment needs the App's token, and the failed run is the only
+sign. If it failed later, it comments on the pull request and links the
+run. Fix the cause and dispatch again.
+
 ## The Judge held a merge ruling
 
 The Judge ruled merge, but a scripted check stopped it; its comment says

@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
+import io
+import json
 import pathlib
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -117,6 +122,357 @@ class HumanMerge(unittest.TestCase):
         plan = hi.make_plan(None, ["pyproject.toml"], HUMAN_MERGE, RUN_URL)
         self.assertEqual(plan["action"], "reject")
         self.assertEqual(plan["matches"], ["pyproject.toml"])
+
+
+def human_pr(**overrides):
+    base = {"number": 61, "state": "OPEN", "headRefOid": "def5678",
+            "headRefName": "fix-typo", "isCrossRepository": False,
+            "labels": [], "title": "t", "body": "b",
+            "files": [{"path": "src/pkg/client.py"}]}
+    base.update(overrides)
+    return base
+
+
+class GatePr(unittest.TestCase):
+    def test_runs_on_an_open_pull_request_in_the_repository(self):
+        self.assertIsNone(hi.gate_pr(human_pr(), True, {"older"}))
+
+    def test_needs_the_repository_to_opt_in(self):
+        why = hi.gate_pr(human_pr(), False, set())
+        self.assertIn("not opted in", why)
+        self.assertIn("review.human_prs", why)
+
+    def test_needs_an_existing_open_pull_request(self):
+        self.assertIn("does not exist", hi.gate_pr(None, True, set()))
+        for state in ("CLOSED", "MERGED"):
+            with self.subTest(state=state):
+                self.assertIn("not open",
+                              hi.gate_pr(human_pr(state=state), True, set()))
+
+    def test_refuses_a_fork(self):
+        self.assertIn("fork", hi.gate_pr(human_pr(isCrossRepository=True),
+                                         True, set()))
+
+    def test_sends_a_builder_branch_to_the_issue_path(self):
+        why = hi.gate_pr(human_pr(headRefName="hive/issue-34"), True, set())
+        self.assertIn("Builder pull request", why)
+        self.assertIn("issue path", why)
+
+    def test_stop_label_wins(self):
+        pr = human_pr(labels=[{"name": "agent-stop"}])
+        self.assertIn("agent-stop", hi.gate_pr(pr, True, set()))
+
+    def test_skips_a_reviewed_head(self):
+        self.assertIn("already reviewed",
+                      hi.gate_pr(human_pr(), True, {"def5678"}))
+
+
+class FetchPr(unittest.TestCase):
+    def failing(self, stderr):
+        return mock.patch.object(
+            hi.hb, "gh_json", side_effect=hi.subprocess.CalledProcessError(
+                1, ["gh"], stderr=stderr))
+
+    def test_a_number_that_is_no_pull_request_is_none(self):
+        with self.failing("GraphQL: Could not resolve to a PullRequest with "
+                          "the number of 61. (repository.pullRequest)"):
+            self.assertIsNone(hi.fetch_pr("o/r", 61))
+
+    def test_any_other_failure_is_an_error_not_a_skip(self):
+        with self.failing("HTTP 401: Bad credentials"):
+            with self.assertRaises(hi.subprocess.CalledProcessError):
+                hi.fetch_pr("o/r", 61)
+
+
+class GatePrCommand(unittest.TestCase):
+    def run_gate(self, pr, *extra, reviewed=("def5678",)):
+        out = io.StringIO()
+        with mock.patch.object(hi, "fetch_pr", return_value=pr), \
+                mock.patch.object(hi, "fetch_reviewed_commits",
+                                  return_value=set(reviewed)), \
+                tempfile.NamedTemporaryFile("r", suffix=".out") as output, \
+                redirect_stdout(out):
+            code = hi.main(["gate", "--repo", "o/r", "--pr", "61", "--reviewer",
+                            "hive-inspector[bot]", "--output", output.name,
+                            *extra])
+            written = output.read()
+        return code, out.getvalue().splitlines(), written
+
+    def test_a_skip_appends_its_reason_to_the_summary(self):
+        with tempfile.NamedTemporaryFile("r", suffix=".md") as summary:
+            code, _, _ = self.run_gate(human_pr(), "--human-prs", "false",
+                                       "--summary", summary.name)
+            self.assertEqual(code, 3)
+            line = summary.read()
+        self.assertTrue(line.startswith("Inspector skipped pull request #61: "
+                                        "this repository has not opted in"))
+        self.assertTrue(line.endswith("\n"))
+
+    def test_a_review_writes_no_summary(self):
+        with tempfile.NamedTemporaryFile("r", suffix=".md") as summary:
+            code, _, _ = self.run_gate(human_pr(), "--human-prs", "true",
+                                       "--summary", summary.name, reviewed=())
+            self.assertEqual((code, summary.read()), (0, ""))
+
+    def test_an_issue_mode_skip_writes_no_summary(self):
+        with mock.patch.object(hi.hb, "fetch_issue",
+                               return_value=issue(labels=())), \
+                mock.patch.object(hi, "fetch_builder_pr", return_value=PR), \
+                tempfile.NamedTemporaryFile("r", suffix=".md") as summary, \
+                redirect_stdout(io.StringIO()):
+            code = hi.main(["gate", "--repo", "o/r", "--issue", "34",
+                            "--summary", summary.name])
+            self.assertEqual((code, summary.read()), (3, ""))
+
+    def test_refusal_prints_skip_and_a_pull_request_record(self):
+        code, lines, written = self.run_gate(human_pr(), "--human-prs", "false")
+        self.assertEqual(code, 3)
+        self.assertTrue(lines[0].startswith("skip: "))
+        record = json.loads(lines[1][len(hi.hp.RECORD_PREFIX):])
+        self.assertEqual((record["pr"], record["action"], record["stage"]),
+                         (61, "skip", "gate"))
+        self.assertNotIn("issue", record)
+        self.assertEqual(written, "pr=61\nhead=def5678\n")
+
+    def test_missing_pull_request_is_a_refusal(self):
+        code, lines, written = self.run_gate(None, "--human-prs", "true")
+        self.assertEqual(code, 3)
+        self.assertIn("does not exist", lines[0])
+        self.assertEqual(written, "pr=\nhead=\n")
+
+    def test_dry_run_skips_only_the_reviewed_check(self):
+        code, _, _ = self.run_gate(human_pr(), "--human-prs", "true")
+        self.assertEqual(code, 3)
+        code, lines, _ = self.run_gate(human_pr(), "--human-prs", "true",
+                                       "--dry-run")
+        self.assertEqual((code, lines), (0, ["review PR #61 at def5678"]))
+        for pr, flag in ((human_pr(), "false"),
+                         (human_pr(isCrossRepository=True), "true"),
+                         (human_pr(headRefName="hive/issue-34"), "true")):
+            with self.subTest(pr=pr, flag=flag):
+                code, _, _ = self.run_gate(pr, "--human-prs", flag, "--dry-run")
+                self.assertEqual(code, 3)
+
+    def test_issue_and_pr_are_alternatives(self):
+        for argv in (["gate", "--repo", "o/r"],
+                     ["gate", "--repo", "o/r", "--issue", "34", "--pr", "61"]):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                hi.main(argv)
+
+
+class HumanPrReview(unittest.TestCase):
+    def plan(self, r, files=("src/pkg/client.py",)):
+        return hi.make_plan(r, list(files), HUMAN_MERGE, RUN_URL, human_pr=True)
+
+    def test_blocking_findings_are_still_a_comment(self):
+        plan = self.plan(review("request_changes", [finding("blocking")]))
+        self.assertEqual((plan["event"], plan["rework"]), ("COMMENT", False))
+        self.assertEqual(plan["verdict"], "REQUEST_CHANGES")
+        self.assertIn("Inspector** would request changes", plan["body"])
+
+    def test_an_approve_verdict_is_still_a_comment(self):
+        plan = self.plan(review())
+        self.assertEqual((plan["event"], plan["rework"]), ("COMMENT", False))
+        self.assertEqual(plan["verdict"], "APPROVE")
+        self.assertIn("Inspector** would approve", plan["body"])
+
+    def test_a_minor_only_request_comments(self):
+        plan = self.plan(review("request_changes", [finding("minor")]))
+        self.assertEqual((plan["event"], plan["verdict"]),
+                         ("COMMENT", "COMMENT"))
+        self.assertIn("Inspector** comments", plan["body"])
+
+    def test_issue_mode_plan_has_no_verdict(self):
+        self.assertNotIn("verdict", hi.make_plan(review(), ["a.py"],
+                                                 HUMAN_MERGE, RUN_URL))
+
+    def test_first_line_says_it_is_advice_to_a_person(self):
+        first = self.plan(review())["body"].splitlines()[1]
+        self.assertIn("a person opened and a person merges", first)
+        self.assertNotIn("Builder", first)
+
+    def test_checked_items_are_claims(self):
+        body = self.plan(review())["body"]
+        self.assertIn("**Claims**", body)
+        self.assertNotIn("Acceptance criteria", body)
+
+    def test_human_merge_rule_and_validation_still_apply(self):
+        plan = self.plan(review(), files=("uv.lock",))
+        self.assertEqual(plan["matches"], ["uv.lock"])
+        bad = self.plan(review("request_changes",
+                               [finding(detail="see https://x.example")]))
+        self.assertEqual(bad["action"], "reject")
+
+    def test_context_has_no_issue(self):
+        context = hi.build_context(None, human_pr())
+        self.assertIsNone(context["issue"])
+        self.assertEqual(context["pull_request"],
+                         {"number": 61, "title": "t", "body": "b",
+                          "head": "def5678", "files": ["src/pkg/client.py"]})
+
+
+class ApplyHumanPr(unittest.TestCase):
+    def apply(self, plan):
+        with mock.patch.object(hi.hp, "gh") as gh, \
+                mock.patch.object(hi.subprocess, "run") as run, \
+                redirect_stdout(io.StringIO()):
+            hi.apply_plan(plan, "o/r", None, 61, "def5678", RUN_URL,
+                          human_pr=True)
+        calls = [list(c.args) for c in gh.call_args_list]
+        calls += [c.args[0][1:] for c in run.call_args_list]
+        return calls, run
+
+    def test_posts_a_comment_review_and_edits_no_issue(self):
+        plan = hi.make_plan(review("request_changes", [finding("blocking")]),
+                            ["uv.lock"], HUMAN_MERGE, RUN_URL, human_pr=True)
+        calls, run = self.apply(plan)
+        self.assertEqual(calls[0], ["pr", "edit", "61", "--repo", "o/r",
+                                    "--add-label", "human-merge"])
+        self.assertEqual(calls[1][:3],
+                         ["api", "--method", "POST"])
+        self.assertEqual(json.loads(run.call_args.kwargs["input"])["event"],
+                         "COMMENT")
+        self.assertEqual(len(calls), 2)
+        self.assertFalse([c for c in calls if c[0] == "issue"])
+
+    def test_never_posts_another_event_whatever_the_plan_says(self):
+        plan = {"action": "review", "event": "APPROVE", "rework": True,
+                "matches": [], "body": "b"}
+        calls, run = self.apply(plan)
+        self.assertEqual(json.loads(run.call_args.kwargs["input"])["event"],
+                         "COMMENT")
+        self.assertFalse([c for c in calls if c[0] == "issue"])
+
+    def test_reject_comments_on_the_pull_request(self):
+        plan = hi.make_plan(None, ["a.py"], HUMAN_MERGE, RUN_URL, human_pr=True)
+        calls, run = self.apply(plan)
+        self.assertEqual(calls, [["pr", "comment", "61", "--repo", "o/r",
+                                  "--body-file", "-"]])
+        body = run.call_args.kwargs["input"]
+        self.assertIn("could not review: the review has missing", body)
+        self.assertNotIn("needs-human", body)
+
+    def test_issue_mode_still_edits_the_issue(self):
+        plan = hi.make_plan(review(), ["a.py"], HUMAN_MERGE, RUN_URL)
+        with mock.patch.object(hi.hp, "gh") as gh, \
+                mock.patch.object(hi.subprocess, "run"), \
+                redirect_stdout(io.StringIO()):
+            hi.apply_plan(plan, "o/r", 34, 53, "abc1234", RUN_URL)
+        gh.assert_called_once_with("issue", "edit", "34", "--repo", "o/r",
+                                   "--add-label", "inspected",
+                                   "--remove-label", "in-review")
+
+
+class Records(unittest.TestCase):
+    def test_pull_request_record_has_pr_and_no_issue(self):
+        plan = hi.make_plan(review(), ["uv.lock"], HUMAN_MERGE, RUN_URL,
+                            human_pr=True)
+        fields = hi.plan_record(plan, 61, "act", "success", subject="pr")
+        self.assertEqual(fields, {
+            "role": "inspector", "stage": "act", "pr": 61, "action": "review",
+            "event": "COMMENT", "verdict": "APPROVE",
+            "human_merge": ["uv.lock"], "think_result": "success"})
+
+    def test_issue_record_is_unchanged(self):
+        fields = hi.plan_record({"action": "skip", "reason": "r"}, 34, "gate")
+        self.assertEqual(fields, {"role": "inspector", "stage": "gate",
+                                  "issue": 34, "action": "skip", "reason": "r"})
+
+    def test_apply_command_records_the_pull_request(self):
+        plan = hi.make_plan(review(), ["a.py"], HUMAN_MERGE, RUN_URL,
+                            human_pr=True)
+        out = io.StringIO()
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f, \
+                mock.patch.object(hi.hp, "gh"), \
+                mock.patch.object(hi.subprocess, "run"), redirect_stdout(out):
+            json.dump(plan, f)
+            f.flush()
+            code = hi.main(["apply", "--repo", "o/r", "--pr", "61",
+                            "--human-pr", "--head", "def5678", "--plan",
+                            f.name, "--run-url", RUN_URL])
+        self.assertEqual(code, 0)
+        line = out.getvalue().splitlines()[-1]
+        record = json.loads(line[len(hi.hp.RECORD_PREFIX):])
+        self.assertEqual((record["pr"], record["event"], record["verdict"]),
+                         (61, "COMMENT", "APPROVE"))
+        self.assertNotIn("issue", record)
+
+
+class ApplyCommandMode(unittest.TestCase):
+    """`apply` never infers the mode: a dropped flag is an error, not a
+    comment-only review with no labels."""
+
+    BASE = ["apply", "--repo", "o/r", "--pr", "53", "--head", "abc1234",
+            "--plan", "plan.json", "--run-url", RUN_URL]
+
+    def test_needs_exactly_one_of_issue_and_human_pr(self):
+        for extra in ([], ["--issue", "34", "--human-pr"]):
+            err = io.StringIO()
+            with self.subTest(extra=extra), \
+                    mock.patch.object(hi, "apply_plan") as apply_plan, \
+                    redirect_stderr(err), self.assertRaises(SystemExit) as e:
+                hi.main(self.BASE + extra)
+            self.assertEqual(e.exception.code, 2)
+            self.assertIn("exactly one of --issue N and --human-pr",
+                          err.getvalue())
+            apply_plan.assert_not_called()
+
+    def run_apply(self, *extra):
+        plan = hi.make_plan(review(), ["a.py"], HUMAN_MERGE, RUN_URL)
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f, \
+                mock.patch.object(hi, "apply_plan") as apply_plan, \
+                redirect_stdout(io.StringIO()):
+            json.dump(plan, f)
+            f.flush()
+            hi.main(self.BASE[:7] + ["--plan", f.name, "--run-url", RUN_URL,
+                                     *extra])
+        return apply_plan.call_args
+
+    def test_each_flag_selects_its_mode(self):
+        call = self.run_apply("--issue", "34")
+        self.assertEqual((call.args[2], call.kwargs), (34, {"human_pr": False}))
+        call = self.run_apply("--human-pr")
+        self.assertEqual((call.args[2], call.kwargs), (None, {"human_pr": True}))
+
+
+class ContextCommand(unittest.TestCase):
+    def run_context(self, *argv, pr):
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(hi, "fetch_pr", return_value=pr), \
+                mock.patch.object(hi, "fetch_builder_pr", return_value=pr), \
+                mock.patch.object(hi.hb, "fetch_issue", return_value=issue()), \
+                redirect_stderr(err):
+            out = pathlib.Path(tmp) / "context.json"
+            code = hi.main(["context", "--repo", "o/r", *argv,
+                            "--out", str(out)])
+            context = json.loads(out.read_text()) if out.exists() else None
+        return code, err.getvalue(), context
+
+    def test_a_moved_head_fails_and_writes_nothing(self):
+        for argv, pr in ((["--pr", "61"], human_pr()), (["--issue", "34"], PR)):
+            with self.subTest(argv=argv):
+                code, err, context = self.run_context(
+                    *argv, "--head", "0ld0ld0", pr=pr)
+                self.assertEqual(code, 1)
+                self.assertIn("the pull request changed since the gate; "
+                              "dispatch again", err)
+                self.assertIsNone(context)
+
+    def test_the_gates_head_passes(self):
+        for argv, pr in ((["--pr", "61"], human_pr()), (["--issue", "34"], PR)):
+            with self.subTest(argv=argv):
+                code, err, context = self.run_context(
+                    *argv, "--head", pr["headRefOid"], pr=pr)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(context["pull_request"]["head"],
+                                 pr["headRefOid"])
+
+    def test_head_is_optional(self):
+        code, _, context = self.run_context("--pr", "61", pr=human_pr())
+        self.assertEqual(code, 0)
+        self.assertIsNone(context["issue"])
 
 
 if __name__ == "__main__":

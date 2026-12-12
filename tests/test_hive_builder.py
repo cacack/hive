@@ -285,6 +285,37 @@ class FailureRecord(unittest.TestCase):
                          ("builder", "act", "failed"))
         self.assertEqual(record["usage"]["cost_usd"], 1.06)
 
+    def record(self, *subject):
+        import io
+        import json
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hb.main(["record", "--repo", "o/r", *subject, "--role",
+                     "inspector", "--reason", "act failed"])
+        return json.loads(out.getvalue().strip()[len(hb.hp.RECORD_PREFIX):])
+
+    def test_record_for_a_pull_request_has_no_issue(self):
+        record = self.record("--pr", "61")
+        self.assertEqual((record["pr"], record["role"], record["action"]),
+                         (61, "inspector", "failed"))
+        self.assertNotIn("issue", record)
+
+    def test_record_for_an_issue_has_no_pr(self):
+        record = self.record("--issue", "34")
+        self.assertEqual(record["issue"], 34)
+        self.assertNotIn("pr", record)
+
+    def test_record_takes_an_issue_or_a_pull_request(self):
+        import io
+        from contextlib import redirect_stderr
+        for subject in ((), ("--issue", "34", "--pr", "61")):
+            with self.subTest(subject=subject), \
+                    redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                hb.main(["record", "--repo", "o/r", *subject, "--role",
+                         "inspector", "--reason", "r"])
+
 
 class CommitPatch(unittest.TestCase):
     """The act job passes the patch path relative to its own directory while

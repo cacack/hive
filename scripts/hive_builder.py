@@ -545,7 +545,11 @@ def main(argv=None):
     r = sub.add_parser("record", help="print a record for a failed act job, "
                        "so the think job's cost is never lost")
     r.add_argument("--repo", required=True)
-    r.add_argument("--issue", type=int, required=True)
+    subject = r.add_mutually_exclusive_group(required=True)
+    subject.add_argument("--issue", type=int)
+    subject.add_argument("--pr", type=int,
+                         help="for an Inspector run on a pull request that "
+                         "has no issue")
     r.add_argument("--role", required=True, choices=("builder", "inspector"))
     r.add_argument("--reason", required=True)
     r.add_argument("--think-result", default=None)
@@ -573,6 +577,9 @@ def main(argv=None):
                              args.issue, "act", args.think_result,
                              hp.parse_usage(os.environ.get(args.usage_env)))
         fields["role"] = args.role
+        if args.pr is not None:
+            del fields["issue"]
+            fields["pr"] = args.pr
         hp.emit_record("run", args.repo, fields)
         return 0
 
