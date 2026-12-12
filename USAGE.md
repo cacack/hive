@@ -294,6 +294,8 @@ jobs:
       anthropic-service-account-id: svac_...
       anthropic-workspace-id: wrkspc_...
       reviewer-login: my-hive-inspector[bot]
+      # Optional: let the reviewer read your libraries' source (Python, uv).
+      # dependency-lockfile: uv.lock
       # Paths only a person merges: dependencies, test config, device code.
       human-merge-paths: pyproject.toml, uv.lock
     secrets:
