@@ -444,7 +444,7 @@ def apply_plan(plan, repo, number, run_url, workdir, patch_path, author,
 def plan_record(plan, number, stage, think_result=None, usage=None):
     fields = {"role": "builder", "stage": stage, "issue": number,
               "action": plan["action"]}
-    if plan["action"] in ("reject", "skip", "cap"):
+    if plan["action"] in ("reject", "skip", "cap", "failed"):
         fields["reason"] = plan["reason"]
     if think_result is not None:
         fields["think_result"] = think_result
@@ -542,6 +542,14 @@ def main(argv=None):
     p.add_argument("--round", type=int, default=None,
                    help="the rework round, for a rework run")
     p.add_argument("--out", required=True)
+    r = sub.add_parser("record", help="print a record for a failed act job, "
+                       "so the think job's cost is never lost")
+    r.add_argument("--repo", required=True)
+    r.add_argument("--issue", type=int, required=True)
+    r.add_argument("--role", required=True, choices=("builder", "inspector"))
+    r.add_argument("--reason", required=True)
+    r.add_argument("--think-result", default=None)
+    r.add_argument("--usage-env", default="THINK_USAGE")
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
     a.add_argument("--issue", type=int, required=True)
@@ -559,6 +567,14 @@ def main(argv=None):
 
     if args.command == "gate":
         return run_gate(args)
+
+    if args.command == "record":
+        fields = plan_record({"action": "failed", "reason": args.reason},
+                             args.issue, "act", args.think_result,
+                             hp.parse_usage(os.environ.get(args.usage_env)))
+        fields["role"] = args.role
+        hp.emit_record("run", args.repo, fields)
+        return 0
 
     if args.command == "context":
         review = fetch_review(args.repo, args.pr) if args.pr else None
