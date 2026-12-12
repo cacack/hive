@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/cacack/hive/compare/v0.4.0...v0.4.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* record the think job's cost when an act job fails ([7f6d12a](https://github.com/cacack/hive/commit/7f6d12a5a021e5c5a15812812f8693327218ae09))
+
 ## [0.4.0](https://github.com/cacack/hive/compare/v0.3.1...v0.4.0) (2026-12-12)
 
 
