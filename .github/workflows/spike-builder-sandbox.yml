@@ -8,7 +8,7 @@ on:
     inputs:
       role:
         type: choice
-        options: [inspector, builder]
+        options: [inspector, builder, judge]
         default: inspector
       target-repository:
         type: string
@@ -50,6 +50,27 @@ jobs:
       issue-number: ${{ fromJSON(inputs.issue-number) }}
       target-repository: ${{ inputs.target-repository }}
       dry-run: true
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01PHskTYfepAJAS5mJD6c9S4
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
+
+  judge:
+    if: inputs.role == 'judge'
+    uses: ./.github/workflows/judge.yml
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(inputs.issue-number) }}
+      target-repository: ${{ inputs.target-repository }}
+      dry-run: true
+      inspector-login: cacack-hive-inspector[bot]
+      judge-login: cacack-hive-judge[bot]
+      auto-merge: false
       anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
       anthropic-federation-rule-id: fdrl_01PHskTYfepAJAS5mJD6c9S4
       anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
