@@ -79,6 +79,11 @@ validator together ([0004](../decisions/0004-pinned-checkout.md)). Each
 caller has its own pin, so an upgrade is one pull request that moves all
 of them.
 
+cacack/hive moves first. It runs its own roles
+([0018](../decisions/0018-hive-on-hive.md)), so a new release is tried
+there before anywhere else. Move another repository once hive's
+[After](#after) checks have passed on that release.
+
 ### Before
 
 1. **Read what changed.** Open

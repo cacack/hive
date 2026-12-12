@@ -1,0 +1,34 @@
+name: Hive Reconciler
+
+# hive's own reconciler, on this repository (decision 0018). Sweeps open
+# issues hourly: starts the Planner where an event was missed and flags
+# stuck or untrusted-label issues for a maintainer. No AI. Pinned to the
+# same release as the other hive-*.yml callers.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Report only
+        type: boolean
+        default: true
+      since:
+        description: Backfill from this date (YYYY-MM-DD)
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  reconciler:
+    uses: cacack/hive/.github/workflows/reconciler.yml@a48a14bf205aadb92ca4679f2a4bd2d31538fd7d # v0.5.4
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    with:
+      planner-workflow: hive-planner.yml
+      since: ${{ inputs.since || '2026-12-12' }}
+      dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}

@@ -7,3 +7,9 @@ updates:
     # Let new releases age a week before proposing them.
     cooldown:
       default-days: 7
+    # hive's own callers (hive-*.yml) move to a new release together, in
+    # one pull request (docs/operations/rollout.md).
+    groups:
+      hive:
+        patterns:
+          - "cacack/hive/*"
