@@ -10,7 +10,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 |---|---|---|---|---|
 | Planner | acting | Issue opened, or `needs-triage` added | Proposes labels, acceptance criteria, duplicates, questions. Reads only | v0.1 |
 | Product owner | deciding | A schedule | Ranks the backlog and proposes what's next | planned |
-| Builder | acting | `ready` (set by a maintainer) | Reproduces, builds, tests, opens a pull request | planned |
+| Builder | acting | `ready` (set by a maintainer) | Builds, tests and reviews once in a container; a script checks the patch and opens a pull request ([0011](../decisions/0011-builder-container-and-handoff.md)) | v0.3 |
 | Inspector | deciding | Pull request opened or updated | Reviews independently of whoever built it | planned |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
 | Judge | deciding | A deadlock between roles | Rules on it and records the ruling as precedent | planned |
@@ -22,7 +22,8 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | `needs-triage` | Waiting for the Planner | A maintainer (retry), or the reconciler |
 | `triaged` | Planner proposal posted | Planner act job |
 | `ready` | Approved for building | A maintainer only |
-| `in-progress`, `in-review`, `released` | Reserved for later roles | Later act jobs |
+| `in-progress`, `in-review` | Building, and pull request open | Builder claim and act jobs |
+| `released` | Reserved for a later role | A later act job |
 | `needs-human` | A run was held, rejected or failed | Any act job, or the reconciler |
 | `agent-stop` | Every role takes no action here | A maintainer only |
 
@@ -33,8 +34,8 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | (none) | `needs-triage` | The reconciler, for an issue whose event was missed | v0.2 |
 | (none) or `needs-triage` | `triaged` | Planner act job | v0.1 |
 | `triaged` | `ready` | A maintainer (write access, not a bot) | planned |
-| `ready` | `in-progress` | Builder act job, after checking who set `ready` | planned |
-| `in-progress` | `in-review` | Builder act job, when it opens a pull request | planned |
+| `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready` | v0.3 |
+| `in-progress` | `in-review` | Builder act job, when it opens a pull request | v0.3 |
 | `in-review` | `released` | Release act job | planned |
 | any | `needs-human` | Any act job (including a pre-screen hold), or the reconciler | v0.1 |
 | `needs-triage` | `needs-human` | The reconciler, when the Planner hasn't finished in time | v0.2 |
@@ -76,6 +77,12 @@ event ─► gate ──► think ──► act ─► label / comment
 - **act** fetches the issue again, validates the JSON against rules in
   code, and then applies it, or rejects it, labels `needs-human` and says
   why. It never sees the model's reasoning, only the JSON.
+
+The Builder's think job differs: it needs Bash, so Claude runs inside a
+container with no GitHub credentials, behind a proxy that allows only the
+Claude API, and the runner writes the patch after it exits. Its act job
+runs the PR preflight before pushing
+([0011](../decisions/0011-builder-container-and-handoff.md)).
 
 ## Where each layer of a role lives
 

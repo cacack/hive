@@ -1,7 +1,7 @@
 # 0011: The Builder works in a container and hands a patch to a script
 
-Status: proposed, 2026-12-11. A spike on GitHub-hosted runners backs each
-part (results below).
+Status: accepted, 2026-12-11. A spike on GitHub-hosted runners backs each
+part (results below). Built in v0.3; rework comes in a follow-up release.
 
 ## Context
 

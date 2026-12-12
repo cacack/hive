@@ -155,8 +155,81 @@ gh workflow run hive-planner.yml --repo OWNER/REPO -f issue=123
 Check the stop label works: add `agent-stop` to an issue, then run the
 workflow on it. The run should end at the gate with nothing posted.
 
+## 7. Optional: add the Builder
+
+The Builder turns an issue a maintainer marks `ready` into a pull request
+([0011](docs/decisions/0011-builder-container-and-handoff.md)). It needs:
+
+- **`mise.toml`** with `setup` (install dependencies) and `test` (run the
+  tests with no network) tasks. CI should run the same tasks. The Builder
+  can never change `mise.toml` or anything under `.github/`.
+- **The labels** `ready`, `in-progress` and `in-review`:
+
+  ```bash
+  gh label create ready       --repo OWNER/REPO --color 0E8A16 --description "Approved for the Builder (maintainers only)"
+  gh label create in-progress --repo OWNER/REPO --color FBCA04 --description "The Builder is working on it"
+  gh label create in-review   --repo OWNER/REPO --color 1D76DB --description "A Builder pull request is open"
+  ```
+
+- **A Builder App** with Contents, Pull requests and Issues write and
+  nothing else (no Workflows), installed on the repository. GitHub App
+  names are global, so prefix yours.
+- **A `hive-builder` environment** that only the default branch can
+  deploy to, holding `BUILDER_APP_ID` and `BUILDER_PRIVATE_KEY`.
+
+`.github/workflows/hive-builder.yml`:
+
+```yaml
+name: Hive Builder
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to build
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  builder:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ready'
+    uses: cacack/hive/.github/workflows/builder.yml@<commit-sha> # v0.3.0
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      anthropic-organization-id: <org-uuid>
+      anthropic-federation-rule-id: fdrl_...
+      anthropic-service-account-id: svac_...
+      anthropic-workspace-id: wrkspc_...
+      # Optional: more paths the Builder may not change.
+      # protected-paths: pyproject.toml, docs/security/
+```
+
+The App's token is minted inside hive's act job from the environment, so
+the caller passes no secrets. Add `ready` to a triaged issue to start it.
+Changes the Builder must never push belong in `protected-paths`; changes
+it may push but that need a human before merging are a later role's job.
+
+If your repository runs GitHub's dependency review with a license
+allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
+workflows and never ships in your package, so a scoped exemption fits:
+
+```yaml
+allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml
+```
+
 ## What it costs
 
-Each run is one Claude session capped at 15 turns and 10 minutes; a typical
-run is a few turns. Put the service account in a dedicated workspace with a
-spend limit, so a flood of issues has a hard ceiling.
+A Planner run is one Claude session capped at 15 turns and 10 minutes; a
+typical run costs a few cents. A Builder run is longer: it builds, tests and
+runs a six-reviewer panel, and a small feature cost about $1 in testing. Put
+the service account in a dedicated workspace with a spend limit, so a flood
+of issues has a hard ceiling.
