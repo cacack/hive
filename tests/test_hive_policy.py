@@ -1,0 +1,409 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Chris Clonch
+import base64
+import contextlib
+import io
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+
+import hive_policy as hpol  # noqa: E402
+
+REPO = "o/r"
+MAIN_SHA = "a" * 40
+PR_SHA = "b" * 40
+
+FULL = """
+[apps]
+builder = "hive-builder"
+inspector = "hive-inspector"
+judge = "hive-judge"
+
+[builder]
+protected_paths = ["infra/", "Makefile"]
+
+[review]
+dependency_lockfile = "uv.lock"
+
+[merge]
+ordinary = "auto"
+human_merge_paths = ["pyproject.toml", "src/pkg/commands*.py"]
+"""
+STRICT = '[merge]\nordinary = "human"\nhuman_merge_paths = ["src/"]\n'
+LOOSE = '[merge]\nordinary = "auto"\n'
+
+LEGACY = {
+    "builder": {"protected-paths": "docs/", "trusted-reviewer-apps": "old-app"},
+    "inspector": {"human-merge-paths": "uv.lock", "dependency-lockfile": "uv.lock",
+                  "reviewer-login": "old-inspector[bot]"},
+    "judge": {"inspector-login": "old-inspector[bot]",
+              "judge-login": "old-judge[bot]", "auto-merge": "true",
+              "dependency-lockfile": "uv.lock"},
+    "reconciler": {"trusted-apps": "old-app,other-app"},
+}
+
+
+def not_found():
+    return subprocess.CalledProcessError(
+        1, ["gh"], stderr="gh: Not Found (HTTP 404)")
+
+
+class FakeApi:
+    """Stands in for `gh api`. `files` maps a commit SHA to the policy text
+    there; a commit without one answers 404."""
+
+    def __init__(self, files, default_branch="main", heads=None, fail=None):
+        self.files = files
+        self.default_branch = default_branch
+        self.heads = heads or {"main": MAIN_SHA, "hive/issue-7": PR_SHA}
+        self.fail = fail  # a path prefix that answers HTTP 500
+        self.calls = []
+
+    def __call__(self, *args):
+        assert args[0] == "api" and len(args) == 2, args
+        path = args[1]
+        self.calls.append(path)
+        if self.fail and path.startswith(self.fail):
+            raise subprocess.CalledProcessError(
+                1, ["gh"], stderr="gh: Server Error (HTTP 500)")
+        if path == f"repos/{REPO}":
+            return {"default_branch": self.default_branch}
+        prefix = f"repos/{REPO}/git/ref/heads/"
+        if path.startswith(prefix):
+            return {"object": {"sha": self.heads[path[len(prefix):]]}}
+        prefix = f"repos/{REPO}/contents/{hpol.POLICY_PATH}?ref="
+        if path.startswith(prefix):
+            text = self.files.get(path[len(prefix):])
+            if text is None:
+                raise not_found()
+            return {"type": "file", "encoding": "base64",
+                    "content": base64.encodebytes(text.encode()).decode()}
+        raise AssertionError(f"unexpected call {path}")
+
+
+class Parse(unittest.TestCase):
+    def test_reads_a_full_file(self):
+        self.assertEqual(hpol.parse(FULL), {
+            "apps": {"builder": "hive-builder", "inspector": "hive-inspector",
+                     "judge": "hive-judge"},
+            "builder": {"protected_paths": ("infra/", "Makefile")},
+            "review": {"dependency_lockfile": "uv.lock"},
+            "merge": {"ordinary": "auto", "human_merge_paths": (
+                "pyproject.toml", "src/pkg/commands*.py")}})
+
+    def test_an_empty_file_is_all_defaults(self):
+        self.assertEqual(hpol.parse(""), {
+            "apps": {"builder": "", "inspector": "", "judge": ""},
+            "builder": {"protected_paths": ()},
+            "review": {"dependency_lockfile": ""},
+            "merge": {"ordinary": "human", "human_merge_paths": ()}})
+
+    def test_a_partial_table_keeps_the_other_defaults(self):
+        policy = hpol.parse('[apps]\njudge = "hive-judge"\n')
+        self.assertEqual(policy["apps"], {"builder": "", "inspector": "",
+                                          "judge": "hive-judge"})
+        self.assertEqual(policy["merge"]["ordinary"], "human")
+
+    def assert_invalid(self, text, message):
+        with self.assertRaises(hpol.PolicyError) as caught:
+            hpol.parse(text)
+        self.assertIn(message, str(caught.exception))
+
+    def test_rejects_invalid_toml(self):
+        self.assert_invalid("[merge\n", "not valid TOML")
+
+    def test_rejects_an_unknown_table(self):
+        self.assert_invalid("[planner]\n", "unknown table 'planner'")
+
+    def test_rejects_an_unknown_top_level_key(self):
+        self.assert_invalid('ordinary = "auto"\n', "unknown table 'ordinary'")
+
+    def test_rejects_an_unknown_key(self):
+        self.assert_invalid('[merge]\nordinery = "auto"\n',
+                            "unknown key merge.'ordinery'")
+
+    def test_rejects_a_table_that_is_not_a_table(self):
+        self.assert_invalid('merge = "auto"\n', "merge is not a table")
+
+    def test_rejects_a_wrong_type_for_a_string(self):
+        self.assert_invalid("[apps]\njudge = 1\n", "apps.judge is not a string")
+        self.assert_invalid('[review]\ndependency_lockfile = ["uv.lock"]\n',
+                            "review.dependency_lockfile is not a string")
+
+    def test_rejects_a_wrong_type_for_a_list(self):
+        self.assert_invalid('[builder]\nprotected_paths = "infra/"\n',
+                            "builder.protected_paths is not a list")
+
+    def test_rejects_a_list_with_a_non_string_item(self):
+        self.assert_invalid('[merge]\nhuman_merge_paths = ["a", 1]\n',
+                            "an item of merge.human_merge_paths is not a string")
+
+    def test_rejects_a_merge_mode_outside_human_and_auto(self):
+        for value in ('"always"', '"Auto"', '""', "true"):
+            with self.subTest(value=value):
+                with self.assertRaises(hpol.PolicyError):
+                    hpol.parse(f"[merge]\nordinary = {value}\n")
+
+    def test_rejects_a_line_break_in_any_string(self):
+        self.assert_invalid('[apps]\njudge = "a\\nauto-merge=true"\n',
+                            "apps.judge contains a line break")
+        self.assert_invalid('[review]\ndependency_lockfile = "a\\rb"\n',
+                            "contains a line break")
+        self.assert_invalid('[merge]\nhuman_merge_paths = ["a\\nb"]\n',
+                            "contains a line break")
+
+    def test_rejects_a_comma_in_a_list_item(self):
+        self.assert_invalid('[builder]\nprotected_paths = ["a,b"]\n',
+                            "contains a comma")
+
+
+class Fetch(unittest.TestCase):
+    def test_reads_the_file_at_the_default_branch_head(self):
+        api = FakeApi({MAIN_SHA: FULL})
+        self.assertEqual(hpol.fetch(REPO, gh_json=api), (FULL, MAIN_SHA))
+
+    def test_resolves_the_default_branch_once(self):
+        api = FakeApi({MAIN_SHA: FULL})
+        hpol.fetch(REPO, gh_json=api)
+        self.assertEqual(api.calls, [
+            f"repos/{REPO}", f"repos/{REPO}/git/ref/heads/main",
+            f"repos/{REPO}/contents/{hpol.POLICY_PATH}?ref={MAIN_SHA}"])
+
+    def test_follows_a_default_branch_that_is_not_main(self):
+        api = FakeApi({"c" * 40: STRICT}, default_branch="trunk",
+                      heads={"trunk": "c" * 40, "main": MAIN_SHA})
+        self.assertEqual(hpol.fetch(REPO, gh_json=api), (STRICT, "c" * 40))
+
+    def test_a_missing_file_is_none(self):
+        api = FakeApi({})
+        self.assertEqual(hpol.fetch(REPO, gh_json=api), (None, MAIN_SHA))
+
+    def test_an_empty_file_is_not_missing(self):
+        api = FakeApi({MAIN_SHA: ""})
+        self.assertEqual(hpol.fetch(REPO, gh_json=api), ("", MAIN_SHA))
+
+    def test_another_failure_on_the_file_is_an_error(self):
+        api = FakeApi({MAIN_SHA: FULL}, fail=f"repos/{REPO}/contents/")
+        with self.assertRaises(subprocess.CalledProcessError):
+            hpol.fetch(REPO, gh_json=api)
+
+    def test_a_404_before_the_file_is_an_error(self):
+        def api(*args):
+            raise not_found()
+        with self.assertRaises(subprocess.CalledProcessError):
+            hpol.fetch(REPO, gh_json=api)
+
+    def test_a_directory_at_the_path_is_an_error(self):
+        def api(*args):
+            if "/contents/" in args[1]:
+                return [{"type": "file", "name": "x"}]
+            return FakeApi({})(*args)
+        with self.assertRaises(hpol.PolicyError):
+            hpol.fetch(REPO, gh_json=api)
+
+    def test_takes_no_ref(self):
+        with self.assertRaises(TypeError):
+            hpol.fetch(REPO, PR_SHA, FakeApi({}))
+        with self.assertRaises(TypeError):
+            hpol.fetch(REPO, ref=PR_SHA)
+
+
+class SelfJudging(unittest.TestCase):
+    """A pull request can't change the rules it is judged by."""
+
+    def test_a_looser_file_on_the_pull_request_head_changes_nothing(self):
+        api = FakeApi({MAIN_SHA: STRICT, PR_SHA: LOOSE})
+        text, sha = hpol.fetch(REPO, gh_json=api)
+        self.assertEqual(sha, MAIN_SHA)
+        settings, _ = hpol.resolve("judge", hpol.parse(text), {})
+        self.assertEqual(settings["auto-merge"], "false")
+        inspector, _ = hpol.resolve("inspector", hpol.parse(text), {})
+        self.assertEqual(inspector["human-merge-paths"], "src/")
+        # The looser file would have allowed the merge.
+        loose, _ = hpol.resolve("judge", hpol.parse(LOOSE), {})
+        self.assertEqual(loose["auto-merge"], "true")
+
+    def test_every_read_names_the_default_branch_commit(self):
+        api = FakeApi({MAIN_SHA: STRICT, PR_SHA: LOOSE})
+        hpol.fetch(REPO, gh_json=api)
+        reads = [c for c in api.calls if "/contents/" in c]
+        self.assertEqual(len(reads), 1)
+        for call in reads:
+            self.assertTrue(call.endswith(f"?ref={MAIN_SHA}"), call)
+        for call in api.calls:
+            self.assertNotIn(PR_SHA, call)
+            self.assertNotIn("hive/issue-7", call)
+
+    def test_a_file_only_on_the_pull_request_head_is_missing(self):
+        api = FakeApi({PR_SHA: LOOSE})
+        self.assertEqual(hpol.fetch(REPO, gh_json=api), (None, MAIN_SHA))
+
+
+class ResolveWithoutAFile(unittest.TestCase):
+    def test_legacy_inputs_pass_through_for_every_role(self):
+        for role, inputs in LEGACY.items():
+            with self.subTest(role=role):
+                self.assertEqual(hpol.resolve(role, None, inputs), (inputs, []))
+
+    def test_unset_inputs_take_the_legacy_defaults(self):
+        self.assertEqual(hpol.resolve("judge", None, {}), ({
+            "inspector-login": "", "judge-login": "", "auto-merge": "false",
+            "dependency-lockfile": ""}, []))
+        self.assertEqual(hpol.resolve("builder", None, {}), (
+            {"protected-paths": "", "trusted-reviewer-apps": ""}, []))
+
+    def test_every_role_resolves_the_legacy_input_names(self):
+        self.assertEqual({r: set(o) for r, o in hpol.ROLES.items()},
+                         {r: set(i) for r, i in LEGACY.items()})
+
+
+class ResolveWithAFile(unittest.TestCase):
+    def test_builder(self):
+        self.assertEqual(hpol.resolve("builder", hpol.parse(FULL), {}), ({
+            "protected-paths": "infra/,Makefile",
+            "trusted-reviewer-apps": "hive-inspector,hive-judge"}, []))
+
+    def test_inspector(self):
+        self.assertEqual(hpol.resolve("inspector", hpol.parse(FULL), {}), ({
+            "human-merge-paths": "pyproject.toml,src/pkg/commands*.py",
+            "dependency-lockfile": "uv.lock",
+            "reviewer-login": "hive-inspector[bot]"}, []))
+
+    def test_judge(self):
+        self.assertEqual(hpol.resolve("judge", hpol.parse(FULL), {}), ({
+            "inspector-login": "hive-inspector[bot]",
+            "judge-login": "hive-judge[bot]", "auto-merge": "true",
+            "dependency-lockfile": "uv.lock"}, []))
+
+    def test_reconciler(self):
+        self.assertEqual(hpol.resolve("reconciler", hpol.parse(FULL), {}), (
+            {"trusted-apps": "hive-builder,hive-inspector,hive-judge"}, []))
+
+    def test_defaults_are_no_looser_than_today(self):
+        policy = hpol.parse("")
+        expected = {
+            "builder": {"protected-paths": "", "trusted-reviewer-apps": ""},
+            "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
+                          "reviewer-login": ""},
+            "judge": {"inspector-login": "", "judge-login": "",
+                      "auto-merge": "false", "dependency-lockfile": ""},
+            "reconciler": {"trusted-apps": ""},
+        }
+        for role, settings in expected.items():
+            with self.subTest(role=role):
+                self.assertEqual(hpol.resolve(role, policy, {}), (settings, []))
+                # The same as a caller that sets no inputs and has no file.
+                self.assertEqual(hpol.resolve(role, None, {}), (settings, []))
+
+    def test_empty_slugs_are_left_out(self):
+        policy = hpol.parse('[apps]\njudge = "hive-judge"\n')
+        self.assertEqual(
+            hpol.resolve("builder", policy, {})[0]["trusted-reviewer-apps"],
+            "hive-judge")
+        self.assertEqual(
+            hpol.resolve("reconciler", policy, {})[0]["trusted-apps"],
+            "hive-judge")
+        judge = hpol.resolve("judge", policy, {})[0]
+        self.assertEqual(judge["inspector-login"], "")
+        self.assertEqual(judge["judge-login"], "hive-judge[bot]")
+
+    def test_the_builder_app_is_not_a_trusted_reviewer(self):
+        policy = hpol.parse('[apps]\nbuilder = "hive-builder"\n')
+        self.assertEqual(
+            hpol.resolve("builder", policy, {})[0]["trusted-reviewer-apps"], "")
+
+    def test_the_file_wins_and_each_set_input_warns(self):
+        policy = hpol.parse(FULL)
+        for role, inputs in LEGACY.items():
+            with self.subTest(role=role):
+                settings, warnings = hpol.resolve(role, policy, inputs)
+                self.assertEqual(settings, hpol.resolve(role, policy, {})[0])
+                self.assertEqual(len(warnings), len(inputs))
+                for name in inputs:
+                    self.assertTrue(
+                        any(f"`{name}`" in w for w in warnings), name)
+
+    def test_the_file_wins_even_where_it_is_stricter(self):
+        settings, warnings = hpol.resolve("judge", hpol.parse(""),
+                                          {"auto-merge": "true"})
+        self.assertEqual(settings["auto-merge"], "false")
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("`auto-merge`", warnings[0])
+
+    def test_unset_inputs_do_not_warn(self):
+        inputs = {"inspector-login": "", "judge-login": "",
+                  "auto-merge": "false", "dependency-lockfile": ""}
+        self.assertEqual(hpol.resolve("judge", hpol.parse(FULL), inputs)[1], [])
+
+    def test_an_input_of_another_role_is_refused(self):
+        with self.assertRaises(ValueError):
+            hpol.resolve("builder", None, {"auto-merge": "true"})
+
+
+class Cli(unittest.TestCase):
+    def run_cli(self, api, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = hpol.main(["resolve", "--repo", REPO, *argv], gh_json=api)
+        return code, out.getvalue()
+
+    def test_writes_the_settings_and_names_the_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "out"
+            output.write_text("mode=build\n")
+            code, printed = self.run_cli(
+                FakeApi({MAIN_SHA: FULL}), "--role", "judge", "--input",
+                "auto-merge=false", "--input", "judge-login=old-judge[bot]",
+                "--output", str(output))
+            self.assertEqual(code, 0)
+            self.assertEqual(output.read_text(), (
+                "mode=build\ninspector-login=hive-inspector[bot]\n"
+                "judge-login=hive-judge[bot]\nauto-merge=true\n"
+                "dependency-lockfile=uv.lock\n"))
+        self.assertIn(f"policy: read {hpol.POLICY_PATH} at {MAIN_SHA}", printed)
+        self.assertEqual(printed.count("::warning::"), 1)
+        self.assertIn("`judge-login`", printed)
+
+    def test_no_file_says_so_and_passes_the_inputs_through(self):
+        code, printed = self.run_cli(
+            FakeApi({}), "--role", "inspector", "--input",
+            "human-merge-paths=uv.lock,src/")
+        self.assertEqual(code, 0)
+        self.assertIn(f"policy: no {hpol.POLICY_PATH}", printed)
+        self.assertIn("human-merge-paths=uv.lock,src/\n", printed)
+        self.assertNotIn("::warning::", printed)
+
+    def test_an_invalid_file_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "out"
+            code, printed = self.run_cli(
+                FakeApi({MAIN_SHA: '[merge]\nordinary = "always"\n'}),
+                "--role", "judge", "--input", "auto-merge=true",
+                "--output", str(output))
+            self.assertNotEqual(code, 0)
+            self.assertFalse(output.exists())
+        self.assertIn(f"::error::{hpol.POLICY_PATH} is invalid", printed)
+        self.assertNotIn("auto-merge=", printed)
+
+    def test_an_api_failure_fails_closed(self):
+        code, printed = self.run_cli(
+            FakeApi({MAIN_SHA: FULL}, fail=f"repos/{REPO}/contents/"),
+            "--role", "judge")
+        self.assertNotEqual(code, 0)
+        self.assertIn("::error::", printed)
+
+    def test_a_line_break_in_an_input_is_refused(self):
+        code, printed = self.run_cli(
+            FakeApi({}), "--role", "judge", "--input",
+            "judge-login=x\nauto-merge=true")
+        self.assertNotEqual(code, 0)
+        self.assertIn("::error::", printed)
+        self.assertNotIn("auto-merge=true", printed)
+
+
+if __name__ == "__main__":
+    unittest.main()
