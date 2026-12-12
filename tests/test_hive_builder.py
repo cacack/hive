@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
@@ -202,6 +205,44 @@ class Plan(unittest.TestCase):
     def test_bad_fields_reject(self):
         plan = hb.make_plan(diff(), None, 45, PROTECTED, RUN_URL)
         self.assertEqual(plan["action"], "reject")
+
+
+class CommitPatch(unittest.TestCase):
+    """The act job passes the patch path relative to its own directory while
+    git runs inside the checkout; that mismatch broke the first real run."""
+
+    def git(self, *args, cwd):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                        *args], cwd=cwd, check=True, capture_output=True)
+
+    def test_relative_patch_path_from_outside_the_checkout(self):
+        with tempfile.TemporaryDirectory() as root:
+            src, work = os.path.join(root, "src"), os.path.join(root, "work")
+            for d in (src, work):
+                os.makedirs(d)
+                self.git("init", "-q", cwd=d)
+                pathlib.Path(d, "app.py").write_text("y = 0\n")
+                self.git("add", "-A", cwd=d)
+                self.git("commit", "-qm", "base", cwd=d)
+            pathlib.Path(src, "app.py").write_text("y = 0\nx = 1\n")
+            patch = subprocess.run(["git", "diff", "--binary"], cwd=src,
+                                   check=True, capture_output=True,
+                                   text=True).stdout
+            os.makedirs(os.path.join(root, "out"))
+            pathlib.Path(root, "out", "builder.patch").write_text(patch)
+            cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                hb.commit_patch("work", "out/builder.patch", "feat: x", 34,
+                                ("bot[bot]", "1+bot[bot]@users.noreply.github.com"))
+            finally:
+                os.chdir(cwd)
+            log = subprocess.run(["git", "log", "-1", "--format=%an|%s"],
+                                 cwd=work, check=True, capture_output=True,
+                                 text=True).stdout.strip()
+            self.assertEqual(log, "bot[bot]|feat: x")
+            self.assertEqual(pathlib.Path(work, "app.py").read_text(),
+                             "y = 0\nx = 1\n")
 
 
 if __name__ == "__main__":
