@@ -141,6 +141,7 @@ stay the only state.
 |---|---|
 | Issue title, body, comments | Untrusted data, whoever wrote them |
 | Repository files, overlay | Untrusted data (reviewed, but still not instructions to override the floor) |
+| Dependency source fetched for a reviewer | Untrusted data: hash-checked against the default branch's lockfile, read, never run ([flows](flows.md#what-the-reviewers-can-read)) |
 | The model's output | Untrusted until the act job validates it |
 | A maintainer adding `ready` or `agent-stop` | Authority, verified by GitHub identity |
 | hive's own code at the pinned SHA | Trusted, because callers pin SHAs and tags can't be moved ([0009](../decisions/0009-steward-creates-release-tags.md)) |

@@ -229,6 +229,28 @@ The Claude Code version is pinned the same way. If the Builder's model
 changes, check that the Inspector's and the Judge's still differ from it
 and from each other.
 
+## What the reviewers can read
+
+The Inspector and the Judge get the issue, the Builder's claims, the diff
+and a checkout of the pull request's head. They read; they never run code.
+
+A change often calls a library, and without the library's source a
+reviewer can only guess at its API. When the caller sets
+`dependency-lockfile` (Python with uv today), a script in the think job
+fetches that source before the model starts:
+
+- the lockfile is read from the default branch, never the pull request,
+  so a change can't choose what gets downloaded;
+- only wheels from PyPI's file host are fetched, each checked against the
+  lockfile's hash, then unpacked. Source distributions are skipped,
+  because building one runs its code. Nothing is installed or executed;
+- any `CLAUDE.md`, `.mcp.json` or `.claude` inside a package is removed,
+  so package files stay data and can't configure the session.
+
+The step is best effort: if it fails, the review goes on without it. The
+Builder doesn't use this; its container installs dependencies with the
+repository's own `setup` task before the model starts.
+
 ## Autonomy is the repository's setting
 
 hive doesn't decide how much a repository lets it do. The caller sets
