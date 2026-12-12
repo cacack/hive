@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/cacack/hive/compare/v0.4.1...v0.5.0) (2026-12-12)
+
+
+### chore
+
+* release 0.5.0 ([4e45b4f](https://github.com/cacack/hive/commit/4e45b4f957b99c5f579afd33d2a097d6f95c321f))
+
+
+### Features
+
+* Judge role (decision 0015); reconciler trusts the hive's Apps ([f4bec6f](https://github.com/cacack/hive/commit/f4bec6f9546f6b7fa607f7ed8491d85429c4d925))
+
 ## [0.4.1](https://github.com/cacack/hive/compare/v0.4.0...v0.4.1) (2026-12-12)
 
 
