@@ -1,0 +1,56 @@
+name: Spike - hive dev run
+
+# Development only; never merged. Dry-runs a hive role against another
+# repository's issue, under the hive-spike federation rule.
+
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        type: choice
+        options: [inspector, builder]
+        default: inspector
+      target-repository:
+        type: string
+        default: cacack/mcp-server-zwave-js-ui
+      issue-number:
+        type: number
+        default: 34
+
+permissions: {}
+
+jobs:
+  inspector:
+    if: inputs.role == 'inspector'
+    uses: ./.github/workflows/inspector.yml
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(inputs.issue-number) }}
+      target-repository: ${{ inputs.target-repository }}
+      dry-run: true
+      human-merge-paths: pyproject.toml, uv.lock, src/zwave_js_ui_mcp/commands*.py
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01PHskTYfepAJAS5mJD6c9S4
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
+
+  builder:
+    if: inputs.role == 'builder'
+    uses: ./.github/workflows/builder.yml
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(inputs.issue-number) }}
+      target-repository: ${{ inputs.target-repository }}
+      dry-run: true
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01PHskTYfepAJAS5mJD6c9S4
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
