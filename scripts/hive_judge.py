@@ -20,6 +20,7 @@ and the veto can only make the outcome more careful. Stdlib only.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -32,6 +33,7 @@ RULINGS = ("merge", "rework", "human")
 MAX_LEN = {"reasons": 800, "direction": 300, "question": 400}
 MAX_DIRECTIONS = 8
 CI_PASS = frozenset({"pass", "skipping"})
+CONVENTIONAL_PREFIX = re.compile(r"^[a-z]+(\([^)]*\))?!?:\s*")
 
 
 def marker(head):
@@ -184,6 +186,15 @@ def make_plan(ruling, checks, pr_labels, issue_labels, auto_merge, head,
             "body": render(clean, outcome, veto, head, run_url)}
 
 
+def merge_body(title):
+    """The merge commit's body: the pull request title without its
+    conventional `type(scope):` prefix. Release Please parses merge commit
+    bodies too, so a conventional title there lists every change twice in the
+    changelog; the Builder's own commit already carries the type."""
+    text = CONVENTIONAL_PREFIX.sub("", title.strip(), count=1)
+    return (text[:1].upper() + text[1:]) or "Merge the Builder's pull request"
+
+
 def rejection_comment(reason, run_url):
     return (f"{VERSION_MARKER} -->\n**Judge** could not rule: {reason}.\n\n"
             f"A maintainer needs to look. Remove `{hp.HUMAN_LABEL}` to let it "
@@ -209,7 +220,7 @@ def apply_plan(plan, repo, number, pr, head, run_url):
     if action == "merge":
         # The head must still be the commit the Judge ruled on.
         hp.gh("pr", "merge", str(pr), "--repo", repo, "--merge",
-              "--match-head-commit", head)
+              "--match-head-commit", head, "--body", plan["merge_body"])
     elif action == "held":
         hp.gh("pr", "edit", str(pr), "--repo", repo, "--add-label",
               hi.HUMAN_MERGE_LABEL)
@@ -349,6 +360,8 @@ def main(argv=None):
                                [l["name"] for l in pr.get("labels", [])],
                                hp.label_names(issue), args.auto_merge,
                                args.head, args.run_url, args.think_result)
+            if result["action"] == "merge":
+                result["merge_body"] = merge_body(pr["title"])
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
         print(f"{result['action']}: "

@@ -111,5 +111,17 @@ class Ruling(unittest.TestCase):
         self.assertEqual(plan(ruling(), think="failure")["action"], "reject")
 
 
+class MergeBody(unittest.TestCase):
+    def test_drops_the_conventional_prefix(self):
+        for title, want in {
+            "feat: add zwave_capture_logs tool": "Add zwave_capture_logs tool",
+            "fix(deps)!: migrate to the mcp 2.x API": "Migrate to the mcp 2.x API",
+            "Plain title": "Plain title",
+            "feat:": "Merge the Builder's pull request",
+        }.items():
+            with self.subTest(title=title):
+                self.assertEqual(hj.merge_body(title), want)
+
+
 if __name__ == "__main__":
     unittest.main()
