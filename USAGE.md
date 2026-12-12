@@ -306,6 +306,77 @@ must react to `rework` as well as `ready`
 (`contains(fromJSON('["ready","rework"]'), github.event.label.name)`) and
 name the Inspector App in `trusted-reviewer-apps`.
 
+## 9. Optional: add the Judge
+
+The Judge rules on each pull request the Inspector reviewed: merge, rework,
+or a person decides ([0015](docs/decisions/0015-judge-rules-on-merge.md)).
+It weighs the acceptance criteria, the Builder's claims and declined
+findings, the Inspector's review and CI, on a third model. A merge ruling
+goes through only if scripted checks also pass: CI green, no `human-merge`
+or `needs-human`, and `auto-merge: true`. Otherwise the ruling is posted and
+the pull request gets `human-merge`.
+
+It needs:
+
+- **A Judge App** with Contents, Pull requests and Issues write, installed on
+  the repository and in no ruleset's bypass list, so it can't merge past a
+  failing required check.
+- **A `hive-judge` environment** that only the default branch can deploy
+  to, holding `JUDGE_APP_ID` and `JUDGE_PRIVATE_KEY`.
+- **The `inspected` label:**
+
+  ```bash
+  gh label create inspected --repo OWNER/REPO --color 0E8A16 --description "The Inspector reviewed the Builder's pull request; the Judge rules next"
+  ```
+
+`.github/workflows/hive-judge.yml`:
+
+```yaml
+name: Hive Judge
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue whose reviewed Builder pull request to rule on
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  judge:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'inspected'
+    uses: cacack/hive/.github/workflows/judge.yml@<commit-sha> # v0.5.0
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      anthropic-organization-id: <org-uuid>
+      anthropic-federation-rule-id: fdrl_...
+      anthropic-service-account-id: svac_...
+      anthropic-workspace-id: wrkspc_...
+      inspector-login: my-hive-inspector[bot]
+      judge-login: my-hive-judge[bot]
+      # Your autonomy level for ordinary code. false: a merge ruling waits
+      # for a person.
+      auto-merge: false
+    secrets:
+      JUDGE_APP_ID: ${{ secrets.JUDGE_APP_ID }}
+      JUDGE_PRIVATE_KEY: ${{ secrets.JUDGE_PRIVATE_KEY }}
+```
+
+Add the Judge App to the Builder's `trusted-reviewer-apps`, so its rework
+rulings start the Builder, and list all three hive Apps in the reconciler's
+`trusted-apps`, since they set state labels without holding a repository
+role.
+
 ## What it costs
 
 A Planner run is one Claude session capped at 15 turns and 10 minutes; a

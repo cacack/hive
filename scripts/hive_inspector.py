@@ -28,6 +28,7 @@ import hive_planner as hp
 
 MARKER = f"<!-- hive:inspector v{hp.VERSION} -->"
 HUMAN_MERGE_LABEL = "human-merge"
+INSPECTED_LABEL = "inspected"  # reviewed; the Judge rules next (0015)
 SEVERITIES = ("blocking", "major", "minor")
 MAX_LEN = {"summary": 600, "criterion": 300, "note": 300, "path": 200,
            "title": 120, "detail": 400}
@@ -216,6 +217,10 @@ def apply_plan(plan, repo, number, pr, head, run_url):
         # The Builder's gate applies the round cap (decision 0012).
         hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
               hb.REWORK_LABEL, "--remove-label", hb.REVIEW_LABEL)
+    else:
+        # The App's label event wakes the Judge (decision 0015).
+        hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
+              INSPECTED_LABEL, "--remove-label", hb.REVIEW_LABEL)
     print(f"review: {plan['event']}")
 
 

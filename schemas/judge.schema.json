@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ruling", "reasons", "directions", "question"],
+  "properties": {
+    "ruling": { "type": "string", "enum": ["merge", "rework", "human"] },
+    "reasons": { "type": "string", "maxLength": 800 },
+    "directions": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "type": "string", "maxLength": 300 }
+    },
+    "question": { "type": "string", "maxLength": 400 }
+  }
+}
