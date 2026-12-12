@@ -24,7 +24,7 @@ jobs:
       pull-requests: read
       id-token: write
     with:
-      issue-number: ${{ inputs.issue-number }}
+      issue-number: ${{ fromJSON(inputs.issue-number) }}
       target-repository: ${{ inputs.target-repository }}
       dry-run: true
       anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
