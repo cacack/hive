@@ -22,3 +22,4 @@ record that names the one it supersedes.
 | [0015](0015-judge-rules-on-merge.md) | The Judge rules on every Builder pull request; scripts keep a veto |
 | [0016](0016-policy-file.md) | One policy file per repository, read from the default branch |
 | [0017](0017-human-pr-review.md) | The Inspector reviews a human pull request on request, as a comment |
+| [0018](0018-hive-on-hive.md) | hive runs its own roles on this repository, pinned to a release |
