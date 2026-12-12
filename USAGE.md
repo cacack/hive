@@ -18,12 +18,9 @@ Every role with an AI also needs the repository in the federation rule's
 list (step 1). Each environment allows deployments from the default
 branch only, and no App goes in a ruleset's bypass list.
 
-The roles name each other in three places, which are easy to miss:
-
-- the Builder's `trusted-reviewer-apps` lists the Inspector and Judge Apps;
-- the reconciler's `trusted-apps` lists all three Apps;
-- the Judge's `inspector-login` and `judge-login`, and the Inspector's
-  `reviewer-login`, name the Apps' bot logins.
+The roles name each other, and the repository sets how much they may do,
+in one place: [the policy file](#the-policy-file),
+`.github/hive/hive.toml`. The caller workflows below hold only plumbing.
 
 [docs/architecture/flows.md](docs/architecture/flows.md) shows how the
 pieces connect.
@@ -238,10 +235,6 @@ jobs:
       anthropic-federation-rule-id: fdrl_...
       anthropic-service-account-id: svac_...
       anthropic-workspace-id: wrkspc_...
-      # Optional: more paths the Builder may not change.
-      # protected-paths: pyproject.toml, docs/security/
-      # Optional: Apps whose `rework` label counts, besides maintainers.
-      # trusted-reviewer-apps: my-hive-inspector
     secrets:
       BUILDER_APP_ID: ${{ secrets.BUILDER_APP_ID }}
       BUILDER_PRIVATE_KEY: ${{ secrets.BUILDER_PRIVATE_KEY }}
@@ -256,9 +249,11 @@ The secrets exist only in the `hive-builder` environment. GitHub gives a
 reusable workflow environment secrets only when the caller passes them by
 name; hive's act job, which names the environment, receives them. Left
 out, they arrive empty, and the act job stops with an error. Add `ready` to a triaged issue to start it.
-Changes the Builder must never push belong in `protected-paths`; changes
-it may push but that need a human before merging belong in the Inspector's
-`human-merge-paths` (step 8).
+Changes the Builder must never push belong in `builder.protected_paths`
+in [the policy file](#the-policy-file); changes it may push but that need a
+human before merging belong in `merge.human_merge_paths` (step 8). Name the
+Builder App in `apps.builder`, so the reconciler trusts the state labels it
+sets.
 
 If your repository runs GitHub's dependency review with a license
 allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
@@ -321,20 +316,22 @@ jobs:
       anthropic-federation-rule-id: fdrl_...
       anthropic-service-account-id: svac_...
       anthropic-workspace-id: wrkspc_...
-      reviewer-login: my-hive-inspector[bot]
-      # Optional: let the reviewer read your libraries' source (Python, uv).
-      # dependency-lockfile: uv.lock
-      # Paths only a person merges: dependencies, test config, device code.
-      human-merge-paths: pyproject.toml, uv.lock
     secrets:
       INSPECTOR_APP_ID: ${{ secrets.INSPECTOR_APP_ID }}
       INSPECTOR_PRIVATE_KEY: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
 ```
 
+In [the policy file](#the-policy-file), name the Inspector App in
+`apps.inspector` and list the paths only a person merges (dependencies,
+test configuration, device code) in `merge.human_merge_paths`. To let the
+reviewer read your libraries' source (Python, uv), set
+`review.dependency_lockfile`.
+
 So that the Inspector's `rework` starts the Builder, the Builder's caller
 must react to `rework` as well as `ready`
-(`contains(fromJSON('["ready","rework"]'), github.event.label.name)`) and
-name the Inspector App in `trusted-reviewer-apps`.
+(`contains(fromJSON('["ready","rework"]'), github.event.label.name)`), and
+`apps.inspector` must be set: the Builder accepts `rework` only from a
+maintainer or from the Apps named there and in `apps.judge`.
 
 ## 9. Optional: add the Judge
 
@@ -343,8 +340,9 @@ or a person decides ([0015](docs/decisions/0015-judge-rules-on-merge.md)).
 It weighs the acceptance criteria, the Builder's claims and declined
 findings, the Inspector's review and CI, on a third model. A merge ruling
 goes through only if scripted checks also pass: CI green, no `human-merge`
-or `needs-human`, and `auto-merge: true`. Otherwise the ruling is posted and
-the pull request gets `human-merge`.
+or `needs-human`, and `merge.ordinary = "auto"` in
+[the policy file](#the-policy-file). Otherwise the ruling is posted and the
+pull request gets `human-merge`.
 
 It needs:
 
@@ -392,20 +390,115 @@ jobs:
       anthropic-federation-rule-id: fdrl_...
       anthropic-service-account-id: svac_...
       anthropic-workspace-id: wrkspc_...
-      inspector-login: my-hive-inspector[bot]
-      judge-login: my-hive-judge[bot]
-      # Your autonomy level for ordinary code. false: a merge ruling waits
-      # for a person.
-      auto-merge: false
     secrets:
       JUDGE_APP_ID: ${{ secrets.JUDGE_APP_ID }}
       JUDGE_PRIVATE_KEY: ${{ secrets.JUDGE_PRIVATE_KEY }}
 ```
 
-Add the Judge App to the Builder's `trusted-reviewer-apps`, so its rework
-rulings start the Builder, and list all three hive Apps in the reconciler's
-`trusted-apps`, since they set state labels without holding a repository
-role.
+Name the Judge App in `apps.judge`, so its rework rulings start the
+Builder. By now `[apps]` names all three Apps; the reconciler trusts the
+state labels they set, since they hold no repository role. `merge.ordinary`
+is your autonomy level for ordinary code: leave it at `"human"` and a merge
+ruling waits for a person.
+
+## The policy file
+
+`.github/hive/hive.toml` holds the repository's policy: which Apps are the
+hive's, what the Builder may not touch, and what merges without a person.
+Every role except the Planner reads it
+([0016](docs/decisions/0016-policy-file.md)). It needs hive pins at a
+release that reads the file; the caller examples in steps 7 to 9 assume one.
+
+```toml
+[apps]
+builder = "my-hive-builder"
+inspector = "my-hive-inspector"
+judge = "my-hive-judge"
+
+[builder]
+protected_paths = ["docs/security/"]
+
+[review]
+dependency_lockfile = "uv.lock"
+
+[merge]
+ordinary = "human"
+human_merge_paths = ["pyproject.toml", "uv.lock"]
+```
+
+Every key is optional. A missing key grants nothing: no App is trusted
+and merges wait for a person. The two path lists default to empty, which
+adds no paths beyond the floor, so list every path you rely on:
+
+| Key | Type | Default | Read by | What it sets |
+|---|---|---|---|---|
+| `apps.builder` | string | `""` | Reconciler | The Builder App's slug. The reconciler trusts the state labels it sets |
+| `apps.inspector` | string | `""` | Builder, Inspector, Judge, Reconciler | The Inspector App's slug. The Builder accepts its `rework`, the Inspector skips commits it already reviewed, the Judge weighs its review, and the reconciler trusts its state labels |
+| `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
+| `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
+| `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
+| `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |
+| `merge.human_merge_paths` | list of strings | `[]` | Inspector | Paths whose changes only a person merges ([0014](docs/decisions/0014-human-merge-paths.md)) |
+
+- An App's slug is its name as it appears in the App's URL: letters,
+  digits and hyphens, without `[bot]`. hive adds `[bot]` where it needs
+  the login, and a slug that ends in `[bot]` is an error. Leave an App's
+  key out until that role is installed; nothing trusts an App that isn't
+  named.
+- A path is a path or a glob; one ending in `/` covers everything under it.
+- A list item may not be empty or contain a comma (give each path its own
+  item), and no string may contain a line break.
+
+The file is read from the default branch only, never from a pull request,
+so a pull request can't change the rules it is judged by. Change it through
+your normal review. Each run's log names the commit it read:
+`policy: read .github/hive/hive.toml at <sha>`.
+
+Validation is strict. An unknown table or key, a wrong type, or a value
+outside the allowed ones is an error, and the run stops there. Every role
+reads the same file, so one mistake stops all of them, including the
+reconciler's sweep, until the file is fixed. Two habits keep that rare:
+
+- **Move every hive pin before adding a new key.** Each caller workflow
+  pins its own hive version, and a key added in a newer hive is unknown to
+  a role still pinned to an older one.
+- **Watch the first run after any edit to the file.** A run that fails
+  with `.github/hive/hive.toml is invalid` names the key.
+
+### Moving from caller inputs
+
+Earlier releases took policy as caller workflow inputs. They are
+deprecated and work for one more release. Without a policy file they
+behave as before. Once the file exists it wins for every key, including
+keys it leaves at their defaults, and each input still set to something
+other than its default is ignored with a warning. So move every setting at
+once: a file holding only `[merge]` leaves the App slugs empty, whatever
+the callers still pass.
+
+One case stops the run instead of warning: a caller still passes
+`protected-paths` or `human-merge-paths`, and the file leaves that list
+empty. Letting the file win there would drop a protection without a word,
+so the run fails until the paths are in the file or the input is gone.
+
+| Caller input | Policy key |
+|---|---|
+| `protected-paths` (Builder) | `builder.protected_paths` |
+| `trusted-reviewer-apps` (Builder) | `apps.inspector`, `apps.judge` |
+| `human-merge-paths` (Inspector) | `merge.human_merge_paths` |
+| `reviewer-login` (Inspector) | `apps.inspector`, without `[bot]` |
+| `inspector-login`, `judge-login` (Judge) | `apps.inspector`, `apps.judge`, without `[bot]` |
+| `auto-merge` (Judge) | `merge.ordinary`: `true` is `"auto"`, `false` is `"human"` |
+| `dependency-lockfile` (Inspector, Judge) | `review.dependency_lockfile` |
+| `trusted-apps` (Reconciler) | `apps.builder`, `apps.inspector`, `apps.judge` |
+
+1. Move every caller workflow's hive pin to a release that reads the file.
+   Do this first: a role on an older pin never reads the file. An
+   Inspector left behind would ignore `merge.human_merge_paths` while the
+   Judge already honors `merge.ordinary`.
+2. Add `.github/hive/hive.toml` with every setting, in one pull request.
+3. Watch the next run of each role. Its log names the commit it read and
+   warns about each input still set to something other than its default.
+4. Remove those inputs from the caller workflows.
 
 ## What it costs
 

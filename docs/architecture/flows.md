@@ -193,18 +193,18 @@ and where they run:
 | Signal | Counts when it comes from | Checked by |
 |---|---|---|
 | `ready` | An account with write access that isn't a bot, per the issue timeline | Builder gate |
-| `rework` | An account with write access, or an App the caller lists in `trusted-reviewer-apps` | Builder gate |
-| Any state label | An account with triage access or above, `github-actions[bot]`, or an App the caller lists in `trusted-apps`. Otherwise the issue is flagged `needs-human` | Reconciler |
+| `rework` | An account with write access, or the App the policy file names in `apps.inspector` or `apps.judge` | Builder gate |
+| Any state label | An account with triage access or above, `github-actions[bot]`, or an App the policy file names under `[apps]`. Otherwise the issue is flagged `needs-human` | Reconciler |
 | `needs-triage` as a retry | A person with triage access; that run skips the pre-screen | Planner gate |
-| The review the Judge weighs | The login the caller names in `inspector-login` | Judge gate |
+| The review the Judge weighs | The App the policy file names in `apps.inspector` | Judge gate |
 | A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
 | A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
 
 Two things follow that are easy to miss:
 
-- **The lists are part of the control surface.** Adding an App to
-  `trusted-reviewer-apps` or `trusted-apps` lets it move work forward.
-  Change them the way you would change a ruleset.
+- **The policy file is part of the control surface.** Naming an App under
+  `[apps]` lets it move work forward. Change the file the way you would
+  change a ruleset.
 - **A maintainer's own tools are the maintainer.** If a local agent or
   script uses a maintainer's GitHub login, its `ready` or merge is that
   maintainer's, as far as GitHub and hive can tell. hive's Apps can never
@@ -235,8 +235,8 @@ The Inspector and the Judge get the issue, the Builder's claims, the diff
 and a checkout of the pull request's head. They read; they never run code.
 
 A change often calls a library, and without the library's source a
-reviewer can only guess at its API. When the caller sets
-`dependency-lockfile` (Python with uv today), a script in the think job
+reviewer can only guess at its API. When the policy file sets
+`review.dependency_lockfile` (Python with uv today), a script in the think job
 fetches that source before the model starts:
 
 - the lockfile is read from the default branch, never the pull request,
@@ -253,18 +253,23 @@ repository's own `setup` task before the model starts.
 
 ## Autonomy is the repository's setting
 
-hive doesn't decide how much a repository lets it do. The caller sets
-that, per kind of action:
+hive doesn't decide how much a repository lets it do. The repository sets
+that, per kind of action, in its policy file, `.github/hive/hive.toml`
+([schema](../../USAGE.md#the-policy-file),
+[0016](../decisions/0016-policy-file.md)):
 
-| Caller input | What it controls |
+| Policy key | What it controls |
 |---|---|
-| `auto-merge` (Judge, default `false`) | Whether a merge ruling on ordinary code merges, or waits for a person |
-| `human-merge-paths` (Inspector) | Paths whose changes only a person merges, whatever the Judge rules ([0014](../decisions/0014-human-merge-paths.md)) |
-| `protected-paths` (Builder) | Paths the Builder may never push at all |
+| `merge.ordinary` (Judge, default `"human"`) | Whether a merge ruling on ordinary code merges, or waits for a person |
+| `merge.human_merge_paths` (Inspector) | Paths whose changes only a person merges, whatever the Judge rules ([0014](../decisions/0014-human-merge-paths.md)) |
+| `builder.protected_paths` (Builder) | Paths the Builder may never push at all |
+
+The file is read from the default branch only, so a pull request can't
+change the rules it is judged by.
 
 A useful rule for raising a level: turn it up only once the control that
 makes it safe exists. For example, allow automatic merges after CI
-enforces a coverage floor, and take a path off `human-merge-paths` after
+enforces a coverage floor, and take a path off `merge.human_merge_paths` after
 CI exercises it against the real thing instead of a mock. Whatever the
 settings, hive never merges past a failing required check, and it never
 changes its own caller workflows.

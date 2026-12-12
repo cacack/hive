@@ -36,6 +36,8 @@ on:
         default: ""
       human-merge-paths:
         description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
           Comma-separated paths or globs that only a person merges (decision
           0014). A matching pull request gets the human-merge label. A path
           ending in / covers everything under it.
@@ -43,12 +45,17 @@ on:
         required: false
         default: ""
       reviewer-login:
-        description: The Inspector App's bot login, to skip commits it already reviewed.
+        description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
+          The Inspector App's bot login, to skip commits it already reviewed.
         type: string
         required: false
         default: ""
       dependency-lockfile:
         description: >-
+          Deprecated: set this in `.github/hive/hive.toml`. Removed in the
+          next release.
           Path to a uv.lock. Its wheels are downloaded (hash-checked, never
           built or run) and unpacked for the reviewer to read, so it can
           check a library's real API. Read from the default branch, never
@@ -98,6 +105,9 @@ jobs:
       run: ${{ steps.gate.outputs.run }}
       pr: ${{ steps.gate.outputs.pr }}
       head: ${{ steps.gate.outputs.head }}
+      human-merge-paths: ${{ steps.policy.outputs.human-merge-paths }}
+      dependency-lockfile: ${{ steps.policy.outputs.dependency-lockfile }}
+      reviewer-login: ${{ steps.policy.outputs.reviewer-login }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -112,6 +122,21 @@ jobs:
           path: .hive
           persist-credentials: false
 
+      # Once per run, from the default branch at one fixed commit. An invalid
+      # file fails the job here (scripts/hive_policy.py).
+      - name: Policy
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUMAN_MERGE: ${{ inputs.human-merge-paths }}
+          LOCKFILE: ${{ inputs.dependency-lockfile }}
+          REVIEWER: ${{ inputs.reviewer-login }}
+        run: |
+          python3 .hive/scripts/hive_policy.py resolve --role inspector --repo "$TARGET" \
+            --input "human-merge-paths=$HUMAN_MERGE" \
+            --input "dependency-lockfile=$LOCKFILE" \
+            --input "reviewer-login=$REVIEWER" --output "$GITHUB_OUTPUT"
+
       - name: Gate
         id: gate
         env:
@@ -119,7 +144,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           DRY_RUN: ${{ inputs.dry-run }}
           OVERRIDE: ${{ inputs.target-repository }}
-          REVIEWER: ${{ inputs.reviewer-login }}
+          REVIEWER: ${{ steps.policy.outputs.reviewer-login }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
@@ -190,11 +215,11 @@ jobs:
       # Source to read, never to run: wheels from the default branch's
       # lockfile, checked against its hashes (scripts/hive_deps.py).
       - name: Fetch dependency source
-        if: inputs.dependency-lockfile != ''
+        if: needs.gate.outputs.dependency-lockfile != ''
         continue-on-error: true # the review can go on without it
         env:
           GH_TOKEN: ${{ github.token }}
-          LOCKFILE: ${{ inputs.dependency-lockfile }}
+          LOCKFILE: ${{ needs.gate.outputs.dependency-lockfile }}
         run: |
           base=$(gh repo view "$TARGET" --json defaultBranchRef --jq .defaultBranchRef.name)
           gh api "repos/$TARGET/contents/$LOCKFILE?ref=$base" --jq .content | base64 -d > "$RUNNER_TEMP/base.lock"
@@ -294,7 +319,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           ISSUE: ${{ inputs.issue-number }}
           REVIEW: ${{ needs.think.outputs.review }}
-          HUMAN_MERGE: ${{ inputs.human-merge-paths }}
+          HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -363,7 +388,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
           REVIEW: ${{ needs.think.outputs.review }}
-          HUMAN_MERGE: ${{ inputs.human-merge-paths }}
+          HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
