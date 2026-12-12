@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/cacack/hive/compare/v0.5.0...v0.5.1) (2026-12-12)
+
+
+### Features
+
+* let the Inspector and Judge read dependency source ([cd3c878](https://github.com/cacack/hive/commit/cd3c878507bdd9b0aa53d5c89c3b9bd880d88f62))
+
 ## [0.5.0](https://github.com/cacack/hive/compare/v0.4.1...v0.5.0) (2026-12-12)
 
 
