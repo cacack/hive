@@ -176,6 +176,7 @@ jobs:
             --model claude-sonnet-5-5
             --max-turns 15
             --setting-sources user
+            --strict-mcp-config
             --tools Read,Glob,Grep
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'

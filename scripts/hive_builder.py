@@ -36,8 +36,11 @@ WRITE_PERMISSIONS = frozenset({"admin", "write"})  # the API reports maintain as
 BRANCH_PREFIX = "hive/issue-"
 
 # Paths the Builder may never change, in every repository. Callers add more.
-# A pattern ending in "/" covers everything under it.
-PROTECTED_FLOOR = (".github/", "mise.toml", ".mise.toml")
+# A pattern ending in "/" covers everything under it. `.mcp.json` and
+# `.claude/` configure Claude Code itself, and other roles check out the
+# Builder's branch (the Inspector reads it), so the Builder can't write them.
+PROTECTED_FLOOR = (".github/", "mise.toml", ".mise.toml", ".mcp.json",
+                   ".claude/")
 
 MAX_FILES = 40
 MAX_PATCH_BYTES = 200_000

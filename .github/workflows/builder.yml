@@ -334,7 +334,7 @@ jobs:
             -w /work "$IMAGE" \
             claude -p "$prompt" --output-format json \
               --settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}' \
-              --setting-sources user \
+              --setting-sources user --strict-mcp-config \
               --plugin-dir /hive/plugin --plugin-dir /plugins/plugins/delivery \
               --agent hive:builder \
               --model "$CLAUDE_MODEL" --max-turns "$MAX_TURNS" \

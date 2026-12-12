@@ -162,7 +162,8 @@ The Builder turns an issue a maintainer marks `ready` into a pull request
 
 - **`mise.toml`** with `setup` (install dependencies) and `test` (run the
   tests with no network) tasks. CI should run the same tasks. The Builder
-  can never change `mise.toml` or anything under `.github/`.
+  can never change `mise.toml`, `.mcp.json`, or anything under `.github/`
+  or `.claude/`.
 - **The labels** `ready`, `in-progress` and `in-review`:
 
   ```bash
@@ -238,6 +239,72 @@ workflows and never ships in your package, so a scoped exemption fits:
 ```yaml
 allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml
 ```
+
+## 8. Optional: add the Inspector
+
+The Inspector reviews each Builder pull request independently, on a
+different model, without running code
+([0013](docs/decisions/0013-inspector.md)). It approves, comments, or
+requests changes; on blocking or major findings it adds `rework`, so the
+Builder addresses the review (two rounds at most). It also applies the
+human-merge rule ([0014](docs/decisions/0014-human-merge-paths.md)).
+
+It needs:
+
+- **An Inspector App** with Pull requests and Issues write (Contents
+  read), installed on the repository, separate from the Builder's.
+- **A `hive-inspector` environment** that only the default branch can
+  deploy to, holding `INSPECTOR_APP_ID` and `INSPECTOR_PRIVATE_KEY`.
+- **The `human-merge` label:**
+
+  ```bash
+  gh label create human-merge --repo OWNER/REPO --color 5319E7 --description "Only a person merges this pull request"
+  ```
+
+`.github/workflows/hive-inspector.yml`:
+
+```yaml
+name: Hive Inspector
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue whose Builder pull request to review
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  inspector:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'in-review'
+    uses: cacack/hive/.github/workflows/inspector.yml@<commit-sha> # v0.4.0
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      anthropic-organization-id: <org-uuid>
+      anthropic-federation-rule-id: fdrl_...
+      anthropic-service-account-id: svac_...
+      anthropic-workspace-id: wrkspc_...
+      reviewer-login: my-hive-inspector[bot]
+      # Paths only a person merges: dependencies, test config, device code.
+      human-merge-paths: pyproject.toml, uv.lock
+    secrets:
+      INSPECTOR_APP_ID: ${{ secrets.INSPECTOR_APP_ID }}
+      INSPECTOR_PRIVATE_KEY: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
+```
+
+So that the Inspector's `rework` starts the Builder, the Builder's caller
+must react to `rework` as well as `ready`
+(`contains(fromJSON('["ready","rework"]'), github.event.label.name)`) and
+name the Inspector App in `trusted-reviewer-apps`.
 
 ## What it costs
 
