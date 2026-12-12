@@ -484,8 +484,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # The think job's cost is recorded even though act failed.
+          python3 .hive/scripts/hive_builder.py record --repo "$TARGET" --issue "$ISSUE" \
+            --role builder --reason "the act job failed before it could report" \
+            --think-result "$THINK_RESULT" || true
           gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human --remove-label in-progress
           printf '%s\n' "<!-- hive:builder -->" \
             "**Builder** failed before it could push or report. Nothing was pushed." "" \
