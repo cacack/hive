@@ -27,13 +27,15 @@ MERGE_MODES = ("human", "auto")
 APP_SLUG = re.compile(r"[A-Za-z0-9-]*")
 
 # The schema's one home: table -> key -> (kind, default). A kind is `str`,
-# `list` (of strings), or a tuple of the strings allowed. Every default
-# equals the legacy input's default. For the two path lists that default is
-# empty, which protects nothing extra (see LOOSE_WHEN_EMPTY).
+# `bool`, `list` (of strings), or a tuple of the strings allowed. Every
+# default equals the legacy input's default, or is the strict end for a key
+# that never had an input. For the two path lists that default is empty,
+# which protects nothing extra (see LOOSE_WHEN_EMPTY).
 SCHEMA = {
     "apps": {"builder": (str, ""), "inspector": (str, ""), "judge": (str, "")},
     "builder": {"protected_paths": (list, ())},  # beyond hb.PROTECTED_FLOOR
-    "review": {"dependency_lockfile": (str, "")},
+    "review": {"dependency_lockfile": (str, ""),
+               "human_prs": (bool, False)},  # review non-Builder pull requests
     "merge": {"ordinary": (MERGE_MODES, "human"),
               "human_merge_paths": (list, ())},
 }
@@ -97,6 +99,11 @@ def parse(text):
                     raise PolicyError(f"{where} is not a list")
                 value = tuple(check_string(f"an item of {where}", item, True)
                               for item in given[key])
+            elif kind is bool:
+                # Only a TOML boolean: "true" and 1 are not one.
+                if not isinstance(given[key], bool):
+                    raise PolicyError(f"{where} is not true or false")
+                value = given[key]
             else:
                 value = check_string(where, given[key])
                 if table == "apps":
@@ -143,10 +150,14 @@ def bot_login(slug):
     return f"{slug}[bot]" if slug else ""
 
 
+def flag(value):
+    return "true" if value else "false"
+
+
 # Role -> output name -> how to read it from a policy. The output names are
-# the legacy caller input names. Both reviewers add the `rework` label (the
-# Inspector on a failed review, the Judge on a rework ruling), so both are
-# trusted reviewer Apps for the Builder (decision 0012).
+# the legacy caller input names, plus POLICY_ONLY. Both reviewers add the
+# `rework` label (the Inspector on a failed review, the Judge on a rework
+# ruling), so both are trusted reviewer Apps for the Builder (decision 0012).
 ROLES = {
     "builder": {
         "protected-paths": lambda p: join(p["builder"]["protected_paths"]),
@@ -160,18 +171,22 @@ ROLES = {
         # The App whose `in-review` label starts the Inspector:
         # claude-code-action refuses bot actors not in its allowed_bots.
         "builder-login": lambda p: bot_login(p["apps"]["builder"]),
+        "human-prs": lambda p: flag(p["review"]["human_prs"]),
     },
     "judge": {
         "inspector-login": lambda p: bot_login(p["apps"]["inspector"]),
         "judge-login": lambda p: bot_login(p["apps"]["judge"]),
-        "auto-merge": lambda p: (
-            "true" if p["merge"]["ordinary"] == "auto" else "false"),
+        "auto-merge": lambda p: flag(p["merge"]["ordinary"] == "auto"),
         "dependency-lockfile": lambda p: p["review"]["dependency_lockfile"],
     },
     "reconciler": {
         "trusted-apps": lambda p: join(s for s in p["apps"].values() if s),
     },
 }
+
+# Outputs that never had a caller input. `--input` refuses them, and without
+# a file each one is its schema default.
+POLICY_ONLY = frozenset({"human-prs"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated
 # (cacack/hive#39). When the inputs are removed from the workflows, delete
@@ -190,21 +205,24 @@ def resolve(role, policy, inputs):
     """Return (settings, warnings) for a role. Pure; no I/O.
 
     `settings` maps each output name to the string written for it. `policy`
-    is None when there is no file: the legacy inputs come back unchanged.
-    With a file, the file wins. The one exception raises PolicyError: a
-    path list the caller still sets and the file leaves empty, because
-    letting the file win there would silently drop a protection."""
+    is None when there is no file: the legacy inputs come back unchanged,
+    and a POLICY_ONLY output is its default. With a file, the file wins. The
+    one exception raises PolicyError: a path list the caller still sets and
+    the file leaves empty, because letting the file win there would silently
+    drop a protection."""
     outputs = ROLES[role]
-    unknown = sorted(set(inputs) - set(outputs))
+    unknown = sorted(set(inputs) - (set(outputs) - POLICY_ONLY))
     if unknown:
         raise ValueError(f"{role} has no input named {', '.join(unknown)}")
     legacy = {name: inputs.get(name, LEGACY_DEFAULTS.get(name, ""))
-              for name in outputs}
+              for name in outputs if name not in POLICY_ONLY}
     if policy is None:
-        return legacy, []
+        defaults = parse("")
+        return {name: legacy[name] if name in legacy else read(defaults)
+                for name, read in outputs.items()}, []
     settings = {name: read(policy) for name, read in outputs.items()}
     for name, key in LOOSE_WHEN_EMPTY.items():
-        if name in outputs and hb.read_list(legacy[name]) and not settings[name]:
+        if name in legacy and hb.read_list(legacy[name]) and not settings[name]:
             raise PolicyError(
                 f"the caller's `{name}` input lists paths, but {POLICY_PATH} "
                 f"has no {key}. Move the paths into the file, or remove the "
@@ -212,7 +230,7 @@ def resolve(role, policy, inputs):
     warnings = [
         f"{POLICY_PATH} sets this repository's policy, so the "
         f"`{name}` input is ignored; remove it from the caller workflow"
-        for name in outputs if legacy[name] != LEGACY_DEFAULTS.get(name, "")]
+        for name in legacy if legacy[name] != LEGACY_DEFAULTS.get(name, "")]
     return settings, warnings
 
 

@@ -14,8 +14,9 @@ person or a local AI session opened.
            mode: the repository opted in, and the pull request is open, from
            this repository, not the Builder's, without the stop label, and
            not yet reviewed at its head commit.
-  context  Write the issue (none in pull-request mode), the pull request
-           and its diff into the files the Inspector reads.
+  context  Write the issue (none in pull-request mode) and the pull request
+           into the file the Inspector reads. Fails when the pull request's
+           head is no longer the commit the gate fixed.
   plan     Validate the review, apply the human-merge path rule
            (decision 0014), and render the pull request review.
   apply    Post the review and label the pull request. Issue mode also asks
@@ -194,11 +195,18 @@ def review_event(clean):
     return "APPROVE" if clean["verdict"] == "approve" else "COMMENT"
 
 
-def render_review(clean, event, matches, run_url, human_pr=False):
-    """`event` is the verdict, from `review_event`. On a human pull request
-    the first line states it, because the review itself is only a comment."""
-    heading = {"APPROVE": "approves", "REQUEST_CHANGES": "requests changes",
-               "COMMENT": "comments"}[event]
+def render_review(clean, verdict, matches, run_url, human_pr=False):
+    """`verdict` is from `review_event`. On a human pull request the first
+    line states it as what the Inspector would do, because the review itself
+    is only a comment."""
+    if human_pr:
+        heading = {"APPROVE": "would approve",
+                   "REQUEST_CHANGES": "would request changes",
+                   "COMMENT": "comments"}[verdict]
+    else:
+        heading = {"APPROVE": "approves",
+                   "REQUEST_CHANGES": "requests changes",
+                   "COMMENT": "comments"}[verdict]
     note = ("automated advice on a pull request a person opened and a person "
             "merges; posted as a comment, so it neither approves nor blocks"
             if human_pr else
@@ -228,7 +236,8 @@ def make_plan(review, pr_files, human_merge, run_url, think_result="success",
               human_pr=False):
     """The act job's decision: review or reject. Pure; no I/O. The path rule
     applies whatever the review says. On a human pull request the review is
-    always a comment and never asks for a rework."""
+    always a comment and never asks for a rework, so the plan also carries
+    the verdict: what the Inspector concluded."""
     matches = human_merge_matches(pr_files, human_merge)
     if think_result != "success":
         return {"action": "reject", "matches": matches,
@@ -239,9 +248,12 @@ def make_plan(review, pr_files, human_merge, run_url, think_result="success",
         return {"action": "reject", "matches": matches, "reason": str(err)}
     verdict = review_event(clean)
     event = "COMMENT" if human_pr else verdict
-    return {"action": "review", "event": event, "matches": matches,
+    plan = {"action": "review", "event": event, "matches": matches,
             "rework": event == "REQUEST_CHANGES",
             "body": render_review(clean, verdict, matches, run_url, human_pr)}
+    if human_pr:
+        plan["verdict"] = verdict
+    return plan
 
 
 def rejection_comment(reason, run_url, human_pr=False):
@@ -257,11 +269,10 @@ def rejection_comment(reason, run_url, human_pr=False):
             f"\n\n<sub>[Workflow run]({run_url})</sub>\n")
 
 
-def apply_plan(plan, repo, number, pr, head, run_url):
+def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
     """Post the review and labels with GH_TOKEN (the Inspector App's).
-    `number` is the issue, or None in pull-request mode, which touches only
-    the pull request and always posts a comment review."""
-    human_pr = number is None
+    `number` is the issue. Pull-request mode (`human_pr`) has none: it
+    touches only the pull request and always posts a comment review."""
     if plan.get("matches"):
         hp.gh("pr", "edit", str(pr), "--repo", repo, "--add-label",
               HUMAN_MERGE_LABEL)
@@ -311,6 +322,8 @@ def plan_record(plan, number, stage, think_result=None, usage=None,
         fields["reason"] = plan["reason"]
     if plan["action"] == "review":
         fields["event"] = plan["event"]
+        if "verdict" in plan:  # pull-request mode, where event is COMMENT
+            fields["verdict"] = plan["verdict"]
     if plan.get("matches"):
         fields["human_merge"] = plan["matches"]
     if think_result is not None:
@@ -341,9 +354,14 @@ def main(argv=None):
                    help="the Inspector App's login, to skip reviewed commits")
     g.add_argument("--dry-run", action="store_true")
     g.add_argument("--output", default=None)
+    g.add_argument("--summary", default=None,
+                   help="with --pr: file to append a skip's reason to "
+                        "($GITHUB_STEP_SUMMARY)")
     c = sub.add_parser("context")
     c.add_argument("--repo", required=True)
     add_subject(c)
+    c.add_argument("--head", default=None,
+                   help="the head commit the gate fixed; fail if it moved")
     c.add_argument("--out", required=True)
     p = sub.add_parser("plan")
     p.add_argument("--repo", required=True)
@@ -355,10 +373,12 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
-    # Issue mode names both the issue and its pull request, so the two flags
-    # cannot be exclusive here: --pr alone is pull-request mode.
+    # --pr is the pull request to post on in both modes, so it cannot select
+    # the mode here: exactly one of --issue and --human-pr does.
     a.add_argument("--issue", type=int, default=None,
-                   help="issue mode: the issue; omit for pull-request mode")
+                   help="issue mode: the issue the Builder worked on")
+    a.add_argument("--human-pr", action="store_true",
+                   help="pull-request mode: --pr has no issue")
     a.add_argument("--pr", type=int, required=True)
     a.add_argument("--head", required=True)
     a.add_argument("--plan", required=True)
@@ -366,7 +386,12 @@ def main(argv=None):
     a.add_argument("--think-result", default=None)
     a.add_argument("--usage-env", default="THINK_USAGE")
     args = parser.parse_args(argv)
-    human_pr = args.issue is None
+    if args.command == "apply":
+        if (args.issue is None) != args.human_pr:
+            a.error("give exactly one of --issue N and --human-pr")
+        human_pr = args.human_pr
+    else:
+        human_pr = args.issue is None
     number, subject = (args.pr, "pr") if human_pr else (args.issue, "issue")
 
     if args.command == "gate":
@@ -393,6 +418,10 @@ def main(argv=None):
                         f"head={pr['headRefOid'] if pr else ''}\n")
         if why:
             print(f"skip: {why}")
+            if human_pr and args.summary:
+                with open(args.summary, "a") as f:
+                    f.write(f"Inspector skipped pull request #{args.pr}: "
+                            f"{why}\n")
             hp.emit_record("run", args.repo, plan_record(
                 {"action": "skip", "reason": why}, number, "gate",
                 subject=subject))
@@ -410,6 +439,10 @@ def main(argv=None):
         if pr is None:
             print("no such pull request" if human_pr
                   else "no open Builder pull request", file=sys.stderr)
+            return 1
+        if args.head and pr["headRefOid"] != args.head:
+            print("the pull request changed since the gate; dispatch again",
+                  file=sys.stderr)
             return 1
         with open(args.out, "w") as f:
             json.dump(build_context(issue, pr), f, indent=2)
@@ -435,7 +468,8 @@ def main(argv=None):
 
     with open(args.plan) as f:
         plan = json.load(f)
-    apply_plan(plan, args.repo, args.issue, args.pr, args.head, args.run_url)
+    apply_plan(plan, args.repo, args.issue, args.pr, args.head, args.run_url,
+               human_pr=human_pr)
     hp.emit_record("run", args.repo, plan_record(
         plan, number, "act", args.think_result,
         hp.parse_usage(os.environ.get(args.usage_env)), subject=subject))

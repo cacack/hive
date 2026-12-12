@@ -29,6 +29,7 @@ protected_paths = ["infra/", "Makefile"]
 
 [review]
 dependency_lockfile = "uv.lock"
+human_prs = true
 
 [merge]
 ordinary = "auto"
@@ -93,7 +94,7 @@ class Parse(unittest.TestCase):
             "apps": {"builder": "hive-builder", "inspector": "hive-inspector",
                      "judge": "hive-judge"},
             "builder": {"protected_paths": ("infra/", "Makefile")},
-            "review": {"dependency_lockfile": "uv.lock"},
+            "review": {"dependency_lockfile": "uv.lock", "human_prs": True},
             "merge": {"ordinary": "auto", "human_merge_paths": (
                 "pyproject.toml", "src/pkg/commands*.py")}})
 
@@ -101,7 +102,7 @@ class Parse(unittest.TestCase):
         self.assertEqual(hpol.parse(""), {
             "apps": {"builder": "", "inspector": "", "judge": ""},
             "builder": {"protected_paths": ()},
-            "review": {"dependency_lockfile": ""},
+            "review": {"dependency_lockfile": "", "human_prs": False},
             "merge": {"ordinary": "human", "human_merge_paths": ()}})
 
     def test_a_partial_table_keeps_the_other_defaults(self):
@@ -139,6 +140,21 @@ class Parse(unittest.TestCase):
     def test_rejects_a_wrong_type_for_a_list(self):
         self.assert_invalid('[builder]\nprotected_paths = "infra/"\n',
                             "builder.protected_paths is not a list")
+
+    def test_reads_a_boolean(self):
+        for text, value in (("true", True), ("false", False)):
+            with self.subTest(text=text):
+                policy = hpol.parse(f"[review]\nhuman_prs = {text}\n")
+                self.assertIs(policy["review"]["human_prs"], value)
+
+    def test_a_boolean_defaults_to_false(self):
+        self.assertIs(hpol.parse("[review]\n")["review"]["human_prs"], False)
+
+    def test_rejects_a_wrong_type_for_a_boolean(self):
+        for value in ('"true"', '"false"', "1", "0", '["true"]'):
+            with self.subTest(value=value):
+                self.assert_invalid(f"[review]\nhuman_prs = {value}\n",
+                                    "review.human_prs is not true or false")
 
     def test_rejects_a_list_with_a_non_string_item(self):
         self.assert_invalid('[merge]\nhuman_merge_paths = ["a", 1]\n',
@@ -267,7 +283,23 @@ class ResolveWithoutAFile(unittest.TestCase):
     def test_legacy_inputs_pass_through_for_every_role(self):
         for role, inputs in LEGACY.items():
             with self.subTest(role=role):
-                self.assertEqual(hpol.resolve(role, None, inputs), (inputs, []))
+                settings, warnings = hpol.resolve(role, None, inputs)
+                self.assertEqual(warnings, [])
+                self.assertEqual(
+                    {name: value for name, value in settings.items()
+                     if name not in hpol.POLICY_ONLY}, inputs)
+
+    def test_human_prs_is_off_without_a_file(self):
+        for inputs in ({}, LEGACY["inspector"]):
+            settings, _ = hpol.resolve("inspector", None, inputs)
+            self.assertEqual(settings["human-prs"], "false")
+
+    def test_human_prs_has_no_input(self):
+        for policy in (None, hpol.parse(FULL)):
+            for value in ("true", "false"):
+                with self.subTest(policy=policy, value=value):
+                    with self.assertRaises(ValueError):
+                        hpol.resolve("inspector", policy, {"human-prs": value})
 
     def test_unset_inputs_take_the_legacy_defaults(self):
         self.assertEqual(hpol.resolve("judge", None, {}), ({
@@ -277,8 +309,13 @@ class ResolveWithoutAFile(unittest.TestCase):
             {"protected-paths": "", "trusted-reviewer-apps": ""}, []))
 
     def test_every_role_resolves_the_legacy_input_names(self):
-        self.assertEqual({r: set(o) for r, o in hpol.ROLES.items()},
-                         {r: set(i) for r, i in LEGACY.items()})
+        self.assertEqual(
+            {r: set(o) - hpol.POLICY_ONLY for r, o in hpol.ROLES.items()},
+            {r: set(i) for r, i in LEGACY.items()})
+
+    def test_a_policy_only_output_belongs_to_a_role(self):
+        self.assertLessEqual(hpol.POLICY_ONLY,
+                             set().union(*hpol.ROLES.values()))
 
 
 class ResolveWithAFile(unittest.TestCase):
@@ -292,7 +329,17 @@ class ResolveWithAFile(unittest.TestCase):
             "human-merge-paths": "pyproject.toml,src/pkg/commands*.py",
             "dependency-lockfile": "uv.lock",
             "reviewer-login": "hive-inspector[bot]",
-            "builder-login": "hive-builder[bot]"}, []))
+            "builder-login": "hive-builder[bot]", "human-prs": "true"}, []))
+
+    def test_human_prs_is_off_unless_the_file_sets_it(self):
+        for text, value in (("", "false"),
+                            ("[review]\nhuman_prs = false\n", "false"),
+                            ("[review]\nhuman_prs = true\n", "true")):
+            with self.subTest(text=text):
+                settings, warnings = hpol.resolve(
+                    "inspector", hpol.parse(text), {})
+                self.assertEqual(settings["human-prs"], value)
+                self.assertEqual(warnings, [])
 
     def test_judge(self):
         self.assertEqual(hpol.resolve("judge", hpol.parse(FULL), {}), ({
@@ -309,7 +356,8 @@ class ResolveWithAFile(unittest.TestCase):
         expected = {
             "builder": {"protected-paths": "", "trusted-reviewer-apps": ""},
             "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
-                          "reviewer-login": "", "builder-login": ""},
+                          "reviewer-login": "", "builder-login": "",
+                          "human-prs": "false"},
             "judge": {"inspector-login": "", "judge-login": "",
                       "auto-merge": "false", "dependency-lockfile": ""},
             "reconciler": {"trusted-apps": ""},
@@ -433,6 +481,21 @@ class Cli(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("::error::", printed)
 
+    def test_no_file_writes_human_prs_as_false(self):
+        code, printed = self.run_cli(FakeApi({}), "--role", "inspector")
+        self.assertEqual(code, 0)
+        self.assertIn("human-prs=false\n", printed)
+
+    def test_a_human_prs_input_is_refused(self):
+        for files in ({}, {MAIN_SHA: FULL}):
+            with self.subTest(files=files):
+                code, printed = self.run_cli(
+                    FakeApi(files), "--role", "inspector", "--input",
+                    "human-prs=true")
+                self.assertNotEqual(code, 0)
+                self.assertIn("::error::", printed)
+                self.assertNotIn("human-prs=", printed)
+
     def test_a_line_break_in_an_input_is_refused(self):
         code, printed = self.run_cli(
             FakeApi({}), "--role", "judge", "--input",
@@ -481,8 +544,10 @@ class Workflows(unittest.TestCase):
             with self.subTest(role=role):
                 text = (self.ROOT / f"{role}.yml").read_text()
                 self.assertIn(f"resolve --role {role} ", text)
+                # An output with no legacy input is never passed as one.
                 self.assertEqual(
-                    set(re.findall(r'--input "([a-z-]+)=', text)), set(outputs))
+                    set(re.findall(r'--input "([a-z-]+)=', text)),
+                    set(outputs) - hpol.POLICY_ONLY)
                 self.assertEqual(
                     set(re.findall(r"steps\.policy\.outputs\.([a-z-]+)", text)),
                     set(outputs))

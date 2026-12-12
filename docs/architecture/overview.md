@@ -129,7 +129,8 @@ Labels and comments already live on the issue; records keep the rest, which
 Actions deletes with the logs (at most 90 days for public repositories).
 
 Common fields: `schema` (now 1), `kind` (`run`), `role`, `hive` (version),
-`repo`, `run_id`, `run_attempt`, `at`. A harvester that copies records out
+`repo`, `run_id`, `run_attempt`, `at`. An Inspector record carries `issue`,
+or `pr` and `verdict` in pull-request mode. A harvester that copies records out
 reads them only from hive's own jobs (each role's `gate` and `act`, the
 reconciler's `sweep`; never a think job, whose log the model could shape), and treats them as untrusted data like any other
 input. Nothing in the hive reads a record back to decide anything: labels

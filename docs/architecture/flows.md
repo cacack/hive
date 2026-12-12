@@ -68,6 +68,34 @@ The reconciler dispatches only the Planner today. A missed `in-review` or
 Every gate re-reads the issue before going on, so a duplicate or late
 event does nothing ([0005](../decisions/0005-level-triggered.md)).
 
+### A pull request with no issue
+
+A pull request a person opened has no issue and no label to wake anyone.
+In a repository that sets `review.human_prs`, a maintainer dispatches the
+Inspector's caller with the pull request's number
+([0017](../decisions/0017-human-pr-review.md),
+[how to](../../USAGE.md#review-a-pull-request-on-request)).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as Maintainer
+    participant PR as Pull request
+    participant N as Inspector
+
+    M->>N: workflow_dispatch: pr
+    Note over N: gate: opted in, open, same repository, not the Builder's, head not yet reviewed
+    N->>PR: comment review, human-merge if the paths match (Inspector App)
+    Note over N,PR: No issue label changes, so nothing wakes. A person merges.
+```
+
+The jobs, credentials and model are the Inspector's usual ones. Three
+things differ: the pull request's title and body stand in for the issue
+as the claim to check; the review is always a comment; and the
+Inspector's overlay under `.github/hive/` is taken from the default
+branch, not from the pull request's head, whose `CLAUDE.md` files are
+removed as well.
+
 ## Label states
 
 ```mermaid
