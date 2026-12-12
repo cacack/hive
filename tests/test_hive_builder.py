@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Chris Clonch
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+
+import hive_builder as hb  # noqa: E402
+
+RUN_URL = "https://github.com/o/r/actions/runs/1"
+PROTECTED = hb.read_protected("pyproject.toml, docs/*.md")
+MAINTAINER = ("maint", "User")
+
+
+def issue(labels=("ready",), state="OPEN"):
+    return {"number": 45, "title": "t", "body": "b", "state": state,
+            "labels": [{"name": n} for n in labels], "comments": []}
+
+
+def gate(iss=None, ready_by=MAINTAINER, permission="write", open_prs=(),
+         has_mise=True):
+    return hb.gate(iss or issue(), ready_by, permission, list(open_prs),
+                   has_mise)
+
+
+def diff(path="src/app.py", body="+x = 1\n", header=""):
+    return (f"diff --git a/{path} b/{path}\n{header}"
+            f"index 1111111..2222222 100644\n--- a/{path}\n+++ b/{path}\n"
+            f"@@ -1 +1,2 @@\n y = 0\n{body}")
+
+
+def fields(**overrides):
+    base = {"title": "ci: enforce an 80% coverage floor",
+            "summary": "Adds fail_under = 80.",
+            "criteria": [{"criterion": "CI fails below 80%", "status": "met",
+                          "evidence": "fail_under in pyproject.toml"}],
+            "tests": "mise run test: 70 passed",
+            "findings_addressed": ["Reworded the CLAUDE.md line."],
+            "findings_declined": [{"finding": "Add --cov to addopts",
+                                   "reason": "Out of scope."}]}
+    base.update(overrides)
+    return base
+
+
+class Gate(unittest.TestCase):
+    def test_runs_when_a_maintainer_added_ready(self):
+        self.assertIsNone(gate())
+
+    def test_admin_counts_as_write(self):
+        self.assertIsNone(gate(permission="admin"))
+
+    def test_skips_without_ready(self):
+        self.assertIn("ready", gate(issue(labels=())))
+
+    def test_skips_stop_and_human_labels(self):
+        for label in ("agent-stop", "needs-human"):
+            with self.subTest(label=label):
+                self.assertIn(label, gate(issue(labels=("ready", label))))
+
+    def test_skips_closed(self):
+        self.assertEqual(gate(issue(state="CLOSED")), "issue is not open")
+
+    def test_skips_ready_from_a_bot(self):
+        self.assertIn("Bot", gate(ready_by=("someapp[bot]", "Bot")))
+
+    def test_skips_ready_without_write_access(self):
+        for permission in ("read", "triage", "none", None):
+            with self.subTest(permission=permission):
+                self.assertIn("write access", gate(permission=permission))
+
+    def test_skips_unknown_author(self):
+        self.assertIn("no record", gate(ready_by=None))
+
+    def test_skips_when_a_pull_request_is_open(self):
+        self.assertIn("already open", gate(open_prs=[{"number": 3}]))
+
+    def test_skips_without_mise(self):
+        self.assertIn("mise.toml", gate(has_mise=False))
+
+
+class Patch(unittest.TestCase):
+    def test_accepts_ordinary_change(self):
+        self.assertIsNone(hb.check_patch(diff(), PROTECTED))
+
+    def test_rejects_empty(self):
+        self.assertEqual(hb.check_patch("  \n", PROTECTED), "the patch is empty")
+
+    def test_rejects_protected_floor(self):
+        for path in (".github/workflows/ci.yml", ".github/hive/builder.md",
+                     "mise.toml"):
+            with self.subTest(path=path):
+                self.assertIn("protected", hb.check_patch(diff(path), PROTECTED))
+
+    def test_rejects_caller_protected(self):
+        self.assertIn("protected", hb.check_patch(diff("pyproject.toml"),
+                                                  PROTECTED))
+        self.assertIn("protected", hb.check_patch(diff("docs/a.md"), PROTECTED))
+        self.assertIsNone(hb.check_patch(diff("docs/sub/a.txt"), PROTECTED))
+
+    def test_rejects_rename_into_protected(self):
+        patch = ("diff --git a/x.yml b/.github/workflows/x.yml\n"
+                 "similarity index 100%\nrename from x.yml\n"
+                 "rename to .github/workflows/x.yml\n")
+        self.assertIn("protected", hb.check_patch(patch, PROTECTED))
+
+    def test_rejects_binary(self):
+        patch = ("diff --git a/a.png b/a.png\nnew file mode 100644\n"
+                 "index 0000000..1111111\nGIT binary patch\nliteral 3\n")
+        self.assertIn("binary", hb.check_patch(patch, PROTECTED))
+
+    def test_rejects_symlink_submodule_and_executable(self):
+        for mode, what in (("120000", "symlink"), ("160000", "submodule"),
+                           ("100755", "100755")):
+            with self.subTest(mode=mode):
+                patch = diff("new", header=f"new file mode {mode}\n")
+                self.assertIn(what, hb.check_patch(patch, PROTECTED))
+
+    def test_rejects_mode_change(self):
+        patch = "diff --git a/s.sh b/s.sh\nold mode 100644\nnew mode 100755\n"
+        self.assertIn("mode", hb.check_patch(patch, PROTECTED))
+
+    def test_rejects_path_escape(self):
+        self.assertIn("outside", hb.check_patch(diff("../etc/x"), PROTECTED))
+
+    def test_rejects_secrets_in_added_lines(self):
+        samples = ["+key = 'sk-ant-oat01-" + "A" * 30 + "'\n",
+                   "+t = 'eyJhbGciOiJSUzI1.eyJpc3MiOiJodHRw.c2lnbmF0dXJlX3Zh'\n",
+                   "+t = 'ghs_" + "a" * 36 + "'\n",
+                   "+-----BEGIN RSA PRIVATE KEY-----\n"]
+        for body in samples:
+            with self.subTest(body=body[:20]):
+                self.assertIn("looks like", hb.check_patch(diff(body=body),
+                                                           PROTECTED))
+
+    def test_ignores_secrets_in_removed_lines(self):
+        body = "-t = 'ghs_" + "a" * 36 + "'\n+t = os.environ['T']\n"
+        self.assertIsNone(hb.check_patch(diff(body=body), PROTECTED))
+
+    def test_rejects_too_many_lines(self):
+        body = "".join(f"+line {i}\n" for i in range(hb.MAX_CHANGED_LINES + 1))
+        self.assertIn("more than", hb.check_patch(diff(body=body), PROTECTED))
+
+
+class Fields(unittest.TestCase):
+    def test_accepts_valid(self):
+        self.assertEqual(hb.check_fields(fields())["title"],
+                         "ci: enforce an 80% coverage floor")
+
+    def test_rejects_extra_or_missing(self):
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields({**fields(), "extra": 1})
+        f = fields()
+        del f["tests"]
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields(f)
+
+    def test_rejects_links_and_mentions(self):
+        for key, value in (("summary", "see https://x.example"),
+                           ("tests", "ping @someone"),
+                           ("title", "fix <script>")):
+            with self.subTest(key=key):
+                with self.assertRaises(hb.hp.Rejected):
+                    hb.check_fields(fields(**{key: value}))
+
+    def test_rejects_unknown_status(self):
+        bad = [{"criterion": "c", "status": "done", "evidence": "e"}]
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields(fields(criteria=bad))
+
+    def test_rejects_long_title(self):
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields(fields(title="x" * 73))
+
+
+class Plan(unittest.TestCase):
+    def test_pr_plan(self):
+        plan = hb.make_plan(diff(), fields(), 45, PROTECTED, RUN_URL)
+        self.assertEqual(plan["action"], "pr")
+        self.assertEqual(plan["branch"], "hive/issue-45")
+        self.assertIn("Closes #45", plan["body"])
+        self.assertIn("- [x] CI fails below 80%", plan["body"])
+        self.assertIn("Declined: Add --cov to addopts", plan["body"])
+
+    def test_dry_run_body_does_not_close(self):
+        plan = hb.make_plan(diff(), fields(), 45, PROTECTED, RUN_URL,
+                            dry_run=True)
+        self.assertNotIn("Closes", plan["body"])
+
+    def test_rejects_failed_think_or_scanner(self):
+        self.assertIn("think job", hb.make_plan(
+            diff(), fields(), 45, PROTECTED, RUN_URL,
+            think_result="failure")["reason"])
+        self.assertIn("scanner", hb.make_plan(
+            diff(), fields(), 45, PROTECTED, RUN_URL,
+            scanner_result="failure")["reason"])
+
+    def test_patch_checked_before_fields(self):
+        plan = hb.make_plan(diff("mise.toml"), None, 45, PROTECTED, RUN_URL)
+        self.assertIn("protected", plan["reason"])
+
+    def test_bad_fields_reject(self):
+        plan = hb.make_plan(diff(), None, 45, PROTECTED, RUN_URL)
+        self.assertEqual(plan["action"], "reject")
+
+
+if __name__ == "__main__":
+    unittest.main()

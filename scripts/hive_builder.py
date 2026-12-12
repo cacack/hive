@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Chris Clonch
+"""Mechanical steps for the Builder role. No AI here.
+
+  gate       Decide whether the Builder runs on an issue: open, `ready` added
+             last by someone with write access, no stop or human label, no
+             open Builder pull request, a mise.toml in the repository.
+  context    Write the issue into the JSON file the Builder reads.
+  preflight  Check the think job's patch and fields before anything is
+             pushed (decision 0011). Writes a plan: pr or reject.
+  apply      Carry out a plan: push the branch and open the pull request,
+             or flag the issue for a human.
+
+Each run prints one record line, as the Planner's do. Everything the think
+job produced is untrusted. Stdlib only.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+
+import hive_planner as hp
+
+MARKER = f"<!-- hive:builder v{hp.VERSION} -->"
+READY_LABEL = "ready"
+CLAIM_LABEL = "in-progress"
+REVIEW_LABEL = "in-review"
+WRITE_PERMISSIONS = frozenset({"admin", "write"})  # the API reports maintain as write
+BRANCH_PREFIX = "hive/issue-"
+
+# Paths the Builder may never change, in every repository. Callers add more.
+# A pattern ending in "/" covers everything under it.
+PROTECTED_FLOOR = (".github/", "mise.toml", ".mise.toml")
+
+MAX_FILES = 40
+MAX_PATCH_BYTES = 200_000
+MAX_CHANGED_LINES = 2_000
+
+MAX_LEN = {"title": 72, "summary": 600, "criterion": 300, "evidence": 300,
+           "tests": 300, "finding": 300, "reason": 200}
+MAX_ITEMS = {"criteria": 10, "addressed": 10, "declined": 10}
+CRITERION_STATUS = ("met", "partly met", "not met")
+
+# Credentials this job handles or could reach, plus common key shapes. A hit
+# in an added line stops the push: the patch would carry it to a public
+# pull request. The pinned scanner in the workflow covers the long tail.
+SECRET_PATTERNS = [
+    (re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), "a Claude API key or token"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+     "a JWT"),
+    (re.compile(r"\bgh[opsur]_[A-Za-z0-9]{30,}"), "a GitHub token"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{30,}"), "a GitHub token"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "an AWS access key"),
+]
+
+
+def gh_json(*args):
+    return hp.gh_json(*args)
+
+
+def fetch_issue(repo, number):
+    return gh_json("issue", "view", str(number), "--repo", repo, "--json",
+                   "number,title,body,state,labels,comments")
+
+
+def fetch_ready_events(repo, number):
+    """Every time `ready` was added, oldest first: (login, account type)."""
+    events = gh_json("api", "--paginate", "--slurp",
+                     f"repos/{repo}/issues/{number}/timeline?per_page=100")
+    flat = [e for page in events for e in page] if events and isinstance(
+        events[0], list) else events
+    return [(e.get("actor", {}).get("login"), e.get("actor", {}).get("type"))
+            for e in flat if e.get("event") == "labeled"
+            and e.get("label", {}).get("name") == READY_LABEL]
+
+
+def fetch_permission(repo, login):
+    return gh_json("api", f"repos/{repo}/collaborators/{login}/permission"
+                   ).get("permission")
+
+
+def fetch_open_builder_prs(repo, number):
+    return gh_json("pr", "list", "--repo", repo, "--state", "open",
+                   "--head", f"{BRANCH_PREFIX}{number}", "--json", "number")
+
+
+def has_mise_config(repo):
+    for path in ("mise.toml", ".mise.toml"):
+        result = subprocess.run(
+            ["gh", "api", f"repos/{repo}/contents/{path}", "--silent"],
+            capture_output=True)
+        if result.returncode == 0:
+            return True
+    return False
+
+
+def gate(issue, ready_by, permission, open_prs, has_mise):
+    """Return why the Builder should not run, or None. Pure; no I/O.
+    `ready_by` is (login, type) of whoever added `ready` last, or None."""
+    if issue.get("state") != "OPEN":
+        return "issue is not open"
+    names = hp.label_names(issue)
+    for label in (hp.STOP_LABEL, hp.HUMAN_LABEL):
+        if label in names:
+            return f"issue has {label}"
+    if READY_LABEL not in names:
+        return f"issue does not have {READY_LABEL}"
+    if ready_by is None:
+        return f"no record of who added {READY_LABEL}"
+    login, account_type = ready_by
+    if account_type != "User":
+        return f"{READY_LABEL} was added by a {account_type or 'unknown'} account"
+    if permission not in WRITE_PERMISSIONS:
+        return f"{READY_LABEL} was added by an account without write access"
+    if open_prs:
+        return "a Builder pull request is already open"
+    if not has_mise:
+        return "the repository has no mise.toml"
+    return None
+
+
+def build_context(issue):
+    # No author identity, as for the Planner: content is data either way.
+    return {"issue": {
+        "number": issue["number"],
+        "title": issue["title"],
+        "body": issue.get("body") or "",
+        "comments": [c.get("body", "") for c in issue.get("comments", [])],
+    }}
+
+
+# --- preflight -------------------------------------------------------------
+
+def is_protected(path, patterns):
+    for pattern in patterns:
+        if pattern.endswith("/"):
+            if path.startswith(pattern):
+                return True
+        elif fnmatch.fnmatchcase(path, pattern):
+            return True
+    return False
+
+
+def parse_patch(patch):
+    """Paths, mode lines and added lines from `git diff --binary` output."""
+    paths, modes, added = set(), [], []
+    binary = False
+    changed = 0
+    for line in patch.splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split(" ")
+            for part in parts[2:4]:
+                if part[:2] in ("a/", "b/"):
+                    paths.add(part[2:])
+        elif line.startswith(("rename from ", "rename to ", "copy from ",
+                              "copy to ")):
+            paths.add(line.split(" ", 2)[2])
+        elif line.startswith(("old mode ", "new mode ", "new file mode ",
+                              "deleted file mode ")):
+            modes.append(line)
+        elif line.startswith("GIT binary patch") or (
+                line.startswith("Binary files ") and line.endswith(" differ")):
+            binary = True
+        elif line.startswith("+") and not line.startswith("+++"):
+            added.append(line[1:])
+            changed += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            changed += 1
+    return {"paths": sorted(paths), "modes": modes, "added": added,
+            "binary": binary, "changed": changed}
+
+
+def check_patch(patch, protected):
+    """Return the first rule the patch breaks, or None. Pure; no I/O."""
+    if not patch.strip():
+        return "the patch is empty"
+    if len(patch.encode()) > MAX_PATCH_BYTES:
+        return f"the patch is larger than {MAX_PATCH_BYTES} bytes"
+    parsed = parse_patch(patch)
+    if parsed["binary"]:
+        return "the patch changes a binary file"
+    for line in parsed["modes"]:
+        mode = line.rsplit(" ", 1)[-1]
+        if line.startswith(("old mode", "new mode")):
+            return "the patch changes a file mode"
+        if line.startswith("new file mode") and mode != "100644":
+            kind = {"120000": "a symlink", "160000": "a submodule"}.get(
+                mode, f"a file with mode {mode}")
+            return f"the patch adds {kind}"
+    if len(parsed["paths"]) > MAX_FILES:
+        return f"the patch touches more than {MAX_FILES} files"
+    if parsed["changed"] > MAX_CHANGED_LINES:
+        return f"the patch changes more than {MAX_CHANGED_LINES} lines"
+    for path in parsed["paths"]:
+        if ".." in path.split("/") or path.startswith("/"):
+            return "the patch has a path outside the repository"
+        if is_protected(path, protected):
+            return f"the patch touches a protected path ({path})"
+    for line in parsed["added"]:
+        for pattern, what in SECRET_PATTERNS:
+            if pattern.search(line):
+                return f"the patch adds what looks like {what}"
+    return None
+
+
+def check_fields(fields):
+    """Return clean fields, or raise hp.Rejected. The think job's schema
+    promise came from the AI step, so it is checked again here."""
+    if not isinstance(fields, dict):
+        raise hp.Rejected("the Builder's output is not an object")
+    expected = {"title", "summary", "criteria", "tests", "findings_addressed",
+                "findings_declined"}
+    if set(fields) != expected:
+        raise hp.Rejected("the Builder's output has missing or unexpected fields")
+
+    def items(key, limit):
+        value = fields[key]
+        if not isinstance(value, list):
+            raise hp.Rejected(f"{key} is not a list")
+        if len(value) > limit:
+            raise hp.Rejected(f"{key} has too many items")
+        return value
+
+    title = hp.check_text("title", fields["title"], MAX_LEN["title"])
+    if not title or "\n" in title:
+        raise hp.Rejected("title is empty or more than one line")
+    criteria = []
+    for c in items("criteria", MAX_ITEMS["criteria"]):
+        if not isinstance(c, dict) or set(c) != {"criterion", "status",
+                                                 "evidence"}:
+            raise hp.Rejected("a criteria entry is malformed")
+        if c["status"] not in CRITERION_STATUS:
+            raise hp.Rejected("a criteria status is not one of "
+                              + ", ".join(CRITERION_STATUS))
+        criteria.append({
+            "criterion": hp.check_text("criterion", c["criterion"],
+                                       MAX_LEN["criterion"]),
+            "status": c["status"],
+            "evidence": hp.check_text("evidence", c["evidence"],
+                                      MAX_LEN["evidence"])})
+    declined = []
+    for d in items("findings_declined", MAX_ITEMS["declined"]):
+        if not isinstance(d, dict) or set(d) != {"finding", "reason"}:
+            raise hp.Rejected("a declined finding is malformed")
+        declined.append({
+            "finding": hp.check_text("finding", d["finding"],
+                                     MAX_LEN["finding"]),
+            "reason": hp.check_text("reason", d["reason"], MAX_LEN["reason"])})
+    return {
+        "title": title,
+        "summary": hp.check_text("summary", fields["summary"],
+                                 MAX_LEN["summary"]),
+        "criteria": criteria,
+        "tests": hp.check_text("tests", fields["tests"], MAX_LEN["tests"]),
+        "findings_addressed": [
+            hp.check_text("finding", f, MAX_LEN["finding"])
+            for f in items("findings_addressed", MAX_ITEMS["addressed"])],
+        "findings_declined": declined,
+    }
+
+
+def render_body(clean, number, run_url, dry_run=False):
+    lines = [MARKER, "**Builder** (automated; a maintainer reviews and merges)",
+             "", f"**Summary.** {clean['summary']}"]
+    if clean["criteria"]:
+        lines += ["", "**Acceptance criteria** (the Builder's claim; CI and "
+                  "review are the check)"]
+        for c in clean["criteria"]:
+            box = "x" if c["status"] == "met" else " "
+            lines.append(f"- [{box}] {c['criterion']} ({c['status']}: "
+                         f"{c['evidence']})")
+    lines += ["", f"**Tests.** {clean['tests']}"]
+    if clean["findings_addressed"] or clean["findings_declined"]:
+        lines += ["", "**Self-review** (one panel review round)"]
+        lines += [f"- Addressed: {f}" for f in clean["findings_addressed"]]
+        lines += [f"- Declined: {d['finding']} ({d['reason']})"
+                  for d in clean["findings_declined"]]
+    if not dry_run:
+        lines += ["", f"Closes #{number}"]
+    lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
+    return "\n".join(lines) + "\n"
+
+
+def make_plan(patch, fields, number, protected, run_url, think_result="success",
+              scanner_result="success", dry_run=False):
+    """The act job's decision: pr or reject. Pure; no I/O."""
+    if think_result != "success":
+        return {"action": "reject",
+                "reason": f"the think job did not succeed ({think_result})"}
+    if scanner_result != "success":
+        return {"action": "reject",
+                "reason": "the secret scanner flagged the patch"}
+    why = check_patch(patch, protected)
+    if why:
+        return {"action": "reject", "reason": why}
+    try:
+        clean = check_fields(fields)
+    except hp.Rejected as err:
+        return {"action": "reject", "reason": str(err)}
+    return {"action": "pr", "title": clean["title"],
+            "branch": f"{BRANCH_PREFIX}{number}",
+            "body": render_body(clean, number, run_url, dry_run)}
+
+
+def rejection_comment(reason, run_url):
+    return (f"{MARKER}\n**Builder** stopped before pushing: {reason}.\n\n"
+            f"A maintainer needs to look. Remove `{hp.HUMAN_LABEL}` and add "
+            f"`{READY_LABEL}` to retry.\n\n<sub>[Workflow run]({run_url})</sub>\n")
+
+
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True)
+
+
+def apply_plan(plan, repo, number, run_url, workdir, patch_path, author):
+    """Push and open the pull request, or flag a human. Uses GH_TOKEN (the
+    Builder App's token) for gh and for the push."""
+    issue = str(number)
+    if plan["action"] == "reject":
+        hp.gh("issue", "edit", issue, "--repo", repo, "--add-label",
+              hp.HUMAN_LABEL, "--remove-label", CLAIM_LABEL)
+        subprocess.run(["gh", "issue", "comment", issue, "--repo", repo,
+                        "--body-file", "-"], check=True, text=True,
+                       input=rejection_comment(plan["reason"], run_url))
+        print("reject: done")
+        return
+    if plan["action"] != "pr":
+        raise SystemExit(f"unknown plan action {plan['action']!r}")
+    name, email = author
+    git("apply", "--index", "--whitespace=nowarn", patch_path, cwd=workdir)
+    message = f"{plan['title']}\n\nBuilt by the hive Builder for #{number}.\n"
+    subprocess.run(["git", "-c", f"user.name={name}", "-c",
+                    f"user.email={email}", "commit", "--quiet", "-F", "-"],
+                   cwd=workdir, check=True, text=True, input=message)
+    token = os.environ["GH_TOKEN"]
+    auth = subprocess.run(["base64", "-w0"], input=f"x-access-token:{token}",
+                          capture_output=True, text=True, check=True).stdout
+    git("-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {auth}",
+        "push", "--force", f"https://github.com/{repo}.git",
+        f"HEAD:refs/heads/{plan['branch']}", cwd=workdir)
+    subprocess.run(["gh", "pr", "create", "--repo", repo, "--head",
+                    plan["branch"], "--title", plan["title"], "--body-file", "-"],
+                   check=True, text=True, input=plan["body"])
+    hp.gh("issue", "edit", issue, "--repo", repo, "--add-label", REVIEW_LABEL,
+          "--remove-label", CLAIM_LABEL)
+    print("pr: done")
+
+
+def plan_record(plan, number, stage, think_result=None, usage=None):
+    fields = {"role": "builder", "stage": stage, "issue": number,
+              "action": plan["action"]}
+    if plan["action"] in ("reject", "skip"):
+        fields["reason"] = plan["reason"]
+    if think_result is not None:
+        fields["think_result"] = think_result
+    if usage is not None:
+        fields["usage"] = usage
+    return fields
+
+
+def read_protected(extra):
+    return PROTECTED_FLOOR + tuple(p.strip() for p in (extra or "").split(",")
+                                   if p.strip())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    g = sub.add_parser("gate")
+    g.add_argument("--repo", required=True)
+    g.add_argument("--issue", type=int, required=True)
+    g.add_argument("--dry-run", action="store_true",
+                   help="skip the label and author checks (development runs)")
+    c = sub.add_parser("context")
+    c.add_argument("--repo", required=True)
+    c.add_argument("--issue", type=int, required=True)
+    c.add_argument("--out", required=True)
+    p = sub.add_parser("preflight")
+    p.add_argument("--issue", type=int, required=True)
+    p.add_argument("--patch", required=True)
+    p.add_argument("--fields", required=True)
+    p.add_argument("--protected", default="",
+                   help="comma-separated extra protected paths or globs")
+    p.add_argument("--run-url", required=True)
+    p.add_argument("--think-result", default="success")
+    p.add_argument("--scanner-result", default="success")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--out", required=True)
+    a = sub.add_parser("apply")
+    a.add_argument("--repo", required=True)
+    a.add_argument("--issue", type=int, required=True)
+    a.add_argument("--plan", required=True)
+    a.add_argument("--patch", required=True)
+    a.add_argument("--workdir", required=True)
+    a.add_argument("--author-name", required=True)
+    a.add_argument("--author-email", required=True)
+    a.add_argument("--run-url", required=True)
+    a.add_argument("--think-result", default=None)
+    a.add_argument("--usage-env", default="THINK_USAGE")
+    args = parser.parse_args(argv)
+
+    if args.command == "gate":
+        issue = fetch_issue(args.repo, args.issue)
+        if args.dry_run:
+            why = None if issue.get("state") == "OPEN" else "issue is not open"
+        else:
+            events = fetch_ready_events(args.repo, args.issue)
+            ready_by = events[-1] if events else None
+            permission = (fetch_permission(args.repo, ready_by[0])
+                          if ready_by and ready_by[0] else None)
+            why = gate(issue, ready_by, permission,
+                       fetch_open_builder_prs(args.repo, args.issue),
+                       has_mise_config(args.repo))
+        if why:
+            print(f"skip: {why}")
+            hp.emit_record("run", args.repo, plan_record(
+                {"action": "skip", "reason": why}, args.issue, "gate"))
+            return 3
+        print("run")
+        return 0
+
+    if args.command == "context":
+        with open(args.out, "w") as f:
+            json.dump(build_context(fetch_issue(args.repo, args.issue)), f,
+                      indent=2)
+        return 0
+
+    if args.command == "preflight":
+        try:
+            with open(args.patch, encoding="utf-8", errors="replace") as f:
+                patch = f.read()
+        except FileNotFoundError:
+            patch = ""
+        try:
+            with open(args.fields) as f:
+                fields = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            fields = None
+        result = make_plan(patch, fields, args.issue,
+                           read_protected(args.protected), args.run_url,
+                           args.think_result, args.scanner_result, args.dry_run)
+        with open(args.out, "w") as f:
+            json.dump(result, f, indent=2)
+        print(f"{result['action']}: {result.get('reason', 'ok')}")
+        return 0
+
+    with open(args.plan) as f:
+        plan = json.load(f)
+    apply_plan(plan, args.repo, args.issue, args.run_url, args.workdir,
+               args.patch, (args.author_name, args.author_email))
+    hp.emit_record("run", args.repo, plan_record(
+        plan, args.issue, "act", args.think_result,
+        hp.parse_usage(os.environ.get(args.usage_env))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -45,6 +45,26 @@ comment says why and links the run.
 To retry or release: remove `needs-human`, add `needs-triage`. Added by
 a person with triage access, that also skips the pre-screen for the run.
 
+### From the Builder ("stopped before pushing")
+
+The PR preflight refused the patch, or the think job failed. Nothing was
+pushed.
+
+- **"… touches a protected path"**: the change needs `.github/`,
+  `mise.toml` or a caller-protected path. Make that part by hand, then
+  retry.
+- **"… looks like" a credential, or "the secret scanner flagged the
+  patch"**: treat it as a possible exfiltration attempt. Download the
+  `builder-result` artifact from the run and read the patch before
+  anything else, and read the issue for an injection.
+- **Size, binary, symlink or mode**: usually an over-broad change. Narrow
+  the issue, then retry.
+- **"the think job did not succeed"**: open the run. The Build step's log
+  shows the session's result; the egress proxy's log lists every refused
+  connection.
+
+To retry: remove `needs-human` and `in-progress`, add `ready`.
+
 ## A new issue got no Planner run
 
 If more than `max-new-issues-per-hour` issues opened within an hour, the
