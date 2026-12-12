@@ -13,7 +13,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Builder | acting | `ready` (set by a maintainer) | Builds, tests and reviews once in a container; a script checks the patch and opens a pull request ([0011](../decisions/0011-builder-container-and-handoff.md)) | v0.3 |
 | Inspector | deciding | Pull request opened or updated | Reviews independently of whoever built it | planned |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
-| Judge | deciding | A deadlock between roles | Rules on it and records the ruling as precedent | planned |
+| Judge | deciding | A Builder pull request reviewed by the Inspector, with CI finished; a deadlock between roles | Rules merge, rework or human; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | planned |
 
 ## Labels are the state machine
 

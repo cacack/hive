@@ -19,3 +19,4 @@ record that names the one it supersedes.
 | [0012](0012-rework-is-an-issue-state.md) | Rework is an issue state, with a two-round cap |
 | [0013](0013-inspector.md) | The Inspector reviews independently, read-only, as its own App |
 | [0014](0014-human-merge-paths.md) | Paths that only a person merges get `human-merge` |
+| [0015](0015-judge-rules-on-merge.md) | The Judge rules on every Builder pull request; scripts keep a veto |
