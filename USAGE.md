@@ -211,10 +211,15 @@ jobs:
       anthropic-workspace-id: wrkspc_...
       # Optional: more paths the Builder may not change.
       # protected-paths: pyproject.toml, docs/security/
+    secrets:
+      BUILDER_APP_ID: ${{ secrets.BUILDER_APP_ID }}
+      BUILDER_PRIVATE_KEY: ${{ secrets.BUILDER_PRIVATE_KEY }}
 ```
 
-The App's token is minted inside hive's act job from the environment, so
-the caller passes no secrets. Add `ready` to a triaged issue to start it.
+The secrets exist only in the `hive-builder` environment. GitHub gives a
+reusable workflow environment secrets only when the caller passes them by
+name; hive's act job, which names the environment, receives them. Left
+out, they arrive empty, and the act job stops with an error. Add `ready` to a triaged issue to start it.
 Changes the Builder must never push belong in `protected-paths`; changes
 it may push but that need a human before merging are a later role's job.
 

@@ -61,12 +61,15 @@ on:
         type: string
         required: false
         default: ""
+    # Required by GitHub's rules even though the values live in the caller's
+    # hive-builder environment: a reusable workflow gets environment secrets
+    # only when the caller passes them by name. Dry runs don't use them.
     secrets:
       BUILDER_APP_ID:
-        description: Read from the caller's hive-builder environment.
+        description: Pass by name; the value comes from the hive-builder environment.
         required: false
       BUILDER_PRIVATE_KEY:
-        description: Read from the caller's hive-builder environment.
+        description: Pass by name; the value comes from the hive-builder environment.
         required: false
 
 permissions: {}
@@ -347,6 +350,7 @@ jobs:
     environment: hive-builder
     permissions:
       contents: read
+      issues: write # only for the failure report below; everything else uses the App token
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -360,6 +364,16 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .hive
           persist-credentials: false
+
+      - name: Check the App secrets arrived
+        env:
+          APP_ID: ${{ secrets.BUILDER_APP_ID }}
+          APP_KEY: ${{ secrets.BUILDER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo "::error::BUILDER_APP_ID or BUILDER_PRIVATE_KEY is empty. The caller must pass both by name (USAGE, step 7), and they must exist in its hive-builder environment."
+            exit 1
+          fi
 
       - name: Builder App token
         id: app
@@ -426,6 +440,21 @@ jobs:
             --author-name "${SLUG}[bot]" \
             --author-email "${bot_id}+${SLUG}[bot]@users.noreply.github.com" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT"
+
+      # Anything above failing would leave the issue in in-progress with no
+      # word. GITHUB_TOKEN's label events start no workflows.
+      - name: Report a failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human --remove-label in-progress
+          printf '%s\n' "<!-- hive:builder -->" \
+            "**Builder** failed before it could push or report. Nothing was pushed." "" \
+            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and add \`ready\`." "" \
+            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
 
   preview:
     needs: [gate, think]

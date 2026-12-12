@@ -62,6 +62,9 @@ pushed.
 - **"the think job did not succeed"**: open the run. The Build step's log
   shows the session's result; the egress proxy's log lists every refused
   connection.
+- **"failed before it could push or report"**: the act job broke before
+  its preflight, most often because the App secrets didn't arrive (the
+  caller must pass them by name; see USAGE, step 7).
 
 To retry: remove `needs-human` and `in-progress`, add `ready`.
 

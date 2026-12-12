@@ -318,6 +318,18 @@ def git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True)
 
 
+def commit_patch(workdir, patch_path, title, number, author):
+    """Apply the patch in the base checkout and commit it as the Builder.
+    The patch path may be relative to the caller's directory, not workdir."""
+    name, email = author
+    git("apply", "--index", "--whitespace=nowarn", os.path.abspath(patch_path),
+        cwd=workdir)
+    message = f"{title}\n\nBuilt by the hive Builder for #{number}.\n"
+    subprocess.run(["git", "-c", f"user.name={name}", "-c",
+                    f"user.email={email}", "commit", "--quiet", "-F", "-"],
+                   cwd=workdir, check=True, text=True, input=message)
+
+
 def apply_plan(plan, repo, number, run_url, workdir, patch_path, author):
     """Push and open the pull request, or flag a human. Uses GH_TOKEN (the
     Builder App's token) for gh and for the push."""
@@ -332,12 +344,7 @@ def apply_plan(plan, repo, number, run_url, workdir, patch_path, author):
         return
     if plan["action"] != "pr":
         raise SystemExit(f"unknown plan action {plan['action']!r}")
-    name, email = author
-    git("apply", "--index", "--whitespace=nowarn", patch_path, cwd=workdir)
-    message = f"{plan['title']}\n\nBuilt by the hive Builder for #{number}.\n"
-    subprocess.run(["git", "-c", f"user.name={name}", "-c",
-                    f"user.email={email}", "commit", "--quiet", "-F", "-"],
-                   cwd=workdir, check=True, text=True, input=message)
+    commit_patch(workdir, patch_path, plan["title"], number, author)
     token = os.environ["GH_TOKEN"]
     auth = subprocess.run(["base64", "-w0"], input=f"x-access-token:{token}",
                           capture_output=True, text=True, check=True).stdout
