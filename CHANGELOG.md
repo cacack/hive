@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.3.0](https://github.com/cacack/hive/compare/v0.2.3...v0.3.0) (2026-12-12)
+
+
+### chore
+
+* release 0.3.0 ([7555f2a](https://github.com/cacack/hive/commit/7555f2aefb87122eb3d897b57415e7ffff788367))
+
+
+### Features
+
+* Builder role (v0.3) - container think job, PR preflight, App-token act job ([c07b7dc](https://github.com/cacack/hive/commit/c07b7dcc6e03050d4663e15b0d743f8ec71e5430))
+
+
+### Bug Fixes
+
+* allow Docker Hub's CDN host ([8be8f84](https://github.com/cacack/hive/commit/8be8f849915bfa67bad78cd6b9f6691a7d04601c))
+* uv uses its cache only inside the Builder container ([fffe354](https://github.com/cacack/hive/commit/fffe354bc11bd1a6b82904a79473234af40b4914))
+
+
+### Documentation
+
+* 0011 adds mise, in-session review, rework cap and PR preflight ([4f17772](https://github.com/cacack/hive/commit/4f177724deeb1968cfd3df26b4e07e9d01cc533d))
+* 0011 moves the Builder into a container, with spike results ([c83989c](https://github.com/cacack/hive/commit/c83989c52629302e2b5ceef2ff1627666f239cc4))
+* Builder adoption, overview, runbook; accept 0011 ([3405b50](https://github.com/cacack/hive/commit/3405b5065ef131afa88ea7830acdd0ac01ee13bc))
+* note that GitHub runs schedules late ([cfeb410](https://github.com/cacack/hive/commit/cfeb4100384a8274c13591d24597102fd23e1677))
+* propose the Builder's sandbox and handoff (0011) ([c429b98](https://github.com/cacack/hive/commit/c429b98782a7c68e620156c355e95afe208609fc))
+* runbook for a Builder that stopped before pushing ([cedc1fb](https://github.com/cacack/hive/commit/cedc1fb5a2f5f6ced685b55ae08d94d5651629d6))
+
 ## [0.2.3](https://github.com/cacack/hive/compare/v0.2.2...v0.2.3) (2026-12-09)
 
 
