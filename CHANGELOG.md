@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.4](https://github.com/cacack/hive/compare/v0.5.3...v0.5.4) (2026-12-12)
+
+
+### Bug Fixes
+
+* **planner:** allow angle-bracket placeholders inside code spans ([7cd932a](https://github.com/cacack/hive/commit/7cd932a300777b74642601fd721b591ff8c7a25b)), closes [#23](https://github.com/cacack/hive/issues/23)
+* **planner:** reject an @-mention that follows a backtick ([0afbb4e](https://github.com/cacack/hive/commit/0afbb4e6d4f10f8a4fd05066cdddc2fc9f117851)), closes [#57](https://github.com/cacack/hive/issues/57)
+
+
+### Documentation
+
+* add a rollout runbook for onboarding and upgrading a repository ([9a62739](https://github.com/cacack/hive/commit/9a627398281f912dfc698b960c153309b21e5963)), closes [#59](https://github.com/cacack/hive/issues/59)
+* correct the rollout runbook after panel review ([8be0ad0](https://github.com/cacack/hive/commit/8be0ad06de9c1958da6a694549e4560fc4230941)), closes [#59](https://github.com/cacack/hive/issues/59)
+
 ## [0.5.3](https://github.com/cacack/hive/compare/v0.5.2...v0.5.3) (2026-12-12)
 
 
