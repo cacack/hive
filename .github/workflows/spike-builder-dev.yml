@@ -1,0 +1,33 @@
+name: Spike - Builder dev run
+
+# Development only; never merged. Runs the Builder in dry-run mode against
+# another repository's issue, under the hive-spike federation rule.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target-repository:
+        type: string
+        default: cacack/mcp-server-zwave-js-ui
+      issue-number:
+        type: number
+        default: 45
+
+permissions: {}
+
+jobs:
+  builder:
+    uses: ./.github/workflows/builder.yml
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      issue-number: ${{ inputs.issue-number }}
+      target-repository: ${{ inputs.target-repository }}
+      dry-run: true
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01PHskTYfepAJAS5mJD6c9S4
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
