@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.5](https://github.com/cacack/hive/compare/v0.5.4...v0.5.5) (2026-12-13)
+
+
+### Bug Fixes
+
+* let the reconciler start the Planner ([0e3d752](https://github.com/cacack/hive/commit/0e3d752295f3deeb1216dacb0246764b784499bb))
+
+
+### Documentation
+
+* record that hive runs its own roles on this repository ([96f9f54](https://github.com/cacack/hive/commit/96f9f54c09f40a3bf8682a40ef8bd00a53d52687))
+
 ## [0.5.4](https://github.com/cacack/hive/compare/v0.5.3...v0.5.4) (2026-12-12)
 
 
