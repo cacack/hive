@@ -1,0 +1,37 @@
+name: Hive Builder
+
+# hive's own Builder, on this repository (decision 0018). Turns an issue a
+# maintainer marks `ready` into a pull request. It can never push under
+# .github/ or change mise.toml, and a person merges what it opens. Pinned
+# to the same release as the other hive-*.yml callers.
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to build
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  builder:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ready'
+    uses: cacack/hive/.github/workflows/builder.yml@337d17632182fba42ee6af08bd54d51bc6aec4c1 # v0.5.5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01R9AKTGnFJQn72FPYWxbDt8
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
+    secrets:
+      BUILDER_APP_ID: ${{ secrets.BUILDER_APP_ID }}
+      BUILDER_PRIVATE_KEY: ${{ secrets.BUILDER_PRIVATE_KEY }}
