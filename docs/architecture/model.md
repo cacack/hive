@@ -17,7 +17,8 @@ The marks, and where each is implemented:
   [label state machine](overview.md#labels-are-the-state-machine) lists
   every transition and who may make it.
 - **Marker comments identify a role's own comment**, as a version tag
-  and, for the Judge, the commit it ruled on. Counts and who-set-what
+  and, for the Judge, the commit it ruled on
+  ([0005](../decisions/0005-level-triggered.md)). Counts and who-set-what
   come from the issue's timeline, so editing a comment resets nothing.
 - **Events are only hints.** A label event says "look now", and each role
   re-reads the issue and is idempotent
@@ -31,7 +32,8 @@ The marks, and where each is implemented:
 
 This is why roles never call each other
 ([flows.md](flows.md#who-wakes-whom)), and why a new role needs no
-coordination code beyond a label to read and a label to leave.
+coordination code beyond a label to read, a label to leave, and a row in
+the reconciler.
 
 ## The beekeeper: a maintainer outside the hive
 
