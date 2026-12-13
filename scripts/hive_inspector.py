@@ -134,6 +134,16 @@ def human_merge_matches(paths, patterns):
     return sorted(p for p in paths if hb.is_protected(p, patterns))
 
 
+def criterion_line(c):
+    box = "x" if c["status"] == "met" else " "
+    return f"- [{box}] {c['criterion']} ({c['status']}: {c['note']})"
+
+
+def finding_line(f):
+    where = f"`{f['path']}`" + (f" line {f['line']}" if f["line"] else "")
+    return f"- **{f['severity']}** {where}: {f['title']}. {f['detail']}"
+
+
 def check_review(review):
     """Return a clean review, or raise hp.Rejected."""
     if not isinstance(review, dict) or set(review) != {
@@ -158,9 +168,11 @@ def check_review(review):
             raise hp.Rejected("a criteria status is not recognized")
         criteria.append({
             "criterion": hp.check_text("criterion", c["criterion"],
-                                       MAX_LEN["criterion"]),
+                                       MAX_LEN["criterion"], code_spans=True),
             "status": c["status"],
-            "note": hp.check_text("note", c["note"], MAX_LEN["note"])})
+            "note": hp.check_text("note", c["note"], MAX_LEN["note"],
+                                  code_spans=True)})
+        hb.check_line(criterion_line(criteria[-1]))
     findings = []
     for f in items("findings"):
         if not isinstance(f, dict) or set(f) != {"severity", "path", "line",
@@ -177,8 +189,11 @@ def check_review(review):
             raise hp.Rejected("a finding path is not a repository path")
         findings.append({
             "severity": f["severity"], "path": path, "line": line,
-            "title": hp.check_text("title", f["title"], MAX_LEN["title"]),
-            "detail": hp.check_text("detail", f["detail"], MAX_LEN["detail"])})
+            "title": hp.check_text("title", f["title"], MAX_LEN["title"],
+                                   code_spans=True),
+            "detail": hp.check_text("detail", f["detail"], MAX_LEN["detail"],
+                                    code_spans=True)})
+        hb.check_line(finding_line(findings[-1]))
     findings.sort(key=lambda f: SEVERITIES.index(f["severity"]))
     return {"verdict": review["verdict"],
             "summary": hp.check_text("summary", review["summary"],
@@ -216,14 +231,11 @@ def render_review(clean, verdict, matches, run_url, human_pr=False):
     if clean["criteria"]:
         lines += ["", "**Claims**" if human_pr else "**Acceptance criteria**"]
         for c in clean["criteria"]:
-            box = "x" if c["status"] == "met" else " "
-            lines.append(f"- [{box}] {c['criterion']} ({c['status']}: {c['note']})")
+            lines.append(criterion_line(c))
     if clean["findings"]:
         lines += ["", "**Findings**"]
         for f in clean["findings"]:
-            where = f"`{f['path']}`" + (f" line {f['line']}" if f["line"] else "")
-            lines.append(f"- **{f['severity']}** {where}: {f['title']}. "
-                         f"{f['detail']}")
+            lines.append(finding_line(f))
     if matches:
         listed = ", ".join(f"`{p}`" for p in matches)
         lines += ["", f"**Human merge.** This change touches {listed}, so only "
