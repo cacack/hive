@@ -61,6 +61,7 @@ store or leak. Full setup is in [USAGE.md](USAGE.md).
 - [USAGE.md](USAGE.md): adopt a role in a repository
 - [CONSTITUTION.md](CONSTITUTION.md): mission, principles, non-goals
 - [docs/architecture/overview.md](docs/architecture/overview.md): roles, events, trust boundaries
+- [docs/architecture/model.md](docs/architecture/model.md): the idea behind it: stigmergy and the beekeeper
 - [docs/architecture/flows.md](docs/architecture/flows.md): who wakes whom, credentials, identities and models, with diagrams
 - [docs/decisions/](docs/decisions/): why it's built this way
 - [docs/guides/workload-identity-federation.md](docs/guides/workload-identity-federation.md): Claude Console setup
