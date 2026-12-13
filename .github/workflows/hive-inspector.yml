@@ -1,0 +1,44 @@
+name: Hive Inspector
+
+# hive's own Inspector, on this repository (decision 0018). Reviews each
+# pull request the Builder moves to `in-review`, without running code, and
+# adds `rework` on serious findings or `human-merge` on the policy file's
+# paths. A person still merges everything here. Pinned to the same release
+# as the other hive-*.yml callers.
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue whose Builder pull request to review
+        type: number
+        required: false
+      pr:
+        description: Or a pull request with no hive issue to review
+        type: number
+        required: false
+
+permissions: {}
+
+jobs:
+  inspector:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'in-review'
+    uses: cacack/hive/.github/workflows/inspector.yml@337d17632182fba42ee6af08bd54d51bc6aec4c1 # v0.5.5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      # Exactly one of the two is set; the other is 0.
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue || '0') }}
+      pr-number: ${{ fromJSON(inputs.pr || '0') }}
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01R9AKTGnFJQn72FPYWxbDt8
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
+    secrets:
+      INSPECTOR_APP_ID: ${{ secrets.INSPECTOR_APP_ID }}
+      INSPECTOR_PRIVATE_KEY: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
