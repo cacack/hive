@@ -1,0 +1,14 @@
+# Toolchain and tasks for this repository. CI, local development and the
+# hive Builder run these same tasks, so "how to test hive" has one
+# definition. The Builder can never push a change to this file.
+
+[tools]
+python = "3.13"
+
+[tasks.setup]
+description = "Nothing to install: the scripts use only the standard library"
+run = "python3 --version"
+
+[tasks.test]
+description = "Run the unit tests (no network)"
+run = "python3 -m unittest discover -s tests -v"

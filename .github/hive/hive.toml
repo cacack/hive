@@ -1,0 +1,12 @@
+# The hive's policy for this repository (read from main only). Every role
+# but the Planner reads it; an invalid file stops them all, so watch the
+# first run after any edit. Decision 0018 sets what goes here; the
+# Inspector and Judge, with merge.human_merge_paths, come in later stages.
+
+[apps]
+builder = "cacack-hive-builder"
+
+[merge]
+# 0018: a person merges every pull request here. Changing this needs a
+# new decision record.
+ordinary = "human"

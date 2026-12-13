@@ -22,10 +22,11 @@ docs/                      Architecture, decisions, guides, operations
 
 ## Develop
 
-Python 3 standard library only.
+Python 3 standard library only. [mise](https://mise.jdx.dev) pins the
+Python version; CI and the hive Builder run the same tasks.
 
 ```bash
-python3 -m unittest discover -s tests -v
+mise run test
 actionlint
 ```
 
