@@ -1,7 +1,8 @@
 name: Hive Builder
 
 # hive's own Builder, on this repository (decision 0018). Turns an issue a
-# maintainer marks `ready` into a pull request. It can never push under
+# maintainer marks `ready` into a pull request, and adds commits to it on
+# `rework` (from a maintainer, or later the Inspector). It can never push under
 # .github/ or change mise.toml, and a person merges what it opens. Pinned
 # to the same release as the other hive-*.yml callers.
 
@@ -19,7 +20,7 @@ permissions: {}
 
 jobs:
   builder:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ready'
+    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["ready","rework"]'), github.event.label.name)
     uses: cacack/hive/.github/workflows/builder.yml@337d17632182fba42ee6af08bd54d51bc6aec4c1 # v0.5.5
     permissions:
       contents: read
