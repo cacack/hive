@@ -323,5 +323,16 @@ class Hold(unittest.TestCase):
         self.assertIn("`needs-triage`", body)
 
 
+class Workflow(unittest.TestCase):
+    PATH = pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/planner.yml"
+
+    def test_think_allows_only_the_reconcilers_bot(self):
+        # The reconciler's dispatch runs as github-actions[bot]; no other bot.
+        values = [line.split(":", 1)[1].strip()
+                  for line in self.PATH.read_text().splitlines()
+                  if line.strip().startswith("allowed_bots:")]
+        self.assertEqual(values, ["github-actions"])
+
+
 if __name__ == "__main__":
     unittest.main()
