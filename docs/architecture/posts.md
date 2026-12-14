@@ -2,8 +2,9 @@
 
 Decision [0021](../decisions/0021-posts-standard-and-shape.md) sets one
 shape for every post. A script writes the frame; the model writes only the
-summary, key points and its question or directions. Part 1 of
-[#103](https://github.com/cacack/hive/issues/103) covers the Judge and part 3 the Inspector.
+summary, key points and its question or directions. Parts 1 to 3 of
+[#103](https://github.com/cacack/hive/issues/103) cover the Judge, the
+Builder and the Inspector.
 
 ## The shape
 
@@ -36,6 +37,22 @@ needed line names who must act: `**Action needed (maintainer).**` or
 | Ruling: a person decides | Judge: a person decides. | Action needed (maintainer): decide. It carries the Judge's `question`. |
 | Rejection (the ruling failed validation) | Judge: could not rule. | Action needed (maintainer): look; remove `needs-human` to retry, or decide the pull request. The reason follows as the summary. |
 
+## Builder posts
+
+The Builder's summary follows a fixed `**Summary.**` label on the same
+line. Its key points are the acceptance criteria. A collapsed details
+block holds the tests and the self-review (findings addressed and
+declined). The pull request body ends with `Closes #N` (not on a rework or
+a dry run) and the run link. Its `question` field renders as
+`**Action needed (maintainer).**`.
+
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Pull request | Builder: opened this pull request for #N. | None, because the Inspector reviews next on its own. Action needed (maintainer) only when the Builder asks a `question`. |
+| Rework | Builder: rework round N of 2 pushed. | None. Action needed (maintainer) only when there is a `question`. |
+| Rejection | Builder: stopped before pushing. | Action needed (maintainer): the reason, then how to retry. |
+| Round cap | Builder: won't start another rework. | Action needed (maintainer): decide what happens next. |
+
 ## Inspector posts
 
 The summary sits after a fixed `**Summary.**` label on the same line. The
@@ -60,10 +77,10 @@ the maintainer, empty when there is none. It shows as `**Action needed
 To do, tracked in [#103](https://github.com/cacack/hive/issues/103):
 
 - Planner posts: to do.
-- Builder posts: to do.
 
 ## Gallery
 
 [`tests/snapshots/`](../../tests/snapshots/) holds one rendered sample of
-each Judge and Inspector post. A test fails when a render differs from its snapshot; the
+each Judge, Builder and Inspector post. A test fails when a render differs
+from its snapshot; the
 test file says how to regenerate them.

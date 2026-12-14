@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
 import os
+import re
 import pathlib
 import subprocess
 import sys
@@ -43,7 +44,8 @@ def fields(**overrides):
             "tests": "mise run test: 70 passed",
             "findings_addressed": ["Reworded the CLAUDE.md line."],
             "findings_declined": [{"finding": "Add --cov to addopts",
-                                   "reason": "Out of scope."}]}
+                                   "reason": "Out of scope."}],
+            "question": ""}
     base.update(overrides)
     return base
 
@@ -288,6 +290,83 @@ class Plan(unittest.TestCase):
         self.assertEqual(plan["action"], "reject")
 
 
+SNAPSHOTS = pathlib.Path(__file__).resolve().parent / "snapshots"
+
+
+def builder_posts():
+    """One fixture per Builder post type, rendered by the real functions."""
+    def body(rework_round=None, **o):
+        return hb.render_body(hb.check_fields(fields(**o)), 45, RUN_URL,
+                              rework_round=rework_round)
+    ask = "Keep the old flag, or drop it?"
+    posts = {
+        "builder-pr": body(),
+        "builder-pr-question": body(question=ask),
+        "builder-rework": body(rework_round=1),
+        "builder-rejection": hb.rejection_comment(
+            "the patch touches a protected path (mise.toml)", RUN_URL),
+        "builder-cap": hb.cap_comment(
+            "the pull request already had 2 rework rounds", RUN_URL),
+    }
+    # The version changes every release; keep it out of the snapshots.
+    return {k: v.replace(f"v{hb.hp.VERSION}", "vVERSION")
+            for k, v in posts.items()}
+
+
+class Snapshots(unittest.TestCase):
+    """Each post type's rendered text is compared with tests/snapshots/NAME.md.
+
+    To regenerate after an intended change, run:
+
+        UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_hive_builder.py
+
+    then review the diff of tests/snapshots/ before committing."""
+
+    def test_posts_match_their_snapshots(self):
+        for name, text in builder_posts().items():
+            path = SNAPSHOTS / f"{name}.md"
+            with self.subTest(post=name):
+                if os.environ.get("UPDATE_SNAPSHOTS"):
+                    SNAPSHOTS.mkdir(exist_ok=True)
+                    path.write_text(text)
+                self.assertEqual(path.read_text(), text)
+
+    def test_frame_html_sits_on_lines_of_its_own(self):
+        model = ["Adds fail_under = 80.", "CI fails below 80%",
+                 "mise run test: 70 passed", "Add --cov to addopts"]
+        for name, text in builder_posts().items():
+            for line in text.splitlines():
+                if re.search(r"<(?!!--)", line):
+                    with self.subTest(post=name, line=line):
+                        self.assertFalse(any(m in line for m in model))
+                        self.assertRegex(line, r"^<(sub>|/?details>|summary>)")
+
+    def test_only_a_question_or_a_stop_asks_for_action(self):
+        want = {"builder-pr": False, "builder-pr-question": True,
+                "builder-rework": False, "builder-rejection": True,
+                "builder-cap": True}
+        for name, text in builder_posts().items():
+            with self.subTest(post=name):
+                self.assertEqual("Action needed (maintainer)" in text,
+                                 want[name])
+
+    def test_claims_the_inspector_and_judge_read_stay_in_the_body(self):
+        body = hb.make_plan(diff(), fields(), 45, PROTECTED, RUN_URL)["body"]
+        self.assertIn("- [x] CI fails below 80% (met: fail_under in "
+                      "pyproject.toml)", body)
+        self.assertIn("**Summary.** Adds fail_under = 80.", body)
+        self.assertTrue(body.rstrip().endswith("</sub>"))
+        self.assertIn("\nCloses #45\n", body)
+
+    def test_question_is_checked_like_other_text(self):
+        for bad in ("<b>x</b>", 7, "x" * 401):
+            with self.subTest(bad=bad), self.assertRaises(hb.hp.Rejected):
+                hb.check_fields(fields(question=bad))
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields({k: v for k, v in fields().items()
+                             if k != "question"})
+
+
 class ReworkGate(unittest.TestCase):
     PR = [{"number": 53}]
 
@@ -329,7 +408,7 @@ class ReworkGate(unittest.TestCase):
         plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
                             rework_round=1)
         self.assertEqual(plan["round"], 1)
-        self.assertIn("rework, round 1 of 2", plan["body"])
+        self.assertIn("rework round 1 of 2 pushed", plan["body"])
         self.assertNotIn("Closes", plan["body"])
 
     def test_context_includes_the_review(self):
