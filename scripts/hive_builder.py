@@ -47,7 +47,7 @@ MAX_PATCH_BYTES = 200_000
 MAX_CHANGED_LINES = 2_000
 
 MAX_LEN = {"title": 72, "pr_title": 72, "summary": 600, "criterion": 300, "evidence": 300,
-           "tests": 300, "finding": 300, "reason": 200}
+           "tests": 300, "finding": 300, "reason": 200, "question": 400}
 MAX_ITEMS = {"criteria": 10, "addressed": 10, "declined": 10}
 CRITERION_STATUS = ("met", "partly met", "not met")
 
@@ -293,7 +293,7 @@ def check_fields(fields):
     if not isinstance(fields, dict):
         raise hp.Rejected("the Builder's output is not an object")
     expected = {"title", "pr_title", "summary", "criteria", "tests", "findings_addressed",
-                "findings_declined"}
+                "findings_declined", "question"}
     if set(fields) != expected:
         raise hp.Rejected("the Builder's output has missing or unexpected fields")
 
@@ -348,24 +348,35 @@ def check_fields(fields):
             hp.check_text("finding", f, MAX_LEN["finding"])
             for f in items("findings_addressed", MAX_ITEMS["addressed"])],
         "findings_declined": declined,
+        "question": hp.check_text("question", fields["question"],
+                                  MAX_LEN["question"]),
     }
 
 
 def render_body(clean, number, run_url, dry_run=False, rework_round=None):
-    heading = ("**Builder** (automated; a maintainer reviews and merges)"
-               if rework_round is None else
-               f"**Builder rework, round {rework_round} of {MAX_REWORK_ROUNDS}**")
-    lines = [MARKER, heading, "", f"**Summary.** {clean['summary']}"]
+    """The post shape of decision 0021, in order: marker, headline, Action
+    needed (only for a question), summary, key points, details, footer. The
+    details tag lines are frame HTML on lines of their own."""
+    headline = (f"**Builder: opened this pull request for #{number}.**"
+                if rework_round is None else
+                f"**Builder: rework round {rework_round} of "
+                f"{MAX_REWORK_ROUNDS} pushed.**")
+    lines = [MARKER, headline]
+    if clean["question"]:
+        lines += ["", f"**Action needed (maintainer).** {clean['question']}"]
+    lines += ["", f"**Summary.** {clean['summary']}"]
     if clean["criteria"]:
         lines += ["", "**Acceptance criteria** (the Builder's claim; CI and "
                   "review are the check)"]
         for c in clean["criteria"]:
             lines.append(criterion_line(c))
-    lines += ["", f"**Tests.** {clean['tests']}"]
+    lines += ["", "<details>", "<summary>Tests and self-review</summary>", "",
+              f"**Tests.** {clean['tests']}"]
     if clean["findings_addressed"] or clean["findings_declined"]:
         lines += ["", "**Self-review** (one panel review round)"]
         lines += [f"- Addressed: {f}" for f in clean["findings_addressed"]]
         lines += [declined_line(d) for d in clean["findings_declined"]]
+    lines += ["", "</details>"]
     if not dry_run and rework_round is None:
         lines += ["", f"Closes #{number}"]
     lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
@@ -398,14 +409,16 @@ def make_plan(patch, fields, number, protected, run_url, think_result="success",
 
 
 def rejection_comment(reason, run_url, retry_label=READY_LABEL):
-    return (f"{MARKER}\n**Builder** stopped before pushing: {reason}.\n\n"
-            f"A maintainer needs to look. Remove `{hp.HUMAN_LABEL}` and add "
-            f"`{retry_label}` to retry.\n\n<sub>[Workflow run]({run_url})</sub>\n")
+    return (f"{MARKER}\n**Builder: stopped before pushing.**\n\n"
+            f"**Action needed (maintainer).** The reason: {reason}. Then "
+            f"remove `{hp.HUMAN_LABEL}` and add `{retry_label}` to retry.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
 def cap_comment(reason, run_url):
-    return (f"{MARKER}\n**Builder** won't start another rework: {reason}. "
-            f"A maintainer decides what happens next.\n\n"
+    return (f"{MARKER}\n**Builder: won't start another rework.**\n\n"
+            f"**Action needed (maintainer).** Decide what happens next. "
+            f"The reason: {reason}.\n\n"
             f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
