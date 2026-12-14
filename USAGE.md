@@ -276,6 +276,11 @@ The secrets exist only in the `hive-builder` environment. GitHub gives a
 reusable workflow environment secrets only when the caller passes them by
 name; hive's act job, which names the environment, receives them. Left
 out, they arrive empty, and the act job stops with an error. Add `ready` to a triaged issue to start it.
+A repository states its pull request title rule in its `CLAUDE.md` or
+`CONTRIBUTING.md`, which the Builder reads; there is no policy key. The
+Builder commits with the commit convention and titles the pull request
+by that rule (for example, no conventional-commit prefix). With no rule
+stated, the title equals the commit subject.
 Changes the Builder must never push belong in `builder.protected_paths`
 in [the policy file](#the-policy-file); changes it may push but that need a
 human before merging belong in `merge.human_merge_paths` (step 8). Name the

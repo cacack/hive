@@ -1,9 +1,10 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["title", "summary", "criteria", "tests", "findings_addressed", "findings_declined"],
+  "required": ["title", "pr_title", "summary", "criteria", "tests", "findings_addressed", "findings_declined"],
   "properties": {
     "title": { "type": "string", "maxLength": 72 },
+    "pr_title": { "type": "string", "maxLength": 72 },
     "summary": { "type": "string", "maxLength": 600 },
     "criteria": {
       "type": "array",
