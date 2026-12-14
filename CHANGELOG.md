@@ -6,7 +6,6 @@
 ### Bug Fixes
 
 * **builder:** allow Docker Hub's S3 layer host in the think job ([99ec613](https://github.com/cacack/hive/commit/99ec613a94da8570ab617c58970d6f16d8e1fff5))
-* **builder:** title the pull request by the repository's rule, separately from the commit subject ([f9e16cb](https://github.com/cacack/hive/commit/f9e16cbe97f948667a4e17513b6f5d50d1cdb428))
 * **builder:** title the pull request by the repository's rule, separately from the commit subject ([989182b](https://github.com/cacack/hive/commit/989182b186dd6690e0f939ecc0ae2a5ced8dd3a1))
 * make commit_patch identity independent of git env vars ([a3a98e4](https://github.com/cacack/hive/commit/a3a98e443affaa9baa0bec8db0dd3bbb6922fd8c))
 
