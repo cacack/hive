@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.6](https://github.com/cacack/hive/compare/v0.5.5...v0.5.6) (2026-12-14)
+
+
+### Bug Fixes
+
+* accept code-span placeholders in Builder and Inspector ([18ab9cb](https://github.com/cacack/hive/commit/18ab9cb7aff00309cb12062a89b9c0ac46dbbf90))
+* **builder:** let a repository list the hosts its setup needs ([431a687](https://github.com/cacack/hive/commit/431a687854c5158d0a581a2f510cd8ee9dd2e683))
+
+
+### Documentation
+
+* explain the model, stigmergy and the beekeeper ([72e5fa8](https://github.com/cacack/hive/commit/72e5fa89f5e8786505fc99099db41956546f845f))
+* link marker comments to 0005, fix new-role claim ([ea41106](https://github.com/cacack/hive/commit/ea411060d10535fa104c7f0d30dfb9312c902598))
+* record which skills roles share with the maintainer's workflow ([6590ff1](https://github.com/cacack/hive/commit/6590ff10477b5cb351a42f53a71dc676ad80a732))
+* **usage:** create the inspected label in the Inspector step ([fa0b22a](https://github.com/cacack/hive/commit/fa0b22a904f00bbeef8c9e632ea43c40fa4d1a86))
+
 ## [0.5.5](https://github.com/cacack/hive/compare/v0.5.4...v0.5.5) (2026-12-13)
 
 
