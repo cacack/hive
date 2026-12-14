@@ -1,8 +1,41 @@
 # Runbook
 
-What to do when a run stops, holds or surprises you. To add hive to a
-repository or move it to a newer release, see
-[the rollout runbook](rollout.md).
+How to keep work moving, and what to do when a run stops, holds or
+surprises you. To add hive to a repository or move it to a newer release,
+see [the rollout runbook](rollout.md).
+
+## Keep work moving
+
+The hive does the work; a maintainer chooses what it works on and merges
+what it makes ([the beekeeper](../architecture/model.md#the-beekeeper-a-maintainer-outside-the-hive)).
+Check these in order, most stuck first:
+
+1. **Stuck:** issues with `needs-human`. The hive's comment says why;
+   the sections below say what to do.
+2. **Waiting on you:** pull requests with `human-merge`, and any the
+   Judge held. With `merge.ordinary = "human"`, as on hive itself
+   ([0018](../decisions/0018-hive-on-hive.md)), every pull request ends
+   here.
+3. **Shipping:** a hive release newer than the repository's pins
+   ([rollout](rollout.md)). On hive itself, also an open release pull
+   request, and after it merges, the pull request that moves hive's own
+   pins.
+4. **In flight:** issues with `ready`, `in-progress`, `in-review`,
+   `rework` or `inspected`. Keep one or two at a time. More only queue at
+   step 2.
+5. **Next:** add `ready` to a `triaged` issue. Before you do:
+   - answer the Planner's questions on the issue, and check its
+     acceptance criteria are what you want built;
+   - check the change needs nothing under `.github/`, `mise.toml` or
+     `builder.protected_paths`. The Builder can't push those; make that
+     part by hand;
+   - prefer high value and low effort (the `value:` and `effort:`
+     labels).
+
+In hive's own repository, the `beekeeper` skill
+(`.claude/skills/beekeeper/`) gathers all of this in a Claude Code
+session and proposes what to mark `ready` next. It adds `ready` only to
+an issue you name.
 
 ## Stop the hive on one issue
 
