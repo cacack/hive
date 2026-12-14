@@ -145,22 +145,42 @@ def check_ruling(ruling):
     return clean
 
 
+def headline(clean, outcome):
+    """The frame's one bold line: role, then outcome in words."""
+    if outcome == "merge":
+        return "**Judge: merging (every check passed).**"
+    if outcome == "held":
+        return "**Judge: merge held for a person.**"
+    if clean["ruling"] == "rework":
+        return "**Judge: rework needed.**"
+    return "**Judge: a person decides.**"
+
+
 def render(clean, outcome, veto, head, run_url):
-    heading = {"merge": "rules **merge**", "rework": "rules **rework**",
-               "human": "rules that **a person decides**"}[clean["ruling"]]
-    lines = [marker(head), f"**Judge** {heading} (automated; weighs the "
-             "Builder's claims, the Inspector's review and CI)", "",
-             f"**Reasons.** {clean['reasons']}"]
+    """The post shape of decision 0021, in order: marker, headline, Action
+    needed (only when someone must act), summary, key points, footer. The
+    Judge has no details section. Frame HTML sits on lines of its own."""
+    lines = [marker(head), headline(clean, outcome)]
+    if outcome == "held":
+        lines += ["", "**Action needed (maintainer).** A maintainer should review and "
+                  "merge this pull request. The ruling was merge, but the "
+                  "scripted checks held it: " + "; ".join(veto) + "."]
+        if clean["question"]:
+            lines[-1] += f" The Judge also asks: {clean['question']}"
+    elif clean["ruling"] == "human":
+        lines += ["", f"**Action needed (maintainer).** A maintainer decides: "
+                  f"{clean['question']}"]
+    elif clean["ruling"] == "rework":
+        lines += ["", "**Action needed (Builder).** Address the directions "
+                  "below."]
+        if clean["question"]:
+            lines[-1] += f" A maintainer may also answer: {clean['question']}"
+    elif clean["question"]:
+        lines += ["", f"**Question for the maintainer.** {clean['question']}"]
+    lines += ["", f"**Why.** {clean['reasons']}"]
     if clean["directions"]:
         lines += ["", "**Directions for the Builder**"]
         lines += [f"- {d}" for d in clean["directions"]]
-    if clean["question"]:
-        lines += ["", f"**For the maintainer.** {clean['question']}"]
-    if outcome == "held":
-        lines += ["", "**Held for a person.** The ruling was merge, but the "
-                  "scripted checks stop it: " + "; ".join(veto) + "."]
-    elif outcome == "merge":
-        lines += ["", "Every scripted check passed, so the Judge App merges it."]
     lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
     return "\n".join(lines) + "\n"
 
@@ -196,10 +216,12 @@ def merge_body(title):
 
 
 def rejection_comment(reason, run_url):
-    return (f"{VERSION_MARKER} -->\n**Judge** could not rule: {reason}.\n\n"
-            f"A maintainer needs to look. Remove `{hp.HUMAN_LABEL}` to let it "
-            f"try again, or decide the pull request yourself."
-            f"\n\n<sub>[Workflow run]({run_url})</sub>\n")
+    return (f"{VERSION_MARKER} -->\n**Judge: could not rule.**\n\n"
+            f"**Action needed (maintainer).** A maintainer should look. Remove "
+            f"`{hp.HUMAN_LABEL}` to let the Judge try again, or decide the "
+            f"pull request yourself.\n\n"
+            f"The Judge could not rule: {reason}.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
 def apply_plan(plan, repo, number, pr, head, run_url):
