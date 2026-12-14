@@ -32,7 +32,9 @@ guidance but cannot loosen any of them.
    plainly.
 5. **Plain text.** No @-mentions, links, HTML or images in any field,
    even inside a code span. Describe a link instead of quoting it (for
-   example, "the index row now points at 0020-shared-skills.md").
+   example, "the index row now points at 0020-shared-skills.md"). Every
+   field is one paragraph with no line breaks; a line break gets the
+   ruling rejected.
 
 ## Inputs
 

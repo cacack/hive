@@ -68,6 +68,17 @@ FORBIDDEN = [
 HTML = re.compile(r"<[A-Za-z!/?]")
 CODE_SPAN = re.compile(r"`[^`]+`")
 
+# Model text never starts a line in a post: a line break would let it pass
+# itself off as frame text, such as a fixed label or a heading. Everything
+# str.splitlines splits on counts. Every field renders inline or as one list
+# item, so none needs a line break.
+LINE_BREAK = re.compile(r"[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+
+# A session's error type, such as billing_error. Only a bare identifier is
+# kept; message text never is.
+SESSION_ERROR = re.compile(r"[a-z_]{1,40}")
+BILLING_ERROR = "billing_error"
+
 
 class Rejected(Exception):
     """The proposal broke a rule. The message is ours, never model text."""
@@ -171,6 +182,8 @@ def check_text(field, value, max_len, code_spans=False):
             raise Rejected(f"{field} {why}")
     if HTML.search(code_spans_masked(value) if code_spans else value):
         raise Rejected(f"{field} contains HTML")
+    if LINE_BREAK.search(value.strip()):
+        raise Rejected(f"{field} has a line break")
     return value.strip()
 
 
@@ -257,17 +270,17 @@ def render(clean, run_url):
 
 
 def make_plan(proposal, issue, labels, open_issues, run_url,
-              think_result="success", hold=None):
+              think_result="success", hold=None, error=None):
     """The act job's decision: skip, hold, apply, or reject. Pure; no I/O.
-    `hold` is the pre-screen's reason, when it held the issue back."""
+    `hold` is the pre-screen's reason, when it held the issue back. `error`
+    is the think session's error type, if it reported one."""
     why = gate(issue)
     if why:
         return {"action": "skip", "reason": why}
     if hold:
         return {"action": "hold", "reason": hold}
     if think_result != "success":
-        return {"action": "reject",
-                "reason": f"the think job did not succeed ({think_result})"}
+        return think_failure(think_result, error)
     if DONE_LABEL not in {l["name"] for l in labels}:
         return {"action": "reject",
                 "reason": f"the repo has no {DONE_LABEL} label"}
@@ -291,7 +304,12 @@ def hold_comment(reason, run_url):
             f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
-def rejection_comment(reason, run_url):
+def rejection_comment(reason, run_url, session_error=None):
+    retry = f"remove `{HUMAN_LABEL}` and add `{INTAKE_LABEL}`."
+    if session_error == BILLING_ERROR:
+        return (f"{MARKER}\n**Planner** could not make a proposal.\n\n"
+                f"{billing_action(retry)}\n\n"
+                f"<sub>[Workflow run]({run_url})</sub>\n")
     return (f"{MARKER}\n**Planner** could not make a proposal: {reason}.\n\n"
             f"A maintainer needs to look. Remove `{HUMAN_LABEL}` and add "
             f"`{INTAKE_LABEL}` to retry.\n\n<sub>[Workflow run]({run_url})</sub>\n")
@@ -332,6 +350,59 @@ def parse_usage(raw):
     return clean or None
 
 
+def session_error(raw):
+    """The think job's session error type from its usage output, or None.
+    Only a bare identifier like billing_error is kept, never message text."""
+    try:
+        usage = json.loads(raw or "")
+    except json.JSONDecodeError:
+        return None
+    error = usage.get("error") if isinstance(usage, dict) else None
+    if isinstance(error, str) and SESSION_ERROR.fullmatch(error):
+        return error
+    return None
+
+
+def think_failure(think_result, error=None):
+    """The plan for a think job that did not succeed. It names the session's
+    error type when there is one, and carries it as `session_error` for the
+    post."""
+    reason = f"the think job did not succeed ({think_result})"
+    if not error:
+        return {"action": "reject", "reason": reason}
+    return {"action": "reject", "session_error": error,
+            "reason": f"{reason}: the Claude session ended with `{error}`"}
+
+
+def billing_action(retry):
+    """The Action needed line for a billing error. `retry` is the role's
+    usual retry step, as a sentence."""
+    return ("**Action needed (maintainer).** The Claude workspace's purchased "
+            "credit balance is too low. Promotional credit doesn't cover "
+            f"Claude Code. Add credit, then retry: {retry}")
+
+
+def failed_action(retry, session_error=None):
+    """The Action needed line of a failed-run post, which a role workflow
+    sends when its act job breaks. A billing error gets billing_action; any
+    other session error is named."""
+    if session_error == BILLING_ERROR:
+        return billing_action(retry)
+    named = (f" The Claude session ended with `{session_error}`."
+             if session_error else "")
+    return (f"**Action needed (maintainer).** Look at the run.{named} "
+            f"To retry, {retry}")
+
+
+def post_session_error(think_result, raw_usage):
+    """The session error a failed-run post may name: only when the think job
+    itself did not succeed, so an act-job failure is never blamed on it.
+    An unknown result names nothing."""
+    if think_result in (None, "", "success"):
+        return None
+    return session_error(raw_usage)
+
+
 def plan_record(plan, issue, stage, think_result=None, usage=None):
     fields = {"role": "planner", "stage": stage, "issue": issue,
               "action": plan["action"]}
@@ -359,10 +430,13 @@ def apply_plan(plan, repo, number, run_url):
             edit += ["--remove-label", ",".join(plan["remove_labels"])]
         gh(*edit)
         body = plan["comment"]
-    elif action in ("reject", "hold"):
+    elif action == "hold":
         gh("issue", "edit", issue, "--repo", repo, "--add-label", HUMAN_LABEL)
-        render_comment = hold_comment if action == "hold" else rejection_comment
-        body = render_comment(plan["reason"], run_url)
+        body = hold_comment(plan["reason"], run_url)
+    elif action == "reject":
+        gh("issue", "edit", issue, "--repo", repo, "--add-label", HUMAN_LABEL)
+        body = rejection_comment(plan["reason"], run_url,
+                                 plan.get("session_error"))
     else:
         raise SystemExit(f"unknown plan action {action!r}")
     subprocess.run(["gh", "issue", "comment", issue, "--repo", repo,
@@ -388,6 +462,9 @@ def main(argv=None):
     plan.add_argument("--hold-env", default="HOLD",
                       help="environment variable holding the pre-screen's "
                            "hold reason, if any")
+    plan.add_argument("--usage-env", default="THINK_USAGE",
+                      help="environment variable holding the think job's "
+                           "usage, which may name a session error")
     plan.add_argument("--out", required=True)
     act = sub.add_parser("apply")
     act.add_argument("--repo", required=True)
@@ -430,7 +507,8 @@ def main(argv=None):
     except json.JSONDecodeError:
         proposal = None
     result = make_plan(proposal, issue, labels, open_issues, args.run_url,
-                       args.think_result, os.environ.get(args.hold_env))
+                       args.think_result, os.environ.get(args.hold_env),
+                       session_error(os.environ.get(args.usage_env)))
     with open(args.out, "w") as f:
         json.dump(result, f, indent=2)
     print(f"{result['action']}: {result.get('reason', 'ok')}")

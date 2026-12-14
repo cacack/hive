@@ -45,6 +45,16 @@ comment says why and links the run.
   [pre-screen](../architecture/pre-screen.md).
 - **"the think job did not succeed"**: open the run. Authentication
   failures show their reason in the Console's authentication history.
+- **"the Claude session ended with `…`"**: Claude Code's error type for
+  the message that ended the session. `rate_limit`, `overloaded` and
+  `server_error` usually pass: wait, then retry. `authentication_failed`
+  points at the workspace's keys or federation. `invalid_request` or
+  `model_not_found` points at the configured model.
+- **"purchased credit balance is too low"** (`billing_error`): every role
+  stops at once, using no tokens. The Claude workspace needs purchased
+  credit; promotional credit doesn't cover Claude Code sessions. Add
+  credit in the Console, then retry each held issue. Seen in
+  [#111](https://github.com/cacack/hive/issues/111).
 - **Reconciler: "waiting for the Planner since …"**: the issue sat in
   `needs-triage` past `stuck-after` while the sweep kept dispatching. Look
   at the Planner runs for that issue; usually they failed before the act
@@ -75,7 +85,7 @@ pushed.
 - **"the think job did not succeed"**: open the run. The Build step's log
   shows the session's result; the egress proxy's log lists every refused
   connection.
-- **"failed before it could push or report"**: the act job broke before
+- **"failed before pushing"**: the act job broke before
   its preflight, most often because the App secrets didn't arrive (the
   caller must pass them by name; see USAGE, step 7).
 

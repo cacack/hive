@@ -46,7 +46,10 @@ only what the field asks for.
    you looked.
 10. **The plain-text floor still holds.** No @-mentions, links, HTML or
     images, even inside a code span. Describe a link instead of quoting
-    it. Refer to issues as `#123`.
+    it. Refer to issues as `#123`. Each field is one paragraph, with no
+    line breaks: the frame starts every line, and a field that breaks a
+    line is rejected. Put several points in a list field, not on separate
+    lines of one string.
 
 ## Lengths
 

@@ -186,12 +186,12 @@ def render(clean, outcome, veto, head, run_url):
 
 
 def make_plan(ruling, checks, pr_labels, issue_labels, auto_merge, head,
-              run_url, think_result="success"):
+              run_url, think_result="success", error=None):
     """The act job's decision. Pure; no I/O. The veto can only make the
-    outcome more careful: it can turn merge into held, never the reverse."""
+    outcome more careful: it can turn merge into held, never the reverse.
+    `error` is the think session's error type, if it reported one."""
     if think_result != "success":
-        return {"action": "reject",
-                "reason": f"the think job did not succeed ({think_result})"}
+        return hp.think_failure(think_result, error)
     try:
         clean = check_ruling(ruling)
     except hp.Rejected as err:
@@ -215,13 +215,27 @@ def merge_body(title):
     return (text[:1].upper() + text[1:]) or "Merge the Builder's pull request"
 
 
-def rejection_comment(reason, run_url):
-    return (f"{VERSION_MARKER} -->\n**Judge: could not rule.**\n\n"
-            f"**Action needed (maintainer).** A maintainer should look. Remove "
-            f"`{hp.HUMAN_LABEL}` to let the Judge try again, or decide the "
-            f"pull request yourself.\n\n"
+RETRY = f"remove `{hp.HUMAN_LABEL}` and run the Judge again."
+
+
+def rejection_comment(reason, run_url, session_error=None):
+    if session_error == hp.BILLING_ERROR:
+        action = hp.billing_action(RETRY)
+    else:
+        action = (f"**Action needed (maintainer).** A maintainer should look. "
+                  f"Remove `{hp.HUMAN_LABEL}` to let the Judge try again, or "
+                  f"decide the pull request yourself.")
+    return (f"{VERSION_MARKER} -->\n**Judge: could not rule.**\n\n{action}\n\n"
             f"The Judge could not rule: {reason}.\n\n"
             f"<sub>[Workflow run]({run_url})</sub>\n")
+
+
+def failed_comment(run_url, session_error=None):
+    """The act job failed before it could carry out a ruling. Written by the
+    workflow's failure step, through `post`."""
+    action = hp.failed_action(RETRY, session_error)
+    return (f"{VERSION_MARKER} -->\n**Judge: failed before carrying out a "
+            f"ruling.**\n\n{action}\n\n<sub>[Workflow run]({run_url})</sub>\n")
 
 
 def apply_plan(plan, repo, number, pr, head, run_url):
@@ -232,7 +246,8 @@ def apply_plan(plan, repo, number, pr, head, run_url):
               hp.HUMAN_LABEL)
         subprocess.run(["gh", "issue", "comment", issue, "--repo", repo,
                         "--body-file", "-"], check=True, text=True,
-                       input=rejection_comment(plan["reason"], run_url))
+                       input=rejection_comment(plan["reason"], run_url,
+                                               plan.get("session_error")))
         print("reject: done")
         return
     subprocess.run(["gh", "pr", "comment", str(pr), "--repo", repo,
@@ -317,7 +332,16 @@ def main(argv=None):
     p.add_argument("--auto-merge", action="store_true")
     p.add_argument("--run-url", required=True)
     p.add_argument("--think-result", default="success")
+    p.add_argument("--usage-env", default="THINK_USAGE",
+                   help="environment variable holding the think job's usage, "
+                   "which may name a session error")
     p.add_argument("--out", required=True)
+    o = sub.add_parser("post", help="print a post the workflow writes itself")
+    o.add_argument("--kind", required=True, choices=("failed",))
+    o.add_argument("--run-url", required=True)
+    o.add_argument("--think-result", default=None,
+                   help="a session error is named only if this isn't success")
+    o.add_argument("--usage-env", default="THINK_USAGE")
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
     a.add_argument("--issue", type=int, required=True)
@@ -328,6 +352,12 @@ def main(argv=None):
     a.add_argument("--think-result", default=None)
     a.add_argument("--usage-env", default="THINK_USAGE")
     args = parser.parse_args(argv)
+
+    if args.command == "post":
+        sys.stdout.write(failed_comment(
+            args.run_url, hp.post_session_error(
+                args.think_result, os.environ.get(args.usage_env))))
+        return 0
 
     if args.command == "gate":
         issue = hb.fetch_issue(args.repo, args.issue)
@@ -381,7 +411,8 @@ def main(argv=None):
             result = make_plan(ruling, fetch_checks(args.repo, pr["number"]),
                                [l["name"] for l in pr.get("labels", [])],
                                hp.label_names(issue), args.auto_merge,
-                               args.head, args.run_url, args.think_result)
+                               args.head, args.run_url, args.think_result,
+                               hp.session_error(os.environ.get(args.usage_env)))
             if result["action"] == "merge":
                 result["merge_body"] = merge_body(pr["title"])
         with open(args.out, "w") as f:

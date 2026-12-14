@@ -197,8 +197,6 @@ def check_review(review):
     findings.sort(key=lambda f: SEVERITIES.index(f["severity"]))
     question = hp.check_text("question", review["question"],
                              MAX_LEN["question"])
-    if "\n" in question or "\r" in question:
-        raise hp.Rejected("question has a line break")
     return {"verdict": review["verdict"],
             "summary": hp.check_text("summary", review["summary"],
                                      MAX_LEN["summary"]),
@@ -263,15 +261,15 @@ def render_review(clean, verdict, matches, run_url, human_pr=False):
 
 
 def make_plan(review, pr_files, human_merge, run_url, think_result="success",
-              human_pr=False):
+              human_pr=False, error=None):
     """The act job's decision: review or reject. Pure; no I/O. The path rule
     applies whatever the review says. On a human pull request the review is
     always a comment and never asks for a rework, so the plan also carries
-    the verdict: what the Inspector concluded."""
+    the verdict: what the Inspector concluded. `error` is the think
+    session's error type, if it reported one."""
     matches = human_merge_matches(pr_files, human_merge)
     if think_result != "success":
-        return {"action": "reject", "matches": matches,
-                "reason": f"the think job did not succeed ({think_result})"}
+        return {**hp.think_failure(think_result, error), "matches": matches}
     try:
         clean = check_review(review)
     except hp.Rejected as err:
@@ -286,18 +284,36 @@ def make_plan(review, pr_files, human_merge, run_url, think_result="success",
     return plan
 
 
-def rejection_comment(reason, run_url, human_pr=False):
+def retry_step(human_pr):
+    """How to retry the Inspector, as the end of a sentence."""
+    if human_pr:
+        return "run the Inspector again."
+    return f"remove `{hp.HUMAN_LABEL}` and run the Inspector again."
+
+
+def rejection_comment(reason, run_url, human_pr=False, session_error=None):
     if human_pr:
         advice = ("Dispatch the Inspector again to retry, or review the pull "
                   "request yourself.")
     else:
         advice = (f"Remove `{hp.HUMAN_LABEL}` to let it try again on the "
                   f"next push, or review the pull request yourself.")
-    return (f"{MARKER}\n**Inspector: could not review.**\n\n"
-            f"**Action needed (maintainer).** A maintainer should look. "
-            f"{advice}\n\n"
+    if session_error == hp.BILLING_ERROR:
+        action = hp.billing_action(retry_step(human_pr))
+    else:
+        action = (f"**Action needed (maintainer).** A maintainer should look. "
+                  f"{advice}")
+    return (f"{MARKER}\n**Inspector: could not review.**\n\n{action}\n\n"
             f"The Inspector could not review: {reason}.\n\n"
             f"<sub>[Workflow run]({run_url})</sub>\n")
+
+
+def failed_comment(run_url, human_pr=False, session_error=None):
+    """The act job failed before it could post a review. Written by the
+    workflow's failure step, through `post`."""
+    action = hp.failed_action(retry_step(human_pr), session_error)
+    return (f"{MARKER}\n**Inspector: failed before posting a review.**\n\n"
+            f"{action}\n\n<sub>[Workflow run]({run_url})</sub>\n")
 
 
 def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
@@ -312,14 +328,18 @@ def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
             subprocess.run(["gh", "pr", "comment", str(pr), "--repo", repo,
                             "--body-file", "-"], check=True, text=True,
                            input=rejection_comment(plan["reason"], run_url,
-                                                   human_pr=True))
+                                                   human_pr=True,
+                                                   session_error=plan.get(
+                                                       "session_error")))
             print("reject: done")
             return
         hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
               hp.HUMAN_LABEL)
         subprocess.run(["gh", "issue", "comment", str(number), "--repo", repo,
                         "--body-file", "-"], check=True, text=True,
-                       input=rejection_comment(plan["reason"], run_url))
+                       input=rejection_comment(plan["reason"], run_url,
+                                               session_error=plan.get(
+                                                   "session_error")))
         print("reject: done")
         return
     # The plan file is not what keeps a human pull request comment-only.
@@ -401,7 +421,18 @@ def main(argv=None):
     p.add_argument("--human-merge", default="")
     p.add_argument("--run-url", required=True)
     p.add_argument("--think-result", default="success")
+    p.add_argument("--usage-env", default="THINK_USAGE",
+                   help="environment variable holding the think job's usage, "
+                   "which may name a session error")
     p.add_argument("--out", required=True)
+    o = sub.add_parser("post", help="print a post the workflow writes itself")
+    o.add_argument("--kind", required=True, choices=("failed",))
+    o.add_argument("--human-pr", action="store_true",
+                   help="the run was on a pull request with no issue")
+    o.add_argument("--run-url", required=True)
+    o.add_argument("--think-result", default=None,
+                   help="a session error is named only if this isn't success")
+    o.add_argument("--usage-env", default="THINK_USAGE")
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
     # --pr is the pull request to post on in both modes, so it cannot select
@@ -417,6 +448,12 @@ def main(argv=None):
     a.add_argument("--think-result", default=None)
     a.add_argument("--usage-env", default="THINK_USAGE")
     args = parser.parse_args(argv)
+    if args.command == "post":
+        sys.stdout.write(failed_comment(
+            args.run_url, args.human_pr,
+            hp.post_session_error(args.think_result,
+                                  os.environ.get(args.usage_env))))
+        return 0
     if args.command == "apply":
         if (args.issue is None) != args.human_pr:
             a.error("give exactly one of --issue N and --human-pr")
@@ -489,7 +526,9 @@ def main(argv=None):
         except (FileNotFoundError, json.JSONDecodeError):
             review = None
         result = make_plan(review, files, hb.read_list(args.human_merge),
-                           args.run_url, args.think_result, human_pr=human_pr)
+                           args.run_url, args.think_result, human_pr=human_pr,
+                           error=hp.session_error(
+                               os.environ.get(args.usage_env)))
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
         print(f"{result['action']}: {result.get('event', result.get('reason'))}"

@@ -21,6 +21,19 @@ Builder and the Inspector.
 Frame-written HTML (the footer's `<sub>`, a details block) always sits on
 a line of its own, so the per-line plain-text checks see what renders.
 
+**Model text never starts a line.** Every model-written field renders
+inline after a fixed label, or as one list item, so none holds more than
+one paragraph. `check_text` rejects a line break in any of them (anything
+Python's `str.splitlines` splits on, such as `\n`, `\r`, U+2028 and
+U+2029). A field with several points is a list in the schema, never line
+breaks inside one string. Without this, a value could begin a second line
+with frame text such as `**Action needed (maintainer).**`.
+
+**Every post comes from a script.** A role workflow never writes post text
+itself. Posts the workflow sends (the round cap, a failed run) come from
+the role script's `post` command, so each has a render function, a
+snapshot and a row below.
+
 ## Judge posts
 
 The Judge has no details section. Its summary is the ruling's `reasons`,
@@ -36,6 +49,7 @@ needed line names who must act: `**Action needed (maintainer).**` or
 | Ruling: rework | Judge: rework needed. | Action needed (Builder): address the directions below. It adds the `question` if there is one. |
 | Ruling: a person decides | Judge: a person decides. | Action needed (maintainer): decide. It carries the Judge's `question`. |
 | Rejection (the ruling failed validation) | Judge: could not rule. | Action needed (maintainer): look; remove `needs-human` to retry, or decide the pull request. The reason follows as the summary. |
+| Failed run (the act job failed) | Judge: failed before carrying out a ruling. | Action needed (maintainer): look at the run, then remove `needs-human` and run the Judge again. |
 
 ## Builder posts
 
@@ -49,9 +63,11 @@ a dry run) and the run link. Its `question` field renders as
 | Post | Headline | Action needed |
 | --- | --- | --- |
 | Pull request | Builder: opened this pull request for #N. | None, because the Inspector reviews next on its own. Action needed (maintainer) only when the Builder asks a `question`. |
+| Dry run (the run's preview only) | Builder: dry run; would open a pull request for #N. | As for a pull request. |
 | Rework | Builder: rework round N of 2 pushed. | None. Action needed (maintainer) only when there is a `question`. |
 | Rejection | Builder: stopped before pushing. | Action needed (maintainer): the reason, then how to retry. |
 | Round cap | Builder: won't start another rework. | Action needed (maintainer): decide what happens next. |
+| Failed run (the act job failed) | Builder: failed before pushing. | Action needed (maintainer): look at the run, then remove `needs-human` and add `ready` (or `rework`). The summary says nothing was pushed. |
 
 ## Inspector posts
 
@@ -71,12 +87,33 @@ the maintainer, empty when there is none. It shows as `**Action needed
 | Review: comment only | Inspector: comments. | None, unless the Inspector asks a `question`. |
 | Review of a person's pull request | Inspector: would approve, would request changes, or comments. Advice only: the post is a comment. | Action needed (author): consider the findings, only when there are any. |
 | Rejection (the review failed validation) | Inspector: could not review. | Action needed (maintainer): look, then retry. On a Builder pull request, remove `needs-human`. On a person's, dispatch the Inspector again. The reason follows as the summary. |
+| Failed run (the act job failed) | Inspector: failed before posting a review. | Action needed (maintainer): look at the run, then run the Inspector again (after removing `needs-human`, on a Builder pull request). |
+
+## When a session fails
+
+A role whose Claude session fails gets a rejection or failed-run post as
+above. The workflow reads Claude Code's error type, such as `rate_limit`,
+from the session's last top-level message: the one that ended it, not an
+error the session recovered from or a subagent's. It never reads message
+text, and the script keeps the type only if it is a bare identifier. A
+post names it only when the think job did not succeed, so a failure in the
+act job is never blamed on the session: "the think job did not succeed
+(failure): the Claude session ended with `rate_limit`". A `billing_error`
+replaces the Action needed line instead, because the fix is outside the
+hive:
+
+> **Action needed (maintainer).** The Claude workspace's purchased credit
+> balance is too low. Promotional credit doesn't cover Claude Code. Add
+> credit, then retry: (the role's retry step).
+
+See the [runbook](../operations/runbook.md) for the same case.
 
 ## Other roles
 
 To do, tracked in [#103](https://github.com/cacack/hive/issues/103):
 
-- Planner posts: to do.
+- Planner posts: to do. The line-break rule and the session-error wording
+  above already apply to them.
 
 ## Gallery
 

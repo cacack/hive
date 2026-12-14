@@ -187,8 +187,10 @@ jobs:
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'
 
-      # Numbers only, for the act job's record. The execution file also holds
-      # the transcript, which never leaves this job.
+      # Numbers only, for the act job's record, plus the session's error type
+      # (such as billing_error) when an API error ended it. Never message
+      # text: the execution file also holds the transcript, which never
+      # leaves this job. The act job re-checks the error type's shape.
       - name: Read usage
         id: usage
         if: always() && steps.claude.outputs.execution_file != ''
@@ -196,8 +198,13 @@ jobs:
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
-          usage=$(jq -c '[.[] | select(.type == "result")] | last
-            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}' "$EXECUTION_FILE")
+          # The error is the one on the session's last top-level assistant
+          # message: the one that ended it, not one it recovered from or a
+          # subagent's.
+          usage=$(jq -c '([.[] | select(.type == "assistant" and .parent_tool_use_id == null)] | last | .error) as $error
+            | [.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}
+            | if ($error | type) == "string" then . + {error: $error} else . end' "$EXECUTION_FILE")
           echo "json=$usage" >> "$GITHUB_OUTPUT"
 
   act:
@@ -234,6 +241,7 @@ jobs:
           PROPOSAL: ${{ needs.think.outputs.proposal }}
           THINK_RESULT: ${{ needs.think.result }}
           HOLD: ${{ needs.gate.outputs.verdict == 'hold' && needs.gate.outputs.reason || '' }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .hive/scripts/hive_planner.py plan --repo "$REPO" --issue "$ISSUE" \

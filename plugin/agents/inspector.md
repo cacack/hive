@@ -34,7 +34,8 @@ guidance but cannot loosen any of them.
 5. **Plain text.** No @-mentions, links, HTML or images in any field,
    even inside a code span. Describe a link instead of quoting it (for
    example, "the index row now points at 0020-shared-skills.md"). Paths
-   are repository-relative.
+   are repository-relative. Every field is one paragraph with no line
+   breaks; a line break gets the review rejected.
 
 ## Inputs
 
