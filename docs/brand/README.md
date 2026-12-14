@@ -1,6 +1,6 @@
 # Brand marks
 
-One mark for hive and one for each identity that posts on GitHub. Every
+One mark for hive and one for each role and App, built or planned. Every
 mark is the same hexagonal cell with one change inside it, so a role is
 recognizable on its own and as part of the hive.
 
@@ -12,6 +12,11 @@ recognizable on its own and as part of the hive.
 | <img src="inspector.svg" width="40" alt=""> | [inspector.svg](inspector.svg) | `hive-inspector` | A lens: it looks and touches nothing |
 | <img src="judge.svg" width="40" alt=""> | [judge.svg](judge.svg) | `hive-judge` | A beam on a fulcrum: it weighs |
 | <img src="steward.svg" width="40" alt=""> | [steward.svg](steward.svg) | `hive-steward` | A sealed cell, holed like a tag |
+| <img src="product-owner.svg" width="40" alt=""> | [product-owner.svg](product-owner.svg) | Product owner (planned) | Two chevrons up: it ranks what is next |
+| <img src="sentinel.svg" width="40" alt=""> | [sentinel.svg](sentinel.svg) | Sentinel (planned) | A bar across the entrance |
+| <img src="explorer.svg" width="40" alt=""> | [explorer.svg](explorer.svg) | Explorer (planned) | A heading: the scout reports a direction |
+| <img src="oracle.svg" width="40" alt=""> | [oracle.svg](oracle.svg) | Oracle (planned) | A plumb line: it tests against the goals |
+| <img src="chronicler.svg" width="40" alt=""> | [chronicler.svg](chronicler.svg) | Chronicler (planned) | A bookmark in the run records |
 
 ## Color
 
@@ -23,19 +28,24 @@ recognizable on its own and as part of the hive.
 | Builder | `#f4845a` | Builder |
 | Inspector | `#5fa4f5` | Inspector |
 | Judge | `#f075a0` | Judge |
+| Product owner | `#a58cf5` | Product owner |
+| Sentinel | `#dd7fd6` | Sentinel |
+| Explorer | `#bcd142` | Explorer |
+| Wax | `#e3dfd3` | Oracle and Chronicler |
 
 - **Caste sets the ground.** An acting role is ink linework on its color.
   A deciding role is its color on ink. The steward runs no AI and takes
   the acting form in honey.
 - **No role is green or red,** so a color never reads as pass or fail.
+- **The Oracle and the Chronicler share wax,** a neutral. Both only
+  consult what is already written.
 
 ## Construction
 
 - A 240-unit square canvas, filled edge to edge. GitHub rounds the corners.
 - The cell is a pointy-top hexagon of radius 84 at the center.
 - One stroke weight of 16 units, with square ends and sharp corners.
-- Every edge is horizontal, vertical, or at 30° to the horizontal. No
-  curves, gradients or shadows.
+- Every edge lies at a multiple of 30°. No curves, gradients or shadows.
 - Two colors per mark: the ground and the linework.
 - One change inside the cell per role.
 
