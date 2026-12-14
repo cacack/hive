@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
+import os
 import pathlib
+import re
 import sys
 import unittest
 
@@ -67,7 +69,7 @@ class Veto(unittest.TestCase):
     def test_merge_when_everything_holds(self):
         result = plan(ruling())
         self.assertEqual(result["action"], "merge")
-        self.assertIn("Judge App merges it", result["body"])
+        self.assertIn("Judge: merged.", result["body"])
 
     def test_held_by_each_condition(self):
         cases = {
@@ -82,7 +84,7 @@ class Veto(unittest.TestCase):
             with self.subTest(why=why):
                 result = plan(ruling(), **kwargs)
                 self.assertEqual(result["action"], "held")
-                self.assertIn("Held for a person", result["body"])
+                self.assertIn("merge held for a person", result["body"])
 
     def test_veto_never_upgrades_a_ruling(self):
         self.assertEqual(plan(ruling("human"))["action"], "human")
@@ -122,6 +124,67 @@ class MergeBody(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(hj.merge_body(title), want)
 
+
+
+SNAPSHOTS = pathlib.Path(__file__).resolve().parent / "snapshots"
+VETO = ["CI is not green (CI Success)"]
+
+
+def judge_posts():
+    """One fixture per Judge post type, rendered by the real functions."""
+    def r(kind, outcome, veto=(), **o):
+        return hj.render(hj.check_ruling(ruling(kind, **o)), outcome,
+                         list(veto), HEAD, RUN_URL)
+    posts = {
+        "judge-merged": r("merge", "merge"),
+        "judge-merge-held": r("merge", "held", VETO),
+        "judge-rework": r("rework", "rework"),
+        "judge-human": r("human", "human"),
+        "judge-rejection": hj.rejection_comment(
+            "the ruling has missing or unexpected fields", RUN_URL),
+    }
+    # The version changes every release; keep it out of the snapshots.
+    return {k: v.replace(f"v{hj.hp.VERSION}", "vVERSION")
+            for k, v in posts.items()}
+
+
+class Snapshots(unittest.TestCase):
+    """Each post type's rendered text is compared with tests/snapshots/NAME.md.
+
+    A change to a post's shape fails here and shows as a text diff. To
+    regenerate after an intended change, run:
+
+        UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_hive_judge.py
+
+    then review the diff of tests/snapshots/ before committing."""
+
+    def test_posts_match_their_snapshots(self):
+        for name, text in judge_posts().items():
+            path = SNAPSHOTS / f"{name}.md"
+            with self.subTest(post=name):
+                if os.environ.get("UPDATE_SNAPSHOTS"):
+                    SNAPSHOTS.mkdir(exist_ok=True)
+                    path.write_text(text)
+                self.assertEqual(path.read_text(), text)
+
+    def test_frame_html_never_shares_a_line_with_model_text(self):
+        model = ["Criteria met; findings minor.", "Guard the handler.",
+                 "Expose raw logs in read-only mode?"]
+        for name, text in judge_posts().items():
+            for line in text.splitlines():
+                if re.search(r"<(?!!--)", line):
+                    with self.subTest(post=name, line=line):
+                        self.assertFalse(any(m in line for m in model))
+                        self.assertTrue(line.startswith("<sub>"))
+
+    def test_a_question_on_a_merged_ruling_is_kept(self):
+        text = hj.render(hj.check_ruling(ruling("merge", question="Follow up?")),
+                         "merge", [], HEAD, RUN_URL)
+        self.assertIn("Follow up?", text)
+
+    def test_merged_is_the_only_post_without_an_action_section(self):
+        for name, text in judge_posts().items():
+            self.assertEqual("Action needed" in text, name != "judge-merged")
 
 if __name__ == "__main__":
     unittest.main()
