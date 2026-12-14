@@ -221,6 +221,8 @@ jobs:
       # with none, the line is empty. The list holds for the whole job, while
       # the runner holds the Claude token: after setup, run nothing from the
       # repository on the runner itself, only in the session container.
+      # Docker Hub redirects layer downloads to CloudFront or, from some
+      # runners, to its own S3 bucket; both are listed.
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -248,6 +250,7 @@ jobs:
             registry-1.docker.io:443
             auth.docker.io:443
             production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             archive.ubuntu.com:80
             security.ubuntu.com:80
             ${{ needs.gate.outputs.setup-hosts }}
