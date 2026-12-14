@@ -21,7 +21,7 @@ permissions: {}
 jobs:
   builder:
     if: github.event_name == 'workflow_dispatch' || contains(fromJSON('["ready","rework"]'), github.event.label.name)
-    uses: cacack/hive/.github/workflows/builder.yml@337d17632182fba42ee6af08bd54d51bc6aec4c1 # v0.5.5
+    uses: cacack/hive/.github/workflows/builder.yml@970625c3f16cf39bbba7daadd6344336e1462064 # v0.5.6
     permissions:
       contents: read
       issues: write
