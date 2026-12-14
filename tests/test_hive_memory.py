@@ -95,6 +95,16 @@ class Restore(unittest.TestCase):
                              ([], [("docs/CLAUDE.md", reason), ("src/AGENTS.md", reason)]))
             self.assertEqual(files(outside), [])
 
+    def test_a_blob_that_cannot_be_read_is_refused_and_the_rest_still_restored(self):
+        def read(sha):
+            if sha == "a/CLAUDE.md":
+                raise OSError("network")
+            return b"x"
+        with tempfile.TemporaryDirectory() as tmp:
+            restored, refused = hm.restore(tmp, [blob("a/CLAUDE.md"), blob("b/CLAUDE.md")], read)
+            self.assertEqual(restored, ["b/CLAUDE.md"])
+            self.assertEqual(refused, [("a/CLAUDE.md", "could not be read: OSError")])
+
     def test_refuses_a_copy_that_imports_other_files(self):
         texts = {"CLAUDE.md": b"See @docs/conventions.md for style.",
                  "AGENTS.md": b"@AGENTS-extra.md",

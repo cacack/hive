@@ -112,7 +112,11 @@ def restore(root, entries, read_blob):
     for entry in sorted(entries, key=lambda e: e["path"]):
         if not wanted(entry):
             continue
-        data = read_blob(entry["sha"])
+        try:
+            data = read_blob(entry["sha"])
+        except Exception as err:  # the rest can still be restored and logged
+            refused.append((entry["path"], f"could not be read: {type(err).__name__}"))
+            continue
         if imports(data):
             refused.append((entry["path"], "imports other files"))
         elif write_inside(root, entry["path"], data):
