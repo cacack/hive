@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.11](https://github.com/cacack/hive/compare/v0.5.10...v0.5.11) (2026-12-14)
+
+
+### Bug Fixes
+
+* don't restore a memory file that imports other files ([e213ba1](https://github.com/cacack/hive/commit/e213ba1a7072fa956575de7ede1fafac0e1edfe3))
+* give the reviewers the default branch's memory files, not the head's ([8165c91](https://github.com/cacack/hive/commit/8165c9164ab24d6921c432d92cba76821cf00cc2))
+* keep planted and guidance files out of the reviewers' dependency source ([14701ee](https://github.com/cacack/hive/commit/14701ee4838d4534cf7fee28ab9eff7d5337babd))
+* log every restored memory file when one can't be read ([fd7bcc4](https://github.com/cacack/hive/commit/fd7bcc4409149c84fc3397c87f9182ec0fe7a384))
+
+
+### Documentation
+
+* add decision record 0022 on reviewers reading dependency source ([757c1b5](https://github.com/cacack/hive/commit/757c1b5d00f1bee628be586b143907b9bc79f821))
+* add the beekeeper's loop and a skill that runs it ([5193805](https://github.com/cacack/hive/commit/5193805230d5e8495c16c651747d546e778f0452))
+* have the beekeeper skill brief each decision in the session ([cc90189](https://github.com/cacack/hive/commit/cc90189c597b05759f10ed351b90ee728e4eecce))
+* route "what's next" to the beekeeper skill in this repository ([4f57459](https://github.com/cacack/hive/commit/4f57459a19a66abef1ae7a7ac7ff9ce50cefcce9))
+* say what each unexpected policy line means ([2f6485c](https://github.com/cacack/hive/commit/2f6485c75b872dcb1effb7a69369c81484acd2f3))
+
 ## [0.5.10](https://github.com/cacack/hive/compare/v0.5.9...v0.5.10) (2026-12-14)
 
 
