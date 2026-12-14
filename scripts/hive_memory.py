@@ -12,7 +12,8 @@ Inspector and the Judge run this before the model starts, in every mode:
      hive's own checkout under `.hive/`;
   2. write back the copies on the default branch, so the repository's
      guidance still reaches the reviewer. The pull request's changes to
-     them stay visible in the diff file.
+     them stay visible in the diff file. A copy with an `@path` import is
+     not written back: what it imports would be the head's version.
 
 Removal is the control and always runs. Restoring is best effort: if the
 default branch can't be read, the review goes on without those files.
@@ -23,6 +24,7 @@ import argparse
 import base64
 import os
 import pathlib
+import re
 import shutil
 import sys
 
@@ -33,6 +35,11 @@ NAMES = ("claude.md", "claude.local.md", "agents.md")
 HIVE = ".hive"  # hive's own checkout, trusted
 NOT_RESTORED = (".hive", ".hive-context")  # written by hive, not the repository
 BLOB_MODES = ("100644", "100755")
+# Claude Code expands `@path` in these files, reading the imported file
+# from the checkout, which is the head. Broader than Claude Code's own
+# parser (it skips code spans and blocks); a false match only costs the
+# copy, never lets one through.
+IMPORT = re.compile(r"(?:^|\s)@\S")
 
 
 def is_memory(name):
@@ -94,17 +101,24 @@ def write_inside(root, rel, data):
     return True
 
 
+def imports(data):
+    return bool(IMPORT.search(data.decode("utf-8", errors="replace")))
+
+
 def restore(root, entries, read_blob):
     """Write each memory file in a default-branch tree into root.
-    Returns (restored, refused) paths."""
+    Returns restored paths and (path, reason) for each one refused."""
     restored, refused = [], []
     for entry in sorted(entries, key=lambda e: e["path"]):
         if not wanted(entry):
             continue
-        if write_inside(root, entry["path"], read_blob(entry["sha"])):
+        data = read_blob(entry["sha"])
+        if imports(data):
+            refused.append((entry["path"], "imports other files"))
+        elif write_inside(root, entry["path"], data):
             restored.append(entry["path"])
         else:
-            refused.append(entry["path"])
+            refused.append((entry["path"], "not a plain path in the checkout"))
     return restored, refused
 
 
@@ -143,8 +157,8 @@ def main(argv=None):
               "some memory files may not be restored.")
     for path in restored:
         print(f"restored: {shown(path)} from {branch} at {commit}")
-    for path in refused:
-        print(f"refused: {shown(path)} (not a plain path in the checkout)")
+    for path, reason in refused:
+        print(f"refused: {shown(path)} ({reason})")
     return 0
 
 

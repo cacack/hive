@@ -90,8 +90,24 @@ class Restore(unittest.TestCase):
             plant(tmp, ["src"])  # a file where the default branch has a folder
             restored, refused = hm.restore(
                 tmp, [blob("docs/CLAUDE.md"), blob("src/AGENTS.md")], lambda sha: b"x")
-            self.assertEqual((restored, refused), ([], ["docs/CLAUDE.md", "src/AGENTS.md"]))
+            reason = "not a plain path in the checkout"
+            self.assertEqual((restored, refused),
+                             ([], [("docs/CLAUDE.md", reason), ("src/AGENTS.md", reason)]))
             self.assertEqual(files(outside), [])
+
+    def test_refuses_a_copy_that_imports_other_files(self):
+        texts = {"CLAUDE.md": b"See @docs/conventions.md for style.",
+                 "AGENTS.md": b"@AGENTS-extra.md",
+                 "a/CLAUDE.local.md": b"Rules:\n\t@~/x.md\n",
+                 "b/CLAUDE.md": b"Mail me at someone@example.com.\n",
+                 "c/CLAUDE.md": b"Plain guidance, no imports.\n"}
+        entries = [blob(path) for path in texts]
+        with tempfile.TemporaryDirectory() as tmp:
+            restored, refused = hm.restore(tmp, entries, lambda sha: texts[sha])
+            self.assertEqual(restored, ["b/CLAUDE.md", "c/CLAUDE.md"])
+            self.assertEqual(refused, [(p, "imports other files") for p in
+                                       ("AGENTS.md", "CLAUDE.md", "a/CLAUDE.local.md")])
+            self.assertEqual(files(tmp), ["b/CLAUDE.md", "c/CLAUDE.md"])
 
 
 class Main(unittest.TestCase):
@@ -120,6 +136,13 @@ class Main(unittest.TestCase):
                                   "restored: AGENTS.md from main at abc123\n")
             self.assertEqual(files(tmp), ["AGENTS.md"])
             self.assertEqual(pathlib.Path(tmp, "AGENTS.md").read_text(), "main")
+
+    def test_logs_a_refused_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(hm, "gh_blob", lambda repo: lambda sha: b"@x.md"):
+                out = self.run_main(tmp, {"tree": [blob("CLAUDE.md")], "truncated": False})
+            self.assertEqual(out, "refused: CLAUDE.md (imports other files)\n")
+            self.assertEqual(files(tmp), [])
 
     def test_still_removes_when_the_default_branch_cannot_be_read(self):
         with tempfile.TemporaryDirectory() as tmp:
