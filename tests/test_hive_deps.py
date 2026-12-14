@@ -3,6 +3,7 @@
 import hashlib
 import io
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -80,6 +81,76 @@ class Fetch(unittest.TestCase):
     def test_refuses_a_path_escape(self):
         manifest, _ = self.run_fetch(wheel_bytes({"../../escape.py": ""}))
         self.assertIn("unsafe path", manifest["failed"][0])
+
+
+class ReviewerWorkflows(unittest.TestCase):
+    """The Inspector's and Judge's steps around .hive-context/deps (#130)."""
+
+    ROOT = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    CLEANUP = "Remove guidance files from dependency source"
+
+    @staticmethod
+    def step(text, name):
+        """The step's `if:` and its run script, dedented."""
+        lines = text.splitlines()
+        start = lines.index(f"      - name: {name}")
+        cond, script, in_run = "", [], False
+        for line in lines[start + 1:]:
+            if in_run:
+                if line.strip() and not line.startswith(" " * 10):
+                    break
+                script.append(line[10:])
+            elif line.startswith("      - "):
+                break
+            elif line.startswith("        if: "):
+                cond = line[len("        if: "):]
+            elif line == "        run: |":
+                in_run = True
+        return cond, "\n".join(script)
+
+    def roles(self):
+        for role in ("inspector", "judge"):
+            yield role, (self.ROOT / f"{role}.yml").read_text()
+
+    def test_context_folder_is_emptied_before_hive_writes_to_it(self):
+        for role, text in self.roles():
+            with self.subTest(role=role):
+                _, script = self.step(text, "Build context")
+                uses = [line for line in script.splitlines()
+                        if ".hive-context" in line and not line.startswith("#")]
+                self.assertEqual(uses[:2],
+                                 ["rm -rf .hive-context", "mkdir -p .hive-context"])
+
+    def test_cleanup_runs_even_when_the_fetch_failed(self):
+        for role, text in self.roles():
+            with self.subTest(role=role):
+                cond, _ = self.step(text, self.CLEANUP)
+                self.assertTrue(cond.startswith("always() && "))
+                _, fetch = self.step(text, "Fetch dependency source")
+                self.assertNotIn("find ", fetch)
+
+    def test_cleanup_removes_every_name_claude_code_loads(self):
+        planted = ["pkg/CLAUDE.md", "pkg/sub/claude.local.md", "pkg/Agents.md",
+                   "pkg/.MCP.json", "pkg/.claude/settings.json",
+                   "pkg/sub/.claude/CLAUDE.md"]
+        kept = ["pkg/mod.py", "pkg/sub/README.md"]
+        for role, text in self.roles():
+            with self.subTest(role=role), tempfile.TemporaryDirectory() as tmp:
+                deps = pathlib.Path(tmp, ".hive-context", "deps")
+                for rel in planted + kept:
+                    (deps / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (deps / rel).write_text("x")
+                _, script = self.step(text, self.CLEANUP)
+                subprocess.run(["bash", "-e", "-c", script], cwd=tmp, check=True)
+                left = sorted(str(f.relative_to(deps)) for f in deps.rglob("*")
+                              if f.is_file())
+                self.assertEqual(left, sorted(kept))
+
+    def test_cleanup_passes_when_nothing_was_fetched(self):
+        for role, text in self.roles():
+            with self.subTest(role=role), tempfile.TemporaryDirectory() as tmp:
+                _, script = self.step(text, self.CLEANUP)
+                subprocess.run(["bash", "-e", "-c", script], cwd=tmp, check=True)
 
 
 if __name__ == "__main__":
