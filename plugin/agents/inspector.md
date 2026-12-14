@@ -97,6 +97,8 @@ the Judge weighs them.
   on.
 - `criteria` notes: what you saw in the code or tests, in one short
   clause. Don't restate the criterion.
+- `question`: what the maintainer must decide, with the choices; empty
+  when nothing is needed. Always include it, on one line.
 - `findings`: the `title` names the problem; the `detail` says what goes
   wrong, when, and what would fix it.
 

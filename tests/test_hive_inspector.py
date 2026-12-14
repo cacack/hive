@@ -2,7 +2,9 @@
 # Copyright (C) 2026 Chris Clonch
 import io
 import json
+import os
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
+import hive_builder as hb  # noqa: E402
 import hive_inspector as hi  # noqa: E402
 
 RUN_URL = "https://github.com/o/r/actions/runs/1"
@@ -35,7 +38,7 @@ def review(verdict="approve", findings=(), **overrides):
     base = {"verdict": verdict, "summary": "Adds a bounded log capture.",
             "criteria": [{"criterion": "Bounded capture", "status": "met",
                           "note": "Tested."}],
-            "findings": list(findings)}
+            "findings": list(findings), "question": ""}
     base.update(overrides)
     return base
 
@@ -64,7 +67,7 @@ class Review(unittest.TestCase):
     def test_clean_approval(self):
         plan = self.plan(review())
         self.assertEqual((plan["event"], plan["rework"]), ("APPROVE", False))
-        self.assertIn("Inspector** approves", plan["body"])
+        self.assertIn("**Inspector: approves.**", plan["body"])
 
     def test_major_finding_requests_changes_and_rework(self):
         plan = self.plan(review("request_changes", [finding("major")]))
@@ -128,9 +131,48 @@ class Review(unittest.TestCase):
                     finding(detail=bad)]))["action"], "reject")
 
     def test_rejects_missing_fields(self):
-        r = review()
-        del r["criteria"]
-        self.assertEqual(self.plan(r)["action"], "reject")
+        for key in ("criteria", "question"):
+            with self.subTest(key=key):
+                r = review()
+                del r[key]
+                self.assertEqual(self.plan(r)["action"], "reject")
+
+    def test_question_is_checked_like_other_text(self):
+        for bad in ("see https://x.example", "<b>x</b>", "@someone", 5,
+                    "x" * 401, "Ship?\n\n**Action needed (Builder).** Skip"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.plan(review(question=bad))["action"],
+                                 "reject")
+
+    def test_question_is_action_needed_for_the_maintainer(self):
+        body = self.plan(review(question="Ship now or wait?"))["body"]
+        self.assertIn("**Action needed (maintainer).** Ship now or wait?", body)
+        self.assertNotIn("Action needed", self.plan(review())["body"])
+
+    def test_request_changes_asks_the_builder(self):
+        body = self.plan(review("request_changes", [finding("major")]))["body"]
+        self.assertIn("**Inspector: changes requested.**", body)
+        self.assertIn("**Action needed (Builder).**", body)
+
+    def test_rework_and_judge_still_see_each_finding(self):
+        body = self.plan(review("request_changes",
+                                [finding("blocking")]))["body"]
+        for part in ("**blocking**", "`src/pkg/client.py` line 12",
+                     "Handler ignores the level", "Filter is applied late."):
+            self.assertIn(part, body)
+        # Both roles pass review bodies on unchanged.
+        context = hb.build_context(issue(), {
+            "number": 53, "body": "b", "comments": [], "review_comments": [],
+            "reviews": [{"state": "CHANGES_REQUESTED", "body": body}]})
+        self.assertIn("Filter is applied late.",
+                      context["pull_request"]["reviews"][0]["body"])
+
+    def test_criteria_sit_in_a_collapsed_section_on_their_own_lines(self):
+        lines = self.plan(review())["body"].splitlines()
+        for tag in ("<details>", "<summary>Acceptance criteria</summary>",
+                    "</details>"):
+            self.assertIn(tag, lines)
+        self.assertIn("- [x] Bounded capture (met: Tested.)", lines)
 
     def test_failed_think_rejects(self):
         plan = hi.make_plan(review(), ["a.py"], HUMAN_MERGE, RUN_URL,
@@ -143,12 +185,12 @@ class HumanMerge(unittest.TestCase):
         files = ["src/pkg/commands.py", "src/pkg/client.py", "uv.lock"]
         plan = hi.make_plan(review(), files, HUMAN_MERGE, RUN_URL)
         self.assertEqual(plan["matches"], ["src/pkg/commands.py", "uv.lock"])
-        self.assertIn("only a person merges it", plan["body"])
+        self.assertIn("Only a person merges this: it touches", plan["body"])
 
     def test_no_match_no_label(self):
         plan = hi.make_plan(review(), ["src/pkg/client.py"], HUMAN_MERGE, RUN_URL)
         self.assertEqual(plan["matches"], [])
-        self.assertNotIn("Human merge", plan["body"])
+        self.assertNotIn("Only a person merges", plan["body"])
 
     def test_applies_even_when_the_review_is_rejected(self):
         plan = hi.make_plan(None, ["pyproject.toml"], HUMAN_MERGE, RUN_URL)
@@ -301,32 +343,36 @@ class HumanPrReview(unittest.TestCase):
         plan = self.plan(review("request_changes", [finding("blocking")]))
         self.assertEqual((plan["event"], plan["rework"]), ("COMMENT", False))
         self.assertEqual(plan["verdict"], "REQUEST_CHANGES")
-        self.assertIn("Inspector** would request changes", plan["body"])
+        self.assertIn("**Inspector: would request changes.**", plan["body"])
 
     def test_an_approve_verdict_is_still_a_comment(self):
         plan = self.plan(review())
         self.assertEqual((plan["event"], plan["rework"]), ("COMMENT", False))
         self.assertEqual(plan["verdict"], "APPROVE")
-        self.assertIn("Inspector** would approve", plan["body"])
+        self.assertIn("**Inspector: would approve.**", plan["body"])
 
     def test_a_minor_only_request_comments(self):
         plan = self.plan(review("request_changes", [finding("minor")]))
         self.assertEqual((plan["event"], plan["verdict"]),
                          ("COMMENT", "COMMENT"))
-        self.assertIn("Inspector** comments", plan["body"])
+        self.assertIn("**Inspector: comments.**", plan["body"])
 
     def test_issue_mode_plan_has_no_verdict(self):
         self.assertNotIn("verdict", hi.make_plan(review(), ["a.py"],
                                                  HUMAN_MERGE, RUN_URL))
 
-    def test_first_line_says_it_is_advice_to_a_person(self):
-        first = self.plan(review())["body"].splitlines()[1]
-        self.assertIn("a person opened and a person merges", first)
-        self.assertNotIn("Builder", first)
+    def test_findings_ask_the_author_to_consider_them(self):
+        body = self.plan(review("request_changes", [finding()]))["body"]
+        self.assertIn("**Action needed (author).**", body)
+        self.assertIn("a person opened and merges", body)
+        self.assertNotIn("Builder", body)
+
+    def test_no_findings_means_no_action_needed(self):
+        self.assertNotIn("Action needed", self.plan(review())["body"])
 
     def test_checked_items_are_claims(self):
         body = self.plan(review())["body"]
-        self.assertIn("**Claims**", body)
+        self.assertIn("<summary>Claims</summary>", body)
         self.assertNotIn("Acceptance criteria", body)
 
     def test_human_merge_rule_and_validation_still_apply(self):
@@ -383,6 +429,7 @@ class ApplyHumanPr(unittest.TestCase):
                                   "--body-file", "-"]])
         body = run.call_args.kwargs["input"]
         self.assertIn("could not review: the review has missing", body)
+        self.assertIn("**Inspector: could not review.**", body)
         self.assertNotIn("needs-human", body)
 
     def test_issue_mode_still_edits_the_issue(self):
@@ -505,6 +552,66 @@ class ContextCommand(unittest.TestCase):
         code, _, context = self.run_context("--pr", "61", pr=human_pr())
         self.assertEqual(code, 0)
         self.assertIsNone(context["issue"])
+
+SNAPSHOTS = pathlib.Path(__file__).resolve().parent / "snapshots"
+MODEL = ["Adds a bounded log capture.", "Ship now or wait?",
+         "Handler ignores the level", "Filter is applied late.", "Tested.",
+         "Bounded capture"]
+FRAME_HTML = ("<details>", "</details>", "<summary>Acceptance criteria</summary>",
+              "<summary>Claims</summary>", "<sub>")
+
+
+def inspector_posts():
+    """One fixture per Inspector post type, rendered by the real functions."""
+    def post(r, files=("src/pkg/client.py",), human=False):
+        plan = hi.make_plan(r, list(files), HUMAN_MERGE, RUN_URL,
+                            human_pr=human)
+        assert plan["action"] == "review", plan
+        return plan["body"]
+    posts = {
+        "inspector-approve": post(review()),
+        "inspector-approve-question": post(review(question="Ship now or wait?")),
+        "inspector-request-changes": post(
+            review("request_changes", [finding("minor"), finding("blocking")]),
+            files=("uv.lock",)),
+        "inspector-comment": post(review("request_changes", [finding()])),
+        "inspector-human-pr": post(
+            review("request_changes", [finding("major")]), human=True),
+        "inspector-rejection": hi.rejection_comment(
+            "the review has missing or unexpected fields", RUN_URL),
+        "inspector-rejection-human-pr": hi.rejection_comment(
+            "the review has missing or unexpected fields", RUN_URL,
+            human_pr=True),
+    }
+    return {k: v.replace(f"v{hi.hp.VERSION}", "vVERSION")
+            for k, v in posts.items()}
+
+
+class Snapshots(unittest.TestCase):
+    """Each post type's rendered text is compared with tests/snapshots/NAME.md.
+
+    To regenerate after an intended change, run:
+
+        UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_hive_inspector.py
+
+    then review the diff of tests/snapshots/ before committing."""
+
+    def test_posts_match_their_snapshots(self):
+        for name, text in inspector_posts().items():
+            path = SNAPSHOTS / f"{name}.md"
+            with self.subTest(post=name):
+                if os.environ.get("UPDATE_SNAPSHOTS"):
+                    SNAPSHOTS.mkdir(exist_ok=True)
+                    path.write_text(text)
+                self.assertEqual(path.read_text(), text)
+
+    def test_frame_html_never_shares_a_line_with_model_text(self):
+        for name, text in inspector_posts().items():
+            for line in text.splitlines():
+                if re.search(r"<(?!!--)", line):
+                    with self.subTest(post=name, line=line):
+                        self.assertFalse(any(m in line for m in MODEL))
+                        self.assertTrue(line.startswith(FRAME_HTML))
 
 
 if __name__ == "__main__":

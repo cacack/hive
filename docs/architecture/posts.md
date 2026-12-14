@@ -3,7 +3,7 @@
 Decision [0021](../decisions/0021-posts-standard-and-shape.md) sets one
 shape for every post. A script writes the frame; the model writes only the
 summary, key points and its question or directions. Part 1 of
-[#103](https://github.com/cacack/hive/issues/103) covers the Judge.
+[#103](https://github.com/cacack/hive/issues/103) covers the Judge and part 3 the Inspector.
 
 ## The shape
 
@@ -36,16 +36,34 @@ needed line names who must act: `**Action needed (maintainer).**` or
 | Ruling: a person decides | Judge: a person decides. | Action needed (maintainer): decide. It carries the Judge's `question`. |
 | Rejection (the ruling failed validation) | Judge: could not rule. | Action needed (maintainer): look; remove `needs-human` to retry, or decide the pull request. The reason follows as the summary. |
 
+## Inspector posts
+
+The summary sits after a fixed `**Summary.**` label on the same line. The
+key points are the findings, blocking first. A change to a human-merge
+path adds one more key point: "Only a person merges this: it touches ...".
+The acceptance criteria (or, on a person's pull request, the claims) sit
+with their notes in a collapsed `<details>` section. The frame writes its
+HTML on lines of its own. The Inspector's `question` is one question for
+the maintainer, empty when there is none. It shows as `**Action needed
+(maintainer).**` on any review.
+
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Review: approve | Inspector: approves. | None, unless the Inspector asks a `question`. The Judge rules next on its own. |
+| Review: request changes | Inspector: changes requested. | Action needed (Builder): address the blocking and major findings, which the hive's `rework` starts. |
+| Review: comment only | Inspector: comments. | None, unless the Inspector asks a `question`. |
+| Review of a person's pull request | Inspector: would approve, would request changes, or comments. Advice only: the post is a comment. | Action needed (author): consider the findings, only when there are any. |
+| Rejection (the review failed validation) | Inspector: could not review. | Action needed (maintainer): look, then retry. On a Builder pull request, remove `needs-human`. On a person's, dispatch the Inspector again. The reason follows as the summary. |
+
 ## Other roles
 
 To do, tracked in [#103](https://github.com/cacack/hive/issues/103):
 
 - Planner posts: to do.
 - Builder posts: to do.
-- Inspector posts: to do.
 
 ## Gallery
 
 [`tests/snapshots/`](../../tests/snapshots/) holds one rendered sample of
-each Judge post. A test fails when a render differs from its snapshot; the
+each Judge and Inspector post. A test fails when a render differs from its snapshot; the
 test file says how to regenerate them.

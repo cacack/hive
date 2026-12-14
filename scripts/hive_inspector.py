@@ -42,7 +42,7 @@ HUMAN_MERGE_LABEL = "human-merge"
 INSPECTED_LABEL = "inspected"  # reviewed; the Judge rules next (0015)
 SEVERITIES = ("blocking", "major", "minor")
 MAX_LEN = {"summary": 600, "criterion": 300, "note": 300, "path": 200,
-           "title": 120, "detail": 400}
+           "title": 120, "detail": 400, "question": 400}
 MAX_ITEMS = {"criteria": 10, "findings": 15}
 
 
@@ -147,7 +147,7 @@ def finding_line(f):
 def check_review(review):
     """Return a clean review, or raise hp.Rejected."""
     if not isinstance(review, dict) or set(review) != {
-            "verdict", "summary", "criteria", "findings"}:
+            "verdict", "summary", "criteria", "findings", "question"}:
         raise hp.Rejected("the review has missing or unexpected fields")
     if review["verdict"] not in ("approve", "request_changes"):
         raise hp.Rejected("the verdict is not approve or request_changes")
@@ -195,10 +195,15 @@ def check_review(review):
                                     code_spans=True)})
         hb.check_line(finding_line(findings[-1]))
     findings.sort(key=lambda f: SEVERITIES.index(f["severity"]))
+    question = hp.check_text("question", review["question"],
+                             MAX_LEN["question"])
+    if "\n" in question or "\r" in question:
+        raise hp.Rejected("question has a line break")
     return {"verdict": review["verdict"],
             "summary": hp.check_text("summary", review["summary"],
                                      MAX_LEN["summary"]),
-            "criteria": criteria, "findings": findings}
+            "criteria": criteria, "findings": findings,
+            "question": question}
 
 
 def review_event(clean):
@@ -210,36 +215,49 @@ def review_event(clean):
     return "APPROVE" if clean["verdict"] == "approve" else "COMMENT"
 
 
-def render_review(clean, verdict, matches, run_url, human_pr=False):
-    """`verdict` is from `review_event`. On a human pull request the first
-    line states it as what the Inspector would do, because the review itself
-    is only a comment."""
+def headline(verdict, human_pr):
+    """The frame's one bold line: role, then outcome in words."""
     if human_pr:
-        heading = {"APPROVE": "would approve",
-                   "REQUEST_CHANGES": "would request changes",
-                   "COMMENT": "comments"}[verdict]
+        words = {"APPROVE": "would approve",
+                 "REQUEST_CHANGES": "would request changes",
+                 "COMMENT": "comments"}[verdict]
     else:
-        heading = {"APPROVE": "approves",
-                   "REQUEST_CHANGES": "requests changes",
-                   "COMMENT": "comments"}[verdict]
-    note = ("automated advice on a pull request a person opened and a person "
-            "merges; posted as a comment, so it neither approves nor blocks"
-            if human_pr else
-            "automated, independent of the Builder; a maintainer decides")
-    lines = [MARKER, f"**Inspector** {heading} ({note})", "",
-             f"**Summary.** {clean['summary']}"]
-    if clean["criteria"]:
-        lines += ["", "**Claims**" if human_pr else "**Acceptance criteria**"]
-        for c in clean["criteria"]:
-            lines.append(criterion_line(c))
-    if clean["findings"]:
-        lines += ["", "**Findings**"]
-        for f in clean["findings"]:
-            lines.append(finding_line(f))
+        words = {"APPROVE": "approves",
+                 "REQUEST_CHANGES": "changes requested",
+                 "COMMENT": "comments"}[verdict]
+    return f"**Inspector: {words}.**"
+
+
+def render_review(clean, verdict, matches, run_url, human_pr=False):
+    """The post shape of decision 0021, in order: marker, headline, Action
+    needed (only when someone must act), summary, key points, details,
+    footer. `verdict` is from `review_event`. On a human pull request the
+    headline states what the Inspector would do, because the review itself
+    is only a comment. Frame HTML sits on lines of its own."""
+    lines = [MARKER, headline(verdict, human_pr)]
+    if human_pr:
+        if clean["findings"]:
+            lines += ["", "**Action needed (author).** Consider the findings "
+                      "below. This is advice on a pull request a person "
+                      "opened and merges; it neither approves nor blocks."]
+    elif verdict == "REQUEST_CHANGES":
+        lines += ["", "**Action needed (Builder).** Address the blocking and "
+                  "major findings below. The hive's `rework` starts."]
+    if clean["question"]:
+        lines += ["", f"**Action needed (maintainer).** {clean['question']}"]
+    lines += ["", f"**Summary.** {clean['summary']}"]
+    points = [finding_line(f) for f in clean["findings"]]
     if matches:
         listed = ", ".join(f"`{p}`" for p in matches)
-        lines += ["", f"**Human merge.** This change touches {listed}, so only "
-                  f"a person merges it (`{HUMAN_MERGE_LABEL}`)."]
+        points.append(f"- Only a person merges this: it touches {listed} "
+                      f"(`{HUMAN_MERGE_LABEL}`).")
+    if points:
+        lines += ["", "**Key points**"] + points
+    if clean["criteria"]:
+        label = "Claims" if human_pr else "Acceptance criteria"
+        lines += ["", "<details>", f"<summary>{label}</summary>", ""]
+        lines += [criterion_line(c) for c in clean["criteria"]]
+        lines += ["", "</details>"]
     lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
     return "\n".join(lines) + "\n"
 
@@ -273,12 +291,13 @@ def rejection_comment(reason, run_url, human_pr=False):
         advice = ("Dispatch the Inspector again to retry, or review the pull "
                   "request yourself.")
     else:
-        advice = (f"Remove `{hp.HUMAN_LABEL}` to let it "
-                  f"try again on the next push, or review the pull request "
-                  f"yourself.")
-    return (f"{MARKER}\n**Inspector** could not review: {reason}.\n\n"
-            f"A maintainer needs to look. {advice}"
-            f"\n\n<sub>[Workflow run]({run_url})</sub>\n")
+        advice = (f"Remove `{hp.HUMAN_LABEL}` to let it try again on the "
+                  f"next push, or review the pull request yourself.")
+    return (f"{MARKER}\n**Inspector: could not review.**\n\n"
+            f"**Action needed (maintainer).** A maintainer should look. "
+            f"{advice}\n\n"
+            f"The Inspector could not review: {reason}.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
 def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
