@@ -38,7 +38,7 @@ the earlier ones.
 | Stage | Set up | Checks before the next stage |
 |---|---|---|
 | 1. Planner and Reconciler | [USAGE steps 1 to 6](../../USAGE.md#1-set-up-claude-access) | A test issue gets a Planner comment and `triaged`. A run on an issue with `agent-stop` ends at the gate with nothing posted. A dry-run dispatch of the reconciler succeeds and its summary lists what you expect |
-| 2. Builder | [USAGE step 7](../../USAGE.md#7-optional-add-the-builder), and `apps.builder` in [the policy file](../../USAGE.md#the-policy-file) | `ready` on a triaged issue yields a pull request and `in-review`. CI on that pull request runs the same `mise` tasks the Builder ran, and passes. A dry-run dispatch of the reconciler after that lists no flag for the issue: the Builder doesn't read `apps.builder` itself, so a missing or misspelled slug shows up only as the reconciler flagging `in-review` |
+| 2. Builder | [USAGE step 7](../../USAGE.md#7-optional-add-the-builder), and `apps.builder` and `builder.setup_hosts` in [the policy file](../../USAGE.md#the-policy-file). Check the setup hosts before the first run (rule below) | `ready` on a triaged issue yields a pull request and `in-review`. CI on that pull request runs the same `mise` tasks the Builder ran, and passes. A dry-run dispatch of the reconciler after that lists no flag for the issue: the Builder doesn't read `apps.builder` itself, so a missing or misspelled slug shows up only as the reconciler flagging `in-review` |
 | 3. Inspector | [USAGE step 8](../../USAGE.md#8-optional-add-the-inspector), `apps.inspector`, and `merge.human_merge_paths` | The Builder's `in-review` starts the Inspector by itself. A review appears from the Inspector App, with `inspected` or `rework`. A pull request touching a listed path gets `human-merge` |
 | 4. Judge | [USAGE step 9](../../USAGE.md#9-optional-add-the-judge), `apps.judge`, and `merge.ordinary = "human"` | The Inspector's `inspected` starts the Judge by itself. A ruling comment appears from the Judge App, and nothing is merged. A merge ruling puts `human-merge` on the pull request; a rework ruling puts `rework` on the issue; a ruling that a person decides puts `needs-human` on the issue |
 
@@ -51,6 +51,14 @@ Rules that hold at every stage:
   is ignored by the others. Watch the first run after each edit: an
   invalid file stops every role that reads it, which is all but the
   Planner.
+- **Check the setup hosts before the first Builder run.** Every host
+  that `mise install` and `mise run setup` reach must be on hive's fixed
+  list or in `builder.setup_hosts`
+  ([USAGE step 7](../../USAGE.md#7-optional-add-the-builder)). A dry-run
+  dispatch of the Builder whose setup step passes shows it; the caller
+  must pass hive's `dry-run` input through, and the run still pays for a
+  session. A missing host fails the step with `Connection refused`
+  ([runbook](runbook.md#egress)).
 - **See one rejection before trusting a role.** A role is working when
   it has also refused something: an `agent-stop` skip, a `needs-human`
   hold, a `rework`, or a `human-merge`. The checks above include one for

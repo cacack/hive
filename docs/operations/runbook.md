@@ -113,7 +113,22 @@ injection attempts.
 
 The Builder's think job runs Harden Runner in **block** mode, and its
 container reaches only the Claude API through the egress proxy, whose log
-lists every refused connection. Every other job still runs Harden Runner
+lists every refused connection. The runner reaches hive's fixed hosts
+plus those in the policy file's `builder.setup_hosts`
+([USAGE](../../USAGE.md#the-policy-file)). A setup step that fails with
+`Connection refused` on a download means a host is missing from that
+list.
+
+After setup, the step "Check that other hosts are still refused" requests
+`https://example.com` from the same image and network, and fails the job
+if the request completes. A failure there has two causes. If
+`builder.setup_hosts` lists `example.com`, remove it. Otherwise the
+runner's egress block is not working: stop the Builder on the repository
+([above](#stop-the-hive-on-a-whole-repository)) and report it to hive
+before running it again. The step's log names curl's exit code when the
+host is refused.
+
+Every other job still runs Harden Runner
 in **audit** mode, which records outbound connections without blocking
 them. Moving those to `egress-policy: block` with an allow list from the
 Harden Runner insights is still to do.
