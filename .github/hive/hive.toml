@@ -25,3 +25,8 @@ human_merge_paths = [
   "release-please-config.json",
   ".release-please-manifest.json",
 ]
+
+[review]
+# 0017: the Inspector reviews a pull request with no hive issue when a
+# maintainer asks (`gh workflow run hive-inspector.yml -f pr=N`).
+human_prs = true
