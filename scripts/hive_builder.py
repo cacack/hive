@@ -414,9 +414,13 @@ def commit_patch(workdir, patch_path, title, number, author):
     git("apply", "--index", "--whitespace=nowarn", os.path.abspath(patch_path),
         cwd=workdir)
     message = f"{title}\n\nBuilt by the hive Builder for #{number}.\n"
-    subprocess.run(["git", "-c", f"user.name={name}", "-c",
-                    f"user.email={email}", "commit", "--quiet", "-F", "-"],
-                   cwd=workdir, check=True, text=True, input=message)
+    # Git's identity variables beat `-c`, so set them in the subprocess env
+    # to make the result independent of the caller's environment.
+    env = {**os.environ,
+           "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
+           "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
+    subprocess.run(["git", "commit", "--quiet", "-F", "-"],
+                   cwd=workdir, check=True, text=True, input=message, env=env)
 
 
 def apply_plan(plan, repo, number, run_url, workdir, patch_path, author,
