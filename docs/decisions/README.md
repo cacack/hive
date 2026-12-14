@@ -25,3 +25,4 @@ record that names the one it supersedes.
 | [0018](0018-hive-on-hive.md) | hive runs its own roles on this repository, pinned to a release |
 | [0019](0019-setup-hosts.md) | A repository lists the hosts its setup needs |
 | [0020](0020-shared-skills.md) | Roles share skills that define a standard or run a check |
+| [0021](0021-posts-standard-and-shape.md) | One writing standard for the content of posts; one shape, in code, for their frame |
