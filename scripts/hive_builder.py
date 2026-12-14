@@ -30,6 +30,7 @@ MARKER = f"<!-- hive:builder v{hp.VERSION} -->"
 READY_LABEL = "ready"
 REWORK_LABEL = "rework"
 MAX_REWORK_ROUNDS = 2  # a third request goes to a person (decision 0012)
+CAP_REASON = f"the pull request already had {MAX_REWORK_ROUNDS} rework rounds"
 CLAIM_LABEL = "in-progress"
 REVIEW_LABEL = "in-review"
 WRITE_PERMISSIONS = frozenset({"admin", "write"})  # the API reports maintain as write
@@ -177,8 +178,7 @@ def rework_gate(issue, rework_by, permission, open_prs, rounds,
             return "skip", (f"{REWORK_LABEL} was added by an account without "
                             f"write access")
     if rounds > MAX_REWORK_ROUNDS:
-        return "cap", (f"the pull request already had {MAX_REWORK_ROUNDS} "
-                       f"rework rounds")
+        return "cap", CAP_REASON
     return "rework", None
 
 
@@ -357,10 +357,13 @@ def render_body(clean, number, run_url, dry_run=False, rework_round=None):
     """The post shape of decision 0021, in order: marker, headline, Action
     needed (only for a question), summary, key points, details, footer. The
     details tag lines are frame HTML on lines of their own."""
-    headline = (f"**Builder: opened this pull request for #{number}.**"
-                if rework_round is None else
-                f"**Builder: rework round {rework_round} of "
-                f"{MAX_REWORK_ROUNDS} pushed.**")
+    if rework_round is not None:
+        headline = (f"**Builder: rework round {rework_round} of "
+                    f"{MAX_REWORK_ROUNDS} pushed.**")
+    elif dry_run:
+        headline = f"**Builder: dry run; would open a pull request for #{number}.**"
+    else:
+        headline = f"**Builder: opened this pull request for #{number}.**"
     lines = [MARKER, headline]
     if clean["question"]:
         lines += ["", f"**Action needed (maintainer).** {clean['question']}"]
@@ -384,11 +387,12 @@ def render_body(clean, number, run_url, dry_run=False, rework_round=None):
 
 
 def make_plan(patch, fields, number, protected, run_url, think_result="success",
-              scanner_result="success", dry_run=False, rework_round=None):
-    """The act job's decision: pr or reject. Pure; no I/O."""
+              scanner_result="success", dry_run=False, rework_round=None,
+              error=None):
+    """The act job's decision: pr or reject. Pure; no I/O. `error` is the
+    think session's error type, if it reported one."""
     if think_result != "success":
-        return {"action": "reject",
-                "reason": f"the think job did not succeed ({think_result})"}
+        return hp.think_failure(think_result, error)
     if scanner_result != "success":
         return {"action": "reject",
                 "reason": "the secret scanner flagged the patch"}
@@ -408,10 +412,20 @@ def make_plan(patch, fields, number, protected, run_url, think_result="success",
     return plan
 
 
-def rejection_comment(reason, run_url, retry_label=READY_LABEL):
-    return (f"{MARKER}\n**Builder: stopped before pushing.**\n\n"
-            f"**Action needed (maintainer).** The reason: {reason}. Then "
-            f"remove `{hp.HUMAN_LABEL}` and add `{retry_label}` to retry.\n\n"
+FAILED_RETRY = (f"remove `{hp.HUMAN_LABEL}` and add `{READY_LABEL}` (or "
+                f"`{REWORK_LABEL}` for a rework).")
+
+
+def rejection_comment(reason, run_url, retry_label=READY_LABEL,
+                      session_error=None):
+    if session_error == hp.BILLING_ERROR:
+        action = hp.billing_action(
+            f"remove `{hp.HUMAN_LABEL}` and add `{retry_label}`.")
+    else:
+        action = (f"**Action needed (maintainer).** The reason: {reason}. "
+                  f"Then remove `{hp.HUMAN_LABEL}` and add `{retry_label}` to "
+                  f"retry.")
+    return (f"{MARKER}\n**Builder: stopped before pushing.**\n\n{action}\n\n"
             f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
@@ -419,6 +433,15 @@ def cap_comment(reason, run_url):
     return (f"{MARKER}\n**Builder: won't start another rework.**\n\n"
             f"**Action needed (maintainer).** Decide what happens next. "
             f"The reason: {reason}.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
+
+
+def failed_comment(run_url, session_error=None):
+    """The act job failed before it could push or report. Nothing was
+    pushed. Written by the workflow's failure step, through `post`."""
+    action = hp.failed_action(FAILED_RETRY, session_error)
+    return (f"{MARKER}\n**Builder: failed before pushing.**\n\n{action}\n\n"
+            f"**Summary.** Nothing was pushed.\n\n"
             f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
@@ -453,7 +476,8 @@ def apply_plan(plan, repo, number, run_url, workdir, patch_path, author,
         retry = REWORK_LABEL if rework else READY_LABEL
         subprocess.run(["gh", "issue", "comment", issue, "--repo", repo,
                         "--body-file", "-"], check=True, text=True,
-                       input=rejection_comment(plan["reason"], run_url, retry))
+                       input=rejection_comment(plan["reason"], run_url, retry,
+                                               plan.get("session_error")))
         print("reject: done")
         return
     if plan["action"] != "pr":
@@ -582,7 +606,16 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--round", type=int, default=None,
                    help="the rework round, for a rework run")
+    p.add_argument("--usage-env", default="THINK_USAGE",
+                   help="environment variable holding the think job's usage, "
+                   "which may name a session error")
     p.add_argument("--out", required=True)
+    o = sub.add_parser("post", help="print a post the workflow writes itself")
+    o.add_argument("--kind", required=True, choices=("cap", "failed"))
+    o.add_argument("--run-url", required=True)
+    o.add_argument("--think-result", default=None,
+                   help="a session error is named only if this isn't success")
+    o.add_argument("--usage-env", default="THINK_USAGE")
     r = sub.add_parser("record", help="print a record for a failed act job, "
                        "so the think job's cost is never lost")
     r.add_argument("--repo", required=True)
@@ -591,7 +624,8 @@ def main(argv=None):
     subject.add_argument("--pr", type=int,
                          help="for an Inspector run on a pull request that "
                          "has no issue")
-    r.add_argument("--role", required=True, choices=("builder", "inspector"))
+    r.add_argument("--role", required=True,
+                   choices=("builder", "inspector", "judge"))
     r.add_argument("--reason", required=True)
     r.add_argument("--think-result", default=None)
     r.add_argument("--usage-env", default="THINK_USAGE")
@@ -612,6 +646,15 @@ def main(argv=None):
 
     if args.command == "gate":
         return run_gate(args)
+
+    if args.command == "post":
+        if args.kind == "cap":
+            body = cap_comment(CAP_REASON, args.run_url)
+        else:
+            body = failed_comment(args.run_url, hp.post_session_error(
+                args.think_result, os.environ.get(args.usage_env)))
+        sys.stdout.write(body)
+        return 0
 
     if args.command == "record":
         fields = plan_record({"action": "failed", "reason": args.reason},
@@ -645,7 +688,8 @@ def main(argv=None):
         result = make_plan(patch, fields, args.issue,
                            read_protected(args.protected), args.run_url,
                            args.think_result, args.scanner_result, args.dry_run,
-                           args.round)
+                           args.round,
+                           hp.session_error(os.environ.get(args.usage_env)))
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
         print(f"{result['action']}: {result.get('reason', 'ok')}")

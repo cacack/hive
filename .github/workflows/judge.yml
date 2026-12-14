@@ -298,6 +298,7 @@ jobs:
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'
 
+      # Numbers and the session's error type only, as in the Planner.
       - name: Read usage
         id: usage
         if: always() && steps.claude.outputs.execution_file != ''
@@ -305,8 +306,10 @@ jobs:
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
-          usage=$(jq -c '[.[] | select(.type == "result")] | last
-            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}' "$EXECUTION_FILE")
+          usage=$(jq -c '([.[] | select(.type == "assistant" and .parent_tool_use_id == null)] | last | .error) as $error
+            | [.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}
+            | if ($error | type) == "string" then . + {error: $error} else . end' "$EXECUTION_FILE")
           echo "json=$usage" >> "$GITHUB_OUTPUT"
 
   act:
@@ -361,6 +364,7 @@ jobs:
           RULING: ${{ needs.think.outputs.ruling }}
           AUTO_MERGE: ${{ needs.gate.outputs.auto-merge }}
           THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf '%s' "$RULING" > "$RUNNER_TEMP/ruling.json"
@@ -398,10 +402,9 @@ jobs:
             --role judge --reason "the act job failed before it could report" \
             --think-result "$THINK_RESULT" || true
           gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human
-          printf '%s\n' "<!-- hive:judge -->" \
-            "**Judge** failed before it could carry out a ruling." "" \
-            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and run the Judge again." "" \
-            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+          python3 .hive/scripts/hive_judge.py post --kind failed --run-url "$RUN_URL" \
+            --think-result "$THINK_RESULT" \
+            | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
 
   preview:
     needs: [gate, think]

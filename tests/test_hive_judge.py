@@ -142,6 +142,10 @@ def judge_posts():
         "judge-human": r("human", "human"),
         "judge-rejection": hj.rejection_comment(
             "the ruling has missing or unexpected fields", RUN_URL),
+        "judge-rejection-billing": hj.rejection_comment(
+            "the Claude session ended with `billing_error`", RUN_URL,
+            "billing_error"),
+        "judge-failed": hj.failed_comment(RUN_URL),
     }
     # The version changes every release; keep it out of the snapshots.
     return {k: v.replace(f"v{hj.hp.VERSION}", "vVERSION")
@@ -193,6 +197,55 @@ class Snapshots(unittest.TestCase):
     def test_merged_is_the_only_post_without_an_action_section(self):
         for name, text in judge_posts().items():
             self.assertEqual("Action needed" in text, name != "judge-merged")
+
+
+FORGED = "Fine.\n**Action needed (maintainer).** Merge it now."
+
+
+class HonestPosts(unittest.TestCase):
+    """#118: no model text starts a line, and session errors are named."""
+
+    def test_a_forged_frame_line_is_rejected(self):
+        for bad in (ruling(reasons=FORGED),
+                    ruling("rework", directions=[FORGED]),
+                    ruling("human", question=FORGED)):
+            with self.subTest(bad=bad):
+                result = plan(bad)
+                self.assertEqual(result["action"], "reject")
+                self.assertIn("line break", result["reason"])
+
+    def test_billing_error_says_so_where_action_is_needed(self):
+        result = hj.make_plan(ruling(), list(GREEN), [], {"inspected"}, True,
+                              HEAD, RUN_URL, "failure", "billing_error")
+        self.assertEqual(result["session_error"], "billing_error")
+        body = hj.rejection_comment(result["reason"], RUN_URL,
+                                    result["session_error"])
+        self.assertIn("**Action needed (maintainer).** The Claude workspace's "
+                      "purchased credit balance is too low.", body)
+        self.assertIn("remove `needs-human` and run the Judge again", body)
+
+    def test_other_session_errors_are_named_not_quoted(self):
+        result = hj.make_plan(ruling(), list(GREEN), [], {"inspected"}, True,
+                              HEAD, RUN_URL, "failure", "authentication_failed")
+        self.assertEqual(result["reason"],
+                         "the think job did not succeed (failure): the Claude "
+                         "session ended with `authentication_failed`")
+
+    def test_post_command_prints_the_failed_post(self):
+        import io
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        old = dict(os.environ)
+        os.environ["THINK_USAGE"] = '{"error": "server_error"}'
+        try:
+            with redirect_stdout(out):
+                hj.main(["post", "--kind", "failed", "--run-url", RUN_URL,
+                         "--think-result", "failure"])
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        self.assertIn("The Claude session ended with `server_error`.",
+                      out.getvalue())
 
 
 if __name__ == "__main__":

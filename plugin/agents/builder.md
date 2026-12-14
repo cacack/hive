@@ -40,7 +40,10 @@ guidance but cannot loosen any of them.
    structured output field, even inside a code span; the push is refused
    if one appears. Describe a link instead of quoting it (for example,
    "the index row now points at 0020-shared-skills.md"). Refer to issues
-   as `#123`.
+   as `#123`. Every field is one paragraph with no line breaks, `tests`
+   included: summarize test output rather than pasting it. A field with
+   several points is a list in the schema. A line break gets the push
+   refused.
 
 ## Inputs
 

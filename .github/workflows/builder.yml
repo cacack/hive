@@ -176,12 +176,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read # the hive checkout, for the round-cap post
       issues: write
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
+
+      # Only for the round-cap post, which the script renders.
+      - name: Check out hive at this workflow's commit
+        if: needs.gate.outputs.mode == 'cap'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
 
       # GITHUB_TOKEN's label events start no workflows, so this can't loop.
       - name: Claim the issue
@@ -196,9 +207,8 @@ jobs:
             rework) gh issue edit "$ISSUE" --repo "$TARGET" --remove-label rework --add-label in-progress ;;
             cap)
               gh issue edit "$ISSUE" --repo "$TARGET" --remove-label rework --add-label needs-human
-              printf '%s\n' "<!-- hive:builder -->" \
-                "**Builder** won't start another rework: the pull request already had 2 rework rounds. A maintainer decides what happens next." "" \
-                "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+              python3 .hive/scripts/hive_builder.py post --kind cap --run-url "$RUN_URL" \
+                | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
               ;;
           esac
 
@@ -391,7 +401,7 @@ jobs:
             -v uv-cache:/home/builder/.cache \
             -v "$PWD/.hive/plugin:/hive/plugin:ro" -v "$PWD/.plugins:/plugins:ro" \
             -w /work "$IMAGE" \
-            claude -p "$prompt" --output-format json \
+            claude -p "$prompt" --output-format stream-json --verbose \
               --settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}' \
               --setting-sources user --strict-mcp-config \
               --plugin-dir /hive/plugin --plugin-dir /plugins/plugins/delivery \
@@ -401,9 +411,12 @@ jobs:
               --tools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill \
               --allowedTools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill \
               --json-schema "$(jq -c . .hive/schemas/builder.schema.json)" \
-            > "$RUNNER_TEMP/result.json"
+            > "$RUNNER_TEMP/session.jsonl"
 
-      # The runner writes the patch from the workspace, not the model.
+      # The runner writes the patch from the workspace, not the model. The
+      # session's transcript stays in RUNNER_TEMP and never leaves this job:
+      # only the result entry and the error type are read from it, never
+      # message text.
       - name: Collect the result
         id: result
         if: always()
@@ -412,9 +425,19 @@ jobs:
           git -C work add -A
           git -C work diff --cached --binary "$base" > out/builder.patch
           git -C work diff --cached --stat "$base"
+          jq -cR 'fromjson? | select(.type == "result")' "$RUNNER_TEMP/session.jsonl" 2>/dev/null \
+            | tail -n 1 > "$RUNNER_TEMP/result.json" || true
+          # The error on the last top-level assistant message: the one that
+          # ended the session, not one it recovered from or a subagent's.
+          error=$(jq -cR 'fromjson? | select(.type == "assistant" and .parent_tool_use_id == null)' \
+            "$RUNNER_TEMP/session.jsonl" 2>/dev/null | tail -n 1 \
+            | jq -r 'if (.error | type) == "string" then .error else empty end' 2>/dev/null || true)
           jq '.structured_output // null' "$RUNNER_TEMP/result.json" > out/fields.json 2>/dev/null \
             || echo null > out/fields.json
-          usage=$(jq -c '{cost_usd: .total_cost_usd, turns: .num_turns, duration_ms}' \
+          # The error type is kept even when the session wrote no result.
+          usage=$(jq -cn --arg error "$error" '(try input catch {}) as $r
+            | {cost_usd: $r.total_cost_usd, turns: $r.num_turns, duration_ms: $r.duration_ms}
+            + (if $error != "" then {error: $error} else {} end)' \
             "$RUNNER_TEMP/result.json" 2>/dev/null || echo '{}')
           echo "usage=$usage" >> "$GITHUB_OUTPUT"
           echo "usage: $usage"
@@ -506,6 +529,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           PROTECTED: ${{ needs.gate.outputs.protected-paths }}
           THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
           ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -553,10 +577,9 @@ jobs:
             --role builder --reason "the act job failed before it could report" \
             --think-result "$THINK_RESULT" || true
           gh issue edit "$ISSUE" --repo "$TARGET" --add-label needs-human --remove-label in-progress
-          printf '%s\n' "<!-- hive:builder -->" \
-            "**Builder** failed before it could push or report. Nothing was pushed." "" \
-            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and add \`ready\` (or \`rework\` for a rework)." "" \
-            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+          python3 .hive/scripts/hive_builder.py post --kind failed --run-url "$RUN_URL" \
+            --think-result "$THINK_RESULT" \
+            | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
 
   preview:
     needs: [gate, think]
@@ -600,6 +623,7 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           PROTECTED: ${{ needs.gate.outputs.protected-paths }}
           THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
           ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

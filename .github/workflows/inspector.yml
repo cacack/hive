@@ -370,6 +370,7 @@ jobs:
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'
 
+      # Numbers and the session's error type only, as in the Planner.
       - name: Read usage
         id: usage
         if: always() && steps.claude.outputs.execution_file != ''
@@ -377,8 +378,10 @@ jobs:
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
-          usage=$(jq -c '[.[] | select(.type == "result")] | last
-            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}' "$EXECUTION_FILE")
+          usage=$(jq -c '([.[] | select(.type == "assistant" and .parent_tool_use_id == null)] | last | .error) as $error
+            | [.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}
+            | if ($error | type) == "string" then . + {error: $error} else . end' "$EXECUTION_FILE")
           echo "json=$usage" >> "$GITHUB_OUTPUT"
 
   act:
@@ -432,6 +435,7 @@ jobs:
           REVIEW: ${{ needs.think.outputs.review }}
           HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
           THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
@@ -483,18 +487,15 @@ jobs:
               echo "No App token was minted, so no comment is posted on the pull request."
               exit 0
             fi
-            printf '%s\n' "<!-- hive:inspector -->" \
-              "**Inspector** failed before it could post a review." "" \
-              "A maintainer needs to look at the run. To retry, run the Inspector again." "" \
-              "<sub>[Workflow run]($RUN_URL)</sub>" \
+            python3 .hive/scripts/hive_inspector.py post --kind failed --human-pr --run-url "$RUN_URL" \
+              --think-result "$THINK_RESULT" \
               | GH_TOKEN="$APP_TOKEN" gh pr comment "$SUBJECT_NUMBER" --repo "$TARGET" --body-file - || true
             exit 0
           fi
           gh issue edit "$SUBJECT_NUMBER" --repo "$TARGET" --add-label needs-human
-          printf '%s\n' "<!-- hive:inspector -->" \
-            "**Inspector** failed before it could post a review." "" \
-            "A maintainer needs to look at the run. To retry, remove \`needs-human\` and run the Inspector again." "" \
-            "<sub>[Workflow run]($RUN_URL)</sub>" | gh issue comment "$SUBJECT_NUMBER" --repo "$TARGET" --body-file -
+          python3 .hive/scripts/hive_inspector.py post --kind failed --run-url "$RUN_URL" \
+            --think-result "$THINK_RESULT" \
+            | gh issue comment "$SUBJECT_NUMBER" --repo "$TARGET" --body-file -
 
   preview:
     needs: [gate, think]
