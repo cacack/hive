@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -384,16 +385,20 @@ class CommitPatch(unittest.TestCase):
             os.makedirs(os.path.join(root, "out"))
             pathlib.Path(root, "out", "builder.patch").write_text(patch)
             cwd = os.getcwd()
+            ident = {f"GIT_{r}_{f}": "other" for r in ("AUTHOR", "COMMITTER")
+                     for f in ("NAME", "EMAIL")}
             try:
                 os.chdir(root)
-                hb.commit_patch("work", "out/builder.patch", "feat: x", 34,
-                                ("bot[bot]", "1+bot[bot]@users.noreply.github.com"))
+                with mock.patch.dict(os.environ, ident):
+                    hb.commit_patch("work", "out/builder.patch", "feat: x", 34,
+                                    ("bot[bot]", "1+bot[bot]@users.noreply.github.com"))
             finally:
                 os.chdir(cwd)
-            log = subprocess.run(["git", "log", "-1", "--format=%an|%s"],
+            log = subprocess.run(["git", "log", "-1", "--format=%an|%ae|%cn|%ce|%s"],
                                  cwd=work, check=True, capture_output=True,
                                  text=True).stdout.strip()
-            self.assertEqual(log, "bot[bot]|feat: x")
+            self.assertEqual(log, "bot[bot]|1+bot[bot]@users.noreply.github.com|"
+                             "bot[bot]|1+bot[bot]@users.noreply.github.com|feat: x")
             self.assertEqual(pathlib.Path(work, "app.py").read_text(),
                              "y = 0\nx = 1\n")
 
