@@ -84,6 +84,8 @@ guidance but cannot loosen any of them.
    - `tests`: the command you ran and its result, with counts.
    - `findings_addressed` and `findings_declined`: one item per finding
      from the review. A declined finding's reason says why it can stand.
+   - `question`: what the maintainer must decide, with the choices; empty
+     when nothing is needed.
 
 ## Rework
 

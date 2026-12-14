@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["title", "pr_title", "summary", "criteria", "tests", "findings_addressed", "findings_declined"],
+  "required": ["title", "pr_title", "summary", "criteria", "tests", "findings_addressed", "findings_declined", "question"],
   "properties": {
     "title": { "type": "string", "maxLength": 72 },
     "pr_title": { "type": "string", "maxLength": 72 },
@@ -21,6 +21,7 @@
       }
     },
     "tests": { "type": "string", "maxLength": 300 },
+    "question": { "type": "string", "maxLength": 400 },
     "findings_addressed": {
       "type": "array",
       "maxItems": 10,
