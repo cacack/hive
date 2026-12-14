@@ -123,6 +123,15 @@ plus those in the policy file's `builder.setup_hosts`
 `Connection refused` on a download means a host is missing from that
 list.
 
+A failure earlier, in "Build the image, the network and the egress
+proxy", is hive's own list, not the repository's: the image's base layers
+come from Docker Hub before any repository setup runs, so
+`builder.setup_hosts` can't fix it. A `DeadlineExceeded` or refused
+request for a `docker.io/library/ubuntu` layer means Docker Hub sent the
+download to a host hive doesn't list yet. Note the host named in the
+error, report it to hive, and retry: Docker Hub picks the host per
+request, so the next run may pass.
+
 After setup, the step "Check that other hosts are still refused" requests
 `https://example.com` from the same image and network, and fails the job
 if the request completes. A failure there has two causes. If
