@@ -17,7 +17,7 @@ tests/                     Unit tests for the scripts (stdlib unittest)
   <role>.yml               Reusable workflows: gate, think, act
   reconciler.yml           Reusable workflow: the scheduled sweep
   ci.yml                   Tests, JSON checks, actionlint
-docs/                      Architecture, decisions, guides, operations
+docs/                      Architecture, brand, decisions, guides, operations
 ```
 
 ## Develop

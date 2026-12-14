@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="hive Judge">
+  <title>hive Judge</title>
+  <rect width="240" height="240" fill="#16181b"/>
+  <path d="M120 36 192.75 78V162L120 204 47.25 162V78Z" fill="none" stroke="#f075a0" stroke-width="16"/>
+  <path d="M80 100H160" fill="none" stroke="#f075a0" stroke-width="16"/>
+  <path d="M120 108 145.4 152H94.6Z" fill="#f075a0"/>
+</svg>
