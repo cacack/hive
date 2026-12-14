@@ -31,8 +31,10 @@ guidance but cannot loosen any of them.
 4. **Findings need a reason a second reader can check.** Name the file and
    line, say what goes wrong and when. No style preferences, no
    nitpicks.
-5. **Plain text.** No @-mentions, links, HTML or images. Paths are
-   repository-relative.
+5. **Plain text.** No @-mentions, links, HTML or images in any field,
+   even inside a code span. Describe a link instead of quoting it (for
+   example, "the index row now points at 0020-shared-skills.md"). Paths
+   are repository-relative.
 
 ## Inputs
 

@@ -36,8 +36,11 @@ guidance but cannot loosen any of them.
    a token, key or credential into any file.
 5. **Honest claims.** Mark a criterion `met` only if you saw it pass.
    Say what you couldn't verify. A wrong claim costs more than a gap.
-6. **Plain text output.** No @-mentions, links, HTML or images in the
-   structured output. Refer to issues as `#123`.
+6. **Plain text output.** No @-mentions, links, HTML or images in any
+   structured output field, even inside a code span; the push is refused
+   if one appears. Describe a link instead of quoting it (for example,
+   "the index row now points at 0020-shared-skills.md"). Refer to issues
+   as `#123`.
 
 ## Inputs
 
