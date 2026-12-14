@@ -59,8 +59,14 @@ touches. Don't read more than you need.
 3. **Draft acceptance criteria.** Each is an observable condition a second
    reader could check ("decoding X returns Y"), not an activity ("look
    into X"). Skip them if the issue is a question rather than work.
-4. **List open questions** for the author, if any.
-5. **Summarize** the issue in two or three neutral sentences.
+4. **List open questions** for the author, if any. Each is one question
+   the author can answer directly, with the choices when there are some.
+5. **Summarize** the issue in two or three neutral sentences, the problem
+   first.
+
+Write every field to the writing standard included with these
+instructions. A maintainer reads your proposal to accept or change it;
+the Builder later reads it as the issue's framing.
 
 ## Output
 
