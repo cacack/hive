@@ -44,13 +44,16 @@ the think job before the model starts and unpacks the dependencies under
   So is a package with no pure-Python wheel and no CPython 3.13 or abi3
   manylinux x86_64 wheel (see `pick_wheel`). Other interpreters and
   platforms get no source.
-- The workflows, not the script, then delete any `CLAUDE.md`, `.mcp.json`
-  or `.claude` inside a package, so package files stay data and cannot
-  configure the session. Every caller of the script must do the same.
-  `CLAUDE.local.md` is not on that list today.
-- The step is best effort (`continue-on-error` in the workflow). If the
-  script fails partway, the review goes on, and the cleanup line after
-  the script does not run. Files already unpacked, including a package
+- The workflows, not the script, then delete every name Claude Code
+  loads on its own: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+  `.mcp.json` and `.claude`, in any case. Package files stay data and
+  cannot configure the session. Every caller of the script must do the
+  same. `AGENTS.md` is on the list because Claude Code loads it when no
+  `CLAUDE.md` is above it; other agents' files configure nothing and stay.
+  If Claude Code starts loading another name, it joins the list.
+- The fetch is best effort (`continue-on-error` in the workflow). If the
+  script fails partway, the review goes on. The cleanup is a separate
+  step that runs even then. Files already unpacked, including a package
   that failed after some members were written, stay readable.
 
 ### What the reviewers can and cannot read
@@ -58,6 +61,9 @@ the think job before the model starts and unpacks the dependencies under
 They can read the unpacked files of the packages that passed, plus a
 `MANIFEST.json` listing what was unpacked, skipped and failed. The files
 are read with the same read-only tools as the rest of the checkout.
+The folder holds only what hive fetched: `.hive-context/` is removed
+before the think job writes into it, so nothing a pull request committed
+there is present.
 
 They cannot read:
 
@@ -86,12 +92,8 @@ diff, and it is treated as data ([0001](0001-zero-trust.md)).
 These are limits of the shipped code, recorded so they are not mistaken
 for guarantees. Each would be a behavior change, so none is made here.
 
-- The cleanup of guidance files is skipped when the script fails, and it
-  omits `CLAUDE.local.md`.
 - A package that fails partway can leave partial files.
 - The size cap does not bound one response or the unpacked size.
-- The output directory sits in the pull request's checkout, so content
-  committed there is not cleared before the script runs.
 
 ## Consequences
 

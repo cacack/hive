@@ -241,6 +241,9 @@ jobs:
           # these to start helper programs, so they go before Claude starts
           # (with --strict-mcp-config below as a second guard).
           rm -rf .mcp.json .claude
+          # Only what hive writes below may be here: a pull request can commit
+          # files under .hive-context/ that would pass for dependency source.
+          rm -rf .hive-context
           mkdir -p .hive-context
           python3 .hive/scripts/hive_judge.py context --repo "$TARGET" --issue "$ISSUE" \
             --inspector-login "$INSPECTOR" --out .hive-context/context.json
@@ -258,8 +261,17 @@ jobs:
           base=$(gh repo view "$TARGET" --json defaultBranchRef --jq .defaultBranchRef.name)
           gh api "repos/$TARGET/contents/$LOCKFILE?ref=$base" --jq .content | base64 -d > "$RUNNER_TEMP/base.lock"
           python3 .hive/scripts/hive_deps.py --lock "$RUNNER_TEMP/base.lock" --out .hive-context/deps
-          # Package files are data. Drop anything Claude Code itself would read.
-          find .hive-context/deps \( -name CLAUDE.md -o -name .mcp.json -o -name .claude \) -prune -exec rm -rf {} +
+
+      # Package files are data. Drop every name Claude Code itself loads,
+      # even when the fetch failed partway (0022). AGENTS.md is one: it
+      # loads when no CLAUDE.md is above it.
+      - name: Remove guidance files from dependency source
+        if: always() && needs.gate.outputs.dependency-lockfile != ''
+        run: |
+          [ -d .hive-context/deps ] || exit 0
+          find .hive-context/deps \( -iname CLAUDE.md -o -iname CLAUDE.local.md -o -iname AGENTS.md \
+            -o -iname .mcp.json -o -iname .claude \) \
+            -prune -exec rm -rf {} +
 
       - name: Load output schema
         id: schema

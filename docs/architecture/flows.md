@@ -272,8 +272,12 @@ fetches that source before the model starts:
 - only wheels from PyPI's file host are fetched, each checked against the
   lockfile's hash, then unpacked. Source distributions are skipped,
   because building one runs its code. Nothing is installed or executed;
-- any `CLAUDE.md`, `.mcp.json` or `.claude` inside a package is removed,
-  so package files stay data and can't configure the session.
+- the `.hive-context/` folder is emptied first, so nothing a pull request
+  committed there passes for library source;
+- any `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` or
+  `.claude` inside a package is removed, in any case and even when the
+  fetch failed partway, so package files stay data and can't configure
+  the session.
 
 The step is best effort: if it fails, the review goes on without it. The
 Builder doesn't use this; its container installs dependencies with the
