@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.10](https://github.com/cacack/hive/compare/v0.5.9...v0.5.10) (2026-12-14)
+
+
+### Features
+
+* give the Builder's posts the shared shape and a question field ([0b772ea](https://github.com/cacack/hive/commit/0b772eacb79e1a4cf1d48136321aafc6f6ce2ea2))
+* give the Inspector's posts the shared post shape ([4f14149](https://github.com/cacack/hive/commit/4f14149c9b95d2ecc12d909d3a91db9268fae841))
+
+
+### Bug Fixes
+
+* keep model text off new lines and name session errors in posts ([b88658a](https://github.com/cacack/hive/commit/b88658ad9d566fd753e13fecb9def996843691d0))
+
+
+### Documentation
+
+* **brand:** add marks for the five planned roles ([c190837](https://github.com/cacack/hive/commit/c19083701dda7979f07918e32c0f13ee258b0ac6))
+
 ## [0.5.9](https://github.com/cacack/hive/compare/v0.5.8...v0.5.9) (2026-12-14)
 
 
