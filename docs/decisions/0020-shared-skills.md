@@ -1,4 +1,4 @@
-# 0019: Roles share skills that define a standard or run a check
+# 0020: Roles share skills that define a standard or run a check
 
 Status: accepted, 2026-12-13. Answers cacack/hive#63.
 

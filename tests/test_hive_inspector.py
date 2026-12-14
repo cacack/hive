@@ -95,6 +95,38 @@ class Review(unittest.TestCase):
                 plan = self.plan(review("request_changes", [bad]))
                 self.assertEqual(plan["action"], "reject")
 
+    def test_placeholder_in_a_code_span_is_accepted(self):
+        r = review(findings=[finding(title="Use `<name>`",
+                                     detail="`<name>` is unset")],
+                   criteria=[{"criterion": "Pins `pkg==<version>`",
+                              "status": "met", "note": "`<version>` read"}])
+        plan = self.plan(r)
+        self.assertEqual(plan["action"], "review")
+        self.assertIn("`pkg==<version>`", plan["body"])
+
+    def test_joined_pairs_cannot_leave_html_outside_a_span(self):
+        for first, second in (("` x", "<b>` y"), ("`<b>", "</b>`"),
+                              ("a `<i>` b `", "` <u>"),
+                              # each field passes alone; only the line fails
+                              ("`<b>`", "`"), ("`", "`<b>`")):
+            with self.subTest(pair=(first, second)):
+                self.assertEqual(self.plan(review(criteria=[
+                    {"criterion": first, "status": "met",
+                     "note": second}]))["action"], "reject")
+                self.assertEqual(self.plan(review(findings=[
+                    finding(title=first, detail=second)]))["action"],
+                    "reject")
+
+    def test_links_mentions_images_in_a_code_span_are_rejected(self):
+        for bad in ("`https://x.example`", "`@someone`", "`![a](b)`",
+                    "`[a](b)`"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.plan(review(criteria=[
+                    {"criterion": bad, "status": "met",
+                     "note": "n"}]))["action"], "reject")
+                self.assertEqual(self.plan(review(findings=[
+                    finding(detail=bad)]))["action"], "reject")
+
     def test_rejects_missing_fields(self):
         r = review()
         del r["criteria"]

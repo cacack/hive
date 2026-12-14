@@ -23,4 +23,5 @@ record that names the one it supersedes.
 | [0016](0016-policy-file.md) | One policy file per repository, read from the default branch |
 | [0017](0017-human-pr-review.md) | The Inspector reviews a human pull request on request, as a comment |
 | [0018](0018-hive-on-hive.md) | hive runs its own roles on this repository, pinned to a release |
-| [0019](0019-shared-skills.md) | Roles share skills that define a standard or run a check |
+| [0019](0019-setup-hosts.md) | A repository lists the hosts its setup needs |
+| [0020](0020-shared-skills.md) | Roles share skills that define a standard or run a check |

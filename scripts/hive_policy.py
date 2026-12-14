@@ -25,15 +25,21 @@ import hive_builder as hb
 POLICY_PATH = ".github/hive/hive.toml"
 MERGE_MODES = ("human", "auto")
 APP_SLUG = re.compile(r"[A-Za-z0-9-]*")
+# A lowercase DNS name: two labels or more, the last one letters only.
+HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+HOST = re.compile(rf"(?:{HOST_LABEL}\.)+[a-z]{{1,63}}")
+HOST_MAX = 253
 
 # The schema's one home: table -> key -> (kind, default). A kind is `str`,
 # `bool`, `list` (of strings), or a tuple of the strings allowed. Every
 # default equals the legacy input's default, or is the strict end for a key
 # that never had an input. For the two path lists that default is empty,
-# which protects nothing extra (see LOOSE_WHEN_EMPTY).
+# which protects nothing extra (see LOOSE_WHEN_EMPTY). For the setup hosts
+# empty is the strict end: no egress beyond the Builder's fixed list.
 SCHEMA = {
     "apps": {"builder": (str, ""), "inspector": (str, ""), "judge": (str, "")},
-    "builder": {"protected_paths": (list, ())},  # beyond hb.PROTECTED_FLOOR
+    "builder": {"protected_paths": (list, ()),  # beyond hb.PROTECTED_FLOOR
+                "setup_hosts": (list, ())},  # egress the setup step also gets
     "review": {"dependency_lockfile": (str, ""),
                "human_prs": (bool, False)},  # review non-Builder pull requests
     "merge": {"ordinary": (MERGE_MODES, "human"),
@@ -53,7 +59,7 @@ def check_string(where, value, in_list=False):
     if in_list and "," in value:
         # Lists are written comma-separated (hb.read_list splits them again),
         # so a comma would split the item.
-        raise PolicyError(f"{where} contains a comma; give each path its own "
+        raise PolicyError(f"{where} contains a comma; give each one its own "
                           f"item")
     if in_list and not value.strip():
         raise PolicyError(f"{where} is empty")
@@ -69,6 +75,23 @@ def check_slug(where, value):
         raise PolicyError(f"{where} is not an App slug (letters, digits and "
                           f"hyphens only)")
     return value
+
+
+def check_host(where, value):
+    """A setup host opens network egress, so only a plain hostname passes.
+    The port is hive's to choose, and a wildcard or an IP address would open
+    more than one named host."""
+    if len(value) > HOST_MAX or not HOST.fullmatch(value):
+        raise PolicyError(
+            f"{where} is not a hostname hive accepts: {value!r}. Write it "
+            f"like proxy.golang.org: lowercase letters, digits, hyphens and "
+            f"dots, at least two labels, the last one letters only; no "
+            f"scheme, port, path, wildcard or IP address")
+    return value
+
+
+# (table, key) -> a further check on each item of that list.
+ITEM_CHECKS = {("builder", "setup_hosts"): check_host}
 
 
 def parse(text):
@@ -99,6 +122,9 @@ def parse(text):
                     raise PolicyError(f"{where} is not a list")
                 value = tuple(check_string(f"an item of {where}", item, True)
                               for item in given[key])
+                if (table, key) in ITEM_CHECKS:
+                    for item in value:
+                        ITEM_CHECKS[table, key](f"an item of {where}", item)
             elif kind is bool:
                 # Only a TOML boolean: "true" and 1 are not one.
                 if not isinstance(given[key], bool):
@@ -154,6 +180,12 @@ def flag(value):
     return "true" if value else "false"
 
 
+def endpoints(hosts):
+    """Harden Runner's `allowed-endpoints` form: host:port, space-separated.
+    The port is fixed here; a policy file can't choose one."""
+    return " ".join(f"{host}:443" for host in hosts)
+
+
 # Role -> output name -> how to read it from a policy. The output names are
 # the legacy caller input names, plus POLICY_ONLY. Both reviewers add the
 # `rework` label (the Inspector on a failed review, the Judge on a rework
@@ -163,6 +195,7 @@ ROLES = {
         "protected-paths": lambda p: join(p["builder"]["protected_paths"]),
         "trusted-reviewer-apps": lambda p: join(
             s for s in (p["apps"]["inspector"], p["apps"]["judge"]) if s),
+        "setup-hosts": lambda p: endpoints(p["builder"]["setup_hosts"]),
     },
     "inspector": {
         "human-merge-paths": lambda p: join(p["merge"]["human_merge_paths"]),
@@ -186,7 +219,7 @@ ROLES = {
 
 # Outputs that never had a caller input. `--input` refuses them, and without
 # a file each one is its schema default.
-POLICY_ONLY = frozenset({"human-prs"})
+POLICY_ONLY = frozenset({"human-prs", "setup-hosts"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated
 # (cacack/hive#39). When the inputs are removed from the workflows, delete
