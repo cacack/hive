@@ -361,6 +361,7 @@ jobs:
           claude_args: >-
             --plugin-dir .hive/plugin
             --agent hive:inspector
+            --append-system-prompt-file .hive/plugin/standards/writing.md
             --model ${{ env.CLAUDE_MODEL }}
             --max-turns 30
             --setting-sources user

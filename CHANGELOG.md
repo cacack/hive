@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.8](https://github.com/cacack/hive/compare/v0.5.7...v0.5.8) (2026-12-14)
+
+
+### Features
+
+* **agents:** give every role one writing standard for its output ([127d812](https://github.com/cacack/hive/commit/127d8129c5df53ef441433f5acc367c6b70155d5))
+
+
+### Bug Fixes
+
+* **judge:** hold claude-code-action at 1.0.290 for the Judge ([b6c2af4](https://github.com/cacack/hive/commit/b6c2af4b5b8d2c4259675098dd01ee85e2b980ca))
+
+
+### Documentation
+
+* **brand:** add marks for hive and its GitHub identities ([19e0369](https://github.com/cacack/hive/commit/19e0369dc0b021fb3e8249560d73ceb997c4ce55))
+
 ## [0.5.7](https://github.com/cacack/hive/compare/v0.5.6...v0.5.7) (2026-12-14)
 
 
