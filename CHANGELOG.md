@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.7](https://github.com/cacack/hive/compare/v0.5.6...v0.5.7) (2026-12-14)
+
+
+### Bug Fixes
+
+* **builder:** allow Docker Hub's S3 layer host in the think job ([99ec613](https://github.com/cacack/hive/commit/99ec613a94da8570ab617c58970d6f16d8e1fff5))
+* **builder:** title the pull request by the repository's rule, separately from the commit subject ([989182b](https://github.com/cacack/hive/commit/989182b186dd6690e0f939ecc0ae2a5ced8dd3a1))
+* make commit_patch identity independent of git env vars ([a3a98e4](https://github.com/cacack/hive/commit/a3a98e443affaa9baa0bec8db0dd3bbb6922fd8c))
+
+
+### Documentation
+
+* **agents:** tell roles to describe links, not quote them ([ac04420](https://github.com/cacack/hive/commit/ac04420cac80dc3999811945ed30d64b0859c2db))
+* decide a writing standard and a post shape for the roles ([50e4818](https://github.com/cacack/hive/commit/50e481831346acc87cbec15dc406507c9acbcf1b))
+
 ## [0.5.6](https://github.com/cacack/hive/compare/v0.5.5...v0.5.6) (2026-12-14)
 
 
