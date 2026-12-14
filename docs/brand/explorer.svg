@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="hive Explorer">
+  <title>hive Explorer</title>
+  <rect width="240" height="240" fill="#bcd142"/>
+  <path d="M120 36 192.75 78V162L120 204 47.25 162V78Z" fill="none" stroke="#16181b" stroke-width="16"/>
+  <path d="M120 72 166.2 152 120 125 73.8 152Z" fill="#16181b" transform="rotate(30 120 120)"/>
+</svg>
