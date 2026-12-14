@@ -1,11 +1,11 @@
 # The hive's policy for this repository (read from main only). Every role
 # but the Planner reads it; an invalid file stops them all, so watch the
-# first run after any edit. Decision 0018 sets what goes here; the Judge
-# comes in a later stage.
+# first run after any edit. Decision 0018 sets what goes here.
 
 [apps]
 builder = "cacack-hive-builder"
 inspector = "cacack-hive-inspector"
+judge = "cacack-hive-judge"
 
 [merge]
 # 0018: a person merges every pull request here. Changing this needs a

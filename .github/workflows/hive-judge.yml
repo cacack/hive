@@ -1,0 +1,39 @@
+name: Hive Judge
+
+# hive's own Judge, on this repository (decision 0018). Rules on each pull
+# request the Inspector marks `inspected`: merge, rework, or a person
+# decides. merge.ordinary is "human" here, so a merge ruling waits for a
+# person and the Judge never merges. Pinned to the same release as the
+# other hive-*.yml callers.
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue whose reviewed Builder pull request to rule on
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  judge:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'inspected'
+    uses: cacack/hive/.github/workflows/judge.yml@337d17632182fba42ee6af08bd54d51bc6aec4c1 # v0.5.5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+      id-token: write
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01R9AKTGnFJQn72FPYWxbDt8
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
+    secrets:
+      JUDGE_APP_ID: ${{ secrets.JUDGE_APP_ID }}
+      JUDGE_PRIVATE_KEY: ${{ secrets.JUDGE_PRIVATE_KEY }}
