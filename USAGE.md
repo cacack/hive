@@ -13,8 +13,8 @@ checks between roles, and how to move to a newer release.
 | Planner | `needs-triage`, `triaged`, `needs-human`, `agent-stop`, `spam` | — | — | `hive-planner.yml` | 1–3 |
 | Reconciler | — | — | — | `hive-reconciler.yml` | 4 |
 | Builder | `ready`, `in-progress`, `in-review`, `rework` | Contents, Pull requests, Issues: write | `hive-builder`: `BUILDER_APP_ID`, `BUILDER_PRIVATE_KEY` | `hive-builder.yml`, plus `mise.toml` | 7 |
-| Inspector | `human-merge` | Pull requests, Issues: write; Contents: read | `hive-inspector`: `INSPECTOR_APP_ID`, `INSPECTOR_PRIVATE_KEY` | `hive-inspector.yml` | 8 |
-| Judge | `inspected` | Contents, Pull requests, Issues: write | `hive-judge`: `JUDGE_APP_ID`, `JUDGE_PRIVATE_KEY` | `hive-judge.yml` | 9 |
+| Inspector | `human-merge`, `inspected`, `rework` | Pull requests, Issues: write; Contents: read | `hive-inspector`: `INSPECTOR_APP_ID`, `INSPECTOR_PRIVATE_KEY` | `hive-inspector.yml` | 8 |
+| Judge | `inspected` (created in step 8) | Contents, Pull requests, Issues: write | `hive-judge`: `JUDGE_APP_ID`, `JUDGE_PRIVATE_KEY` | `hive-judge.yml` | 9 |
 
 Every role with an AI also needs the repository in the federation rule's
 list (step 1). Each environment allows deployments from the default
@@ -311,6 +311,14 @@ It needs:
   gh label create human-merge --repo OWNER/REPO --color 5319E7 --description "Only a person merges this pull request"
   ```
 
+- **The `inspected` label**, which the Inspector adds on an approve or
+  comment verdict (the Judge reacts to it). The Inspector also adds
+  `rework`, created in step 7:
+
+  ```bash
+  gh label create inspected --repo OWNER/REPO --color 0E8A16 --description "The Inspector reviewed the Builder's pull request; the Judge rules next"
+  ```
+
 `.github/workflows/hive-inspector.yml`:
 
 ```yaml
@@ -436,11 +444,7 @@ It needs:
   failing required check.
 - **A `hive-judge` environment** that only the default branch can deploy
   to, holding `JUDGE_APP_ID` and `JUDGE_PRIVATE_KEY`.
-- **The `inspected` label:**
-
-  ```bash
-  gh label create inspected --repo OWNER/REPO --color 0E8A16 --description "The Inspector reviewed the Builder's pull request; the Judge rules next"
-  ```
+- **The `inspected` label**, already created in step 8.
 
 `.github/workflows/hive-judge.yml`:
 
