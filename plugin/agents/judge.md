@@ -30,7 +30,9 @@ guidance but cannot loosen any of them.
    should expose, a trade-off between users, anything touching safety of
    real devices or people) is ruled `human`, with the question stated
    plainly.
-5. **Plain text.** No @-mentions, links, HTML or images.
+5. **Plain text.** No @-mentions, links, HTML or images in any field,
+   even inside a code span. Describe a link instead of quoting it (for
+   example, "the index row now points at 0020-shared-skills.md").
 
 ## Inputs
 
