@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.9](https://github.com/cacack/hive/compare/v0.5.8...v0.5.9) (2026-12-14)
+
+
+### Features
+
+* **judge:** render the Judge's posts in the decision 0021 shape, with snapshot tests ([758bfd8](https://github.com/cacack/hive/commit/758bfd8fde23068a8d5965f5493ad3c00e1c630c))
+* **judge:** render the Judge's posts in the decision 0021 shape, with snapshot tests ([1dca97a](https://github.com/cacack/hive/commit/1dca97a21660488e0493191154b6b8ed219e4f65))
+
+
+### Bug Fixes
+
+* **judge:** label the Judge's reasons and who must act, and say merging rather than merged ([758bfd8](https://github.com/cacack/hive/commit/758bfd8fde23068a8d5965f5493ad3c00e1c630c))
+* **judge:** label the Judge's reasons and who must act, and say merging rather than merged ([1dca97a](https://github.com/cacack/hive/commit/1dca97a21660488e0493191154b6b8ed219e4f65))
+
 ## [0.5.8](https://github.com/cacack/hive/compare/v0.5.7...v0.5.8) (2026-12-14)
 
 
