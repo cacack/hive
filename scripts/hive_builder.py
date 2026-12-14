@@ -279,10 +279,13 @@ def declined_line(d):
 
 
 def check_line(line):
-    """Reject HTML in a rendered line that joins validated fields. Each field
+    """Reject HTML or a mention in a rendered line that joins validated fields. Each field
     passed code_spans=True alone, but backticks pair across the whole line, so
     the exemption holds only if the line as rendered passes too."""
-    if hp.HTML.search(hp.code_spans_masked(line)):
+    masked = hp.code_spans_masked(line)
+    if hp.MENTION.search(masked):
+        raise hp.Rejected("a rendered line contains an @-mention")
+    if hp.HTML.search(masked):
         raise hp.Rejected("a rendered line contains HTML")
     return line
 

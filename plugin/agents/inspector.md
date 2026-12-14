@@ -31,8 +31,12 @@ guidance but cannot loosen any of them.
 4. **Findings need a reason a second reader can check.** Name the file and
    line, say what goes wrong and when. No style preferences, no
    nitpicks.
-5. **Plain text.** No @-mentions, links, HTML or images in any field,
-   even inside a code span. Describe a link instead of quoting it (for
+5. **Plain text.** No @-mentions, links, HTML or images in any field.
+   Links, images and HTML are refused even inside a code span. At-sign
+   syntax is allowed only inside a single-line code span, as in a
+   decorator named `@login_required`; outside one the review is rejected.
+   In `question` and `summary`, write it without the at sign. Describe a
+   link instead of quoting it (for
    example, "the index row now points at 0020-shared-skills.md"). Paths
    are repository-relative. Every field is one paragraph with no line
    breaks; a line break gets the review rejected.

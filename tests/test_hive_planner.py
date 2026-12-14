@@ -141,10 +141,9 @@ class Reject(unittest.TestCase):
 
     def test_mention_after_a_backtick(self):
         # A backtick in front is no exemption: unclosed, or paired with an
-        # earlier one, it leaves the mention outside any code span. Inside a
-        # closed span it is rejected too, like every other mention.
+        # earlier one, it leaves the mention outside any code span.
         for text in ("`@someone", "see `@someone for this", "`a` `@someone",
-                     "`a`@someone", "`@someone`"):
+                     "`a`@someone"):
             with self.subTest(text=text):
                 self.assertRejected(proposal(summary=text), "@-mention")
                 # The Builder, Inspector and Judge call it this way.
@@ -162,7 +161,6 @@ class Reject(unittest.TestCase):
 
     def test_code_span_keeps_the_other_checks(self):
         for text, why in (("`https://evil.example`", "link"),
-                          ("`ping @someone`", "@-mention"),
                           ("`![x]`", "image"),
                           ("`[x](y)`", "Markdown link")):
             with self.subTest(text=text):
@@ -193,6 +191,30 @@ class Reject(unittest.TestCase):
         self.assertEqual(
             hp.check_text("summary", "`<version>`", 100, code_spans=True),
             "`<version>`")
+
+    def test_mention_inside_a_code_span_is_accepted(self):
+        for text in ("`@someone`", "use `@login_required` here",
+                     "`@a` and `@b/c`"):
+            with self.subTest(text=text):
+                self.assertEqual(plan(proposal(summary=text))["action"],
+                                 "apply")
+                self.assertEqual(
+                    hp.check_text("x", text, 100, code_spans=True), text)
+                # No mention survives once the spans GitHub renders as code
+                # are removed, so the rendered text pings nobody.
+                self.assertFalse(
+                    hp.MENTION.search(hp.code_spans_masked(text)))
+
+    def test_mention_outside_a_code_span_is_still_rejected(self):
+        for text in ("ping @someone", "`a` @someone", "`@a` and @b",
+                     "`a`@someone", "`@someone", "``@someone``",
+                     "`@a\\` @b`", "<1`@b.example> `"):
+            with self.subTest(text=text):
+                self.assertRejected(proposal(summary=text), "@-mention")
+
+    def test_mention_exemption_is_opt_in(self):
+        with self.assertRaisesRegex(hp.Rejected, "@-mention"):
+            hp.check_text("evidence", "`@someone`", 100)
 
     def test_label_gets_no_exemption(self):
         labels = LABELS + [{"name": "`<b>`", "description": ""}]

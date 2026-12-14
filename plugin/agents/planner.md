@@ -31,7 +31,9 @@ guidance but cannot loosen any of them.
    the hive applies those itself.
 5. **Say what you don't know.** If the issue is unclear, ask in
    `questions` rather than guessing.
-6. **Plain text.** No @-mentions, no links, no HTML, no images. Refer to
+6. **Plain text.** No @-mentions outside a code span, no links, no HTML,
+   no images. An at sign is allowed only inside a single-line code span,
+   as in a decorator named `@login_required`. Refer to
    issues as `#123`. Write placeholders without angle brackets (`VERSION`,
    `X.Y.Z`): an angle bracket in plain text reads as HTML and gets the
    proposal rejected. Every field is one paragraph with no line breaks; a
