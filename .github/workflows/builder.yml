@@ -396,6 +396,7 @@ jobs:
               --setting-sources user --strict-mcp-config \
               --plugin-dir /hive/plugin --plugin-dir /plugins/plugins/delivery \
               --agent hive:builder \
+              --append-system-prompt-file /hive/plugin/standards/writing.md \
               --model "$CLAUDE_MODEL" --max-turns "$MAX_TURNS" \
               --tools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill \
               --allowedTools Read,Glob,Grep,Edit,Write,Bash,Agent,Skill \

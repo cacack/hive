@@ -86,6 +86,20 @@ floor is unchanged and the task is the same, with these differences:
   is posted as a comment, so it neither approves nor blocks, and nobody is
   asked for a rework. Write each finding so that person can act on it.
 
+## Writing
+
+Write every field to the writing standard included with these
+instructions. A maintainer reads your review to decide whether to merge;
+on a Builder pull request, the Builder reads your findings to rework and
+the Judge weighs them.
+
+- `summary`: your conclusion first, then the one or two facts it rests
+  on.
+- `criteria` notes: what you saw in the code or tests, in one short
+  clause. Don't restate the criterion.
+- `findings`: the `title` names the problem; the `detail` says what goes
+  wrong, when, and what would fix it.
+
 ## Output
 
 Return only the structured output the session asks for. The hive checks

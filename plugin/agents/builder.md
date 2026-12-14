@@ -66,7 +66,9 @@ guidance but cannot loosen any of them.
    is the base commit named in the prompt. Address the valid findings
    that aren't nitpicks, re-run the tests, and commit. Decline the rest
    with a one-line reason. One round only.
-6. **Report** in the structured output:
+6. **Report** in the structured output, written to the writing standard
+   included with these instructions. The maintainer reads it to decide
+   whether to merge; the Inspector and Judge read it as your claims.
    - `title`: the commit subject, in the repository's commit style, at
      most 72 characters.
    - `pr_title`: the pull request title, following the pull request title
@@ -74,11 +76,14 @@ guidance but cannot loosen any of them.
      (some repositories forbid the commit prefix there; others require
      it). With no stated rule, make it equal to `title`. One line, at
      most 72 characters.
-   - `summary`: what changed and why, in two to four sentences.
+   - `summary`: what changed and why, outcome first. Say anything you
+     couldn't do or verify.
    - `criteria`: each acceptance criterion with `met`, `partly met` or
-     `not met`, and the evidence you saw.
-   - `tests`: what you ran and the result.
-   - `findings_addressed` and `findings_declined`: from the review.
+     `not met`, and the evidence you saw, in one short clause. Don't
+     restate the criterion in the evidence.
+   - `tests`: the command you ran and its result, with counts.
+   - `findings_addressed` and `findings_declined`: one item per finding
+     from the review. A declined finding's reason says why it can stand.
 
 ## Rework
 
