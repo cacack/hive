@@ -6,13 +6,12 @@
 ### Features
 
 * **judge:** render the Judge's posts in the decision 0021 shape, with snapshot tests ([758bfd8](https://github.com/cacack/hive/commit/758bfd8fde23068a8d5965f5493ad3c00e1c630c))
-* **judge:** render the Judge's posts in the decision 0021 shape, with snapshot tests ([1dca97a](https://github.com/cacack/hive/commit/1dca97a21660488e0493191154b6b8ed219e4f65))
 
 
 ### Bug Fixes
 
 * **judge:** label the Judge's reasons and who must act, and say merging rather than merged ([758bfd8](https://github.com/cacack/hive/commit/758bfd8fde23068a8d5965f5493ad3c00e1c630c))
-* **judge:** label the Judge's reasons and who must act, and say merging rather than merged ([1dca97a](https://github.com/cacack/hive/commit/1dca97a21660488e0493191154b6b8ed219e4f65))
+* **judge:** go back to claude-code-action 1.0.296; the 0.5.8 hold rested on a wrong diagnosis, the failures were the workspace's credit running out ([b601aff](https://github.com/cacack/hive/commit/b601affc791dd8e979a7ddda92317c6f3a5ea1a8))
 
 ## [0.5.8](https://github.com/cacack/hive/compare/v0.5.7...v0.5.8) (2026-12-14)
 
