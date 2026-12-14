@@ -151,7 +151,11 @@ Controls enforced outside the prompt:
 
 - Per-job token permissions; the AI's job can't write.
 - `--tools Read,Glob,Grep` and `--setting-sources user` (none of the
-  repository's Claude settings, hooks or `CLAUDE.md`).
+  repository's Claude settings or hooks).
+- The reviewers replace the head's `CLAUDE.md`, `CLAUDE.local.md` and
+  `AGENTS.md` with the default branch's copies before the model starts,
+  in every mode; the list grows if Claude Code loads another name
+  ([flows](flows.md#what-the-reviewers-can-read)).
 - Turn limit and job timeouts.
 - Workload identity federation: no stored Claude credential.
 - One concurrent run per issue.

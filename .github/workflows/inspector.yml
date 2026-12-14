@@ -281,24 +281,27 @@ jobs:
           python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --out .hive-context/context.json "${flags[@]}"
 
+      # Claude Code loads these as guidance on its own, so a pull request
+      # could steer its own review (#138). Every mode: the head's
+      # CLAUDE.md, CLAUDE.local.md and AGENTS.md go, any case, any depth,
+      # outside hive's own checkout, and the default branch's copies come
+      # back. `--setting-sources user` is not relied on. The diff file still
+      # shows what the pull request changed in them.
+      - name: Take the memory files from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .hive/scripts/hive_memory.py --repo "$TARGET" --root .
+
       # The Builder can't change `.github/`, but a person's pull request can.
       # Its copy of `.github/hive/` must never be the guidance the reviewer
       # reads, so the directory goes and the overlay comes back from the
-      # default branch. Its `CLAUDE.md` files go too: Claude Code loads them
-      # as guidance on its own. The diff file still shows what the pull
-      # request changed in any of them.
+      # default branch. The diff file still shows what the pull request
+      # changed there.
       - name: Remove the head's guidance and take the overlay from the default branch
         if: needs.gate.outputs.mode == 'pr'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Every memory file outside hive's own checkout. A line break in a
-          # path is replaced, so a path can't write a workflow command.
-          find . -path ./.hive -prune -o \( -name CLAUDE.md -o -name CLAUDE.local.md \) -prune -print0 \
-            | while IFS= read -r -d '' file; do
-                rm -rf -- "$file"
-                printf 'removed: %s\n' "${file//[$'\n\r']/?}"
-              done
           # A link here would send the writes below somewhere else.
           if [ -L .github ]; then rm -f .github; fi
           rm -rf .github/hive

@@ -249,6 +249,17 @@ jobs:
             --inspector-login "$INSPECTOR" --out .hive-context/context.json
           gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
 
+      # Claude Code loads these as guidance on its own, so a pull request
+      # could steer its own review (#138). Every mode: the head's
+      # CLAUDE.md, CLAUDE.local.md and AGENTS.md go, any case, any depth,
+      # outside hive's own checkout, and the default branch's copies come
+      # back. `--setting-sources user` is not relied on. The diff file still
+      # shows what the pull request changed in them.
+      - name: Take the memory files from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .hive/scripts/hive_memory.py --repo "$TARGET" --root .
+
       # Source to read, never to run: wheels from the default branch's
       # lockfile, checked against its hashes (scripts/hive_deps.py).
       - name: Fetch dependency source
