@@ -607,5 +607,7 @@ jobs:
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
             --scanner-result "$SCAN_RESULT" --out "$RUNNER_TEMP/plan.json"
-          jq -r '.action, (.title // .reason), (.body // "")' "$RUNNER_TEMP/plan.json"
+          jq -r '.action,
+            (if .title then "commit: \(.title)\npull request: \(.pr_title)" else .reason end),
+            (.body // "")' "$RUNNER_TEMP/plan.json"
           git apply --stat out/builder.patch || true
