@@ -26,6 +26,7 @@ judge = "hive-judge"
 
 [builder]
 protected_paths = ["infra/", "Makefile"]
+setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
 
 [review]
 dependency_lockfile = "uv.lock"
@@ -93,7 +94,9 @@ class Parse(unittest.TestCase):
         self.assertEqual(hpol.parse(FULL), {
             "apps": {"builder": "hive-builder", "inspector": "hive-inspector",
                      "judge": "hive-judge"},
-            "builder": {"protected_paths": ("infra/", "Makefile")},
+            "builder": {"protected_paths": ("infra/", "Makefile"),
+                        "setup_hosts": ("dl.google.com", "proxy.golang.org",
+                                        "sum.golang.org")},
             "review": {"dependency_lockfile": "uv.lock", "human_prs": True},
             "merge": {"ordinary": "auto", "human_merge_paths": (
                 "pyproject.toml", "src/pkg/commands*.py")}})
@@ -101,7 +104,7 @@ class Parse(unittest.TestCase):
     def test_an_empty_file_is_all_defaults(self):
         self.assertEqual(hpol.parse(""), {
             "apps": {"builder": "", "inspector": "", "judge": ""},
-            "builder": {"protected_paths": ()},
+            "builder": {"protected_paths": (), "setup_hosts": ()},
             "review": {"dependency_lockfile": "", "human_prs": False},
             "merge": {"ordinary": "human", "human_merge_paths": ()}})
 
@@ -195,6 +198,65 @@ class Parse(unittest.TestCase):
             with self.subTest(slug=slug):
                 self.assert_invalid(f'[apps]\njudge = "{slug}"\n',
                                     "apps.judge is not an App slug")
+
+    def test_reads_the_setup_hosts(self):
+        policy = hpol.parse(
+            '[builder]\nsetup_hosts = ["dl.google.com", "proxy.golang.org", '
+            '"sum.golang.org"]\n')
+        self.assertEqual(policy["builder"]["setup_hosts"], (
+            "dl.google.com", "proxy.golang.org", "sum.golang.org"))
+
+    def test_setup_hosts_default_to_none(self):
+        for text in ("", "[builder]\n", "[builder]\nsetup_hosts = []\n"):
+            with self.subTest(text=text):
+                self.assertEqual(hpol.parse(text)["builder"]["setup_hosts"], ())
+
+    def test_rejects_a_setup_host_that_is_not_a_plain_hostname(self):
+        for host in ("*.example.com", "*", "example.com:443",
+                     "https://example.com/x", "example.com/x", "1.2.3.4",
+                     "[::1]", "Example.com", "localhost", "example.com.",
+                     ".example.com", "a..example.com", " example.com",
+                     "example.com ", "a b.example.com", "a\\tb.example.com",
+                     "-a.example.com", "a-.example.com", "a_b.example.com",
+                     "example.c0m", "a" * 64 + ".example.com",
+                     ".".join(["a" * 60] * 4) + ".example.com"):
+            with self.subTest(host=host):
+                self.assert_invalid(
+                    f'[builder]\nsetup_hosts = ["proxy.golang.org", "{host}"]\n',
+                    "an item of builder.setup_hosts is not a hostname")
+
+    def test_accepts_a_setup_host_at_the_length_limits(self):
+        label = "a" * 63
+        longest = ".".join([label] * 3 + ["a" * 57, "com"])
+        self.assertEqual(len(longest), hpol.HOST_MAX)
+        for host in (f"{label}.example.com", longest, "x.io"):
+            with self.subTest(host=host):
+                policy = hpol.parse(f'[builder]\nsetup_hosts = ["{host}"]\n')
+                self.assertEqual(policy["builder"]["setup_hosts"], (host,))
+
+    def test_every_item_check_names_a_list_key(self):
+        # A check keyed on a name the schema no longer has would never run.
+        for table, key in hpol.ITEM_CHECKS:
+            with self.subTest(key=f"{table}.{key}"):
+                self.assertIs(hpol.SCHEMA[table][key][0], list)
+
+    def test_a_setup_host_keeps_the_list_checks(self):
+        self.assert_invalid('[builder]\nsetup_hosts = ["a.com,b.com"]\n',
+                            "an item of builder.setup_hosts contains a comma; "
+                            "give each one its own item")
+        self.assert_invalid('[builder]\nsetup_hosts = ["a.com\\nb.com"]\n',
+                            "an item of builder.setup_hosts contains a line "
+                            "break")
+        self.assert_invalid('[builder]\nsetup_hosts = [""]\n',
+                            "an item of builder.setup_hosts is empty")
+        self.assert_invalid('[builder]\nsetup_hosts = [1]\n',
+                            "an item of builder.setup_hosts is not a string")
+
+    def test_rejects_setup_hosts_that_are_not_a_list(self):
+        for value in ('"dl.google.com"', "true", "443"):
+            with self.subTest(value=value):
+                self.assert_invalid(f"[builder]\nsetup_hosts = {value}\n",
+                                    "builder.setup_hosts is not a list")
 
 
 class Fetch(unittest.TestCase):
@@ -301,12 +363,25 @@ class ResolveWithoutAFile(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         hpol.resolve("inspector", policy, {"human-prs": value})
 
+    def test_setup_hosts_are_empty_without_a_file(self):
+        for inputs in ({}, LEGACY["builder"]):
+            settings, _ = hpol.resolve("builder", None, inputs)
+            self.assertEqual(settings["setup-hosts"], "")
+
+    def test_setup_hosts_have_no_input(self):
+        for policy in (None, hpol.parse(FULL)):
+            with self.subTest(policy=policy):
+                with self.assertRaises(ValueError):
+                    hpol.resolve("builder", policy,
+                                 {"setup-hosts": "evil.example.com:443"})
+
     def test_unset_inputs_take_the_legacy_defaults(self):
         self.assertEqual(hpol.resolve("judge", None, {}), ({
             "inspector-login": "", "judge-login": "", "auto-merge": "false",
             "dependency-lockfile": ""}, []))
         self.assertEqual(hpol.resolve("builder", None, {}), (
-            {"protected-paths": "", "trusted-reviewer-apps": ""}, []))
+            {"protected-paths": "", "trusted-reviewer-apps": "",
+             "setup-hosts": ""}, []))
 
     def test_every_role_resolves_the_legacy_input_names(self):
         self.assertEqual(
@@ -322,7 +397,21 @@ class ResolveWithAFile(unittest.TestCase):
     def test_builder(self):
         self.assertEqual(hpol.resolve("builder", hpol.parse(FULL), {}), ({
             "protected-paths": "infra/,Makefile",
-            "trusted-reviewer-apps": "hive-inspector,hive-judge"}, []))
+            "trusted-reviewer-apps": "hive-inspector,hive-judge",
+            "setup-hosts": "dl.google.com:443 proxy.golang.org:443 "
+                           "sum.golang.org:443"}, []))
+
+    def test_setup_hosts_are_empty_unless_the_file_lists_them(self):
+        for text, value in (
+                ("", ""), ("[builder]\nsetup_hosts = []\n", ""),
+                ('[builder]\nprotected_paths = ["infra/"]\n', ""),
+                ('[builder]\nsetup_hosts = ["dl.google.com"]\n',
+                 "dl.google.com:443")):
+            with self.subTest(text=text):
+                settings, warnings = hpol.resolve(
+                    "builder", hpol.parse(text), {})
+                self.assertEqual(settings["setup-hosts"], value)
+                self.assertEqual(warnings, [])
 
     def test_inspector(self):
         self.assertEqual(hpol.resolve("inspector", hpol.parse(FULL), {}), ({
@@ -354,7 +443,8 @@ class ResolveWithAFile(unittest.TestCase):
     def test_defaults_are_no_looser_than_today(self):
         policy = hpol.parse("")
         expected = {
-            "builder": {"protected-paths": "", "trusted-reviewer-apps": ""},
+            "builder": {"protected-paths": "", "trusted-reviewer-apps": "",
+                        "setup-hosts": ""},
             "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
                           "reviewer-login": "", "builder-login": "",
                           "human-prs": "false"},
