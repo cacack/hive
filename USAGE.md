@@ -190,6 +190,31 @@ The Builder turns an issue a maintainer marks `ready` into a pull request
   tests with no network) tasks. CI should run the same tasks. The Builder
   can never change `mise.toml`, `.mcp.json`, or anything under `.github/`
   or `.claude/`.
+
+  Setup runs with network, but only to hive's fixed hosts (mise, PyPI,
+  GitHub). A toolchain that downloads from anywhere else lists its hosts
+  in `builder.setup_hosts` in [the policy file](#the-policy-file)
+  ([0019](docs/decisions/0019-setup-hosts.md)). A Go repository needs its
+  toolchain's host and the two module hosts:
+
+  ```toml
+  [builder]
+  setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
+  ```
+
+  Anyone who can merge to the default branch can change the list. The
+  Builder never can, and a pull request never sets it for its own run.
+  Move every hive pin to a release that knows the key before adding it
+  ([the policy file](#the-policy-file)). On a private repository, weigh
+  each host: a package index or module proxy can carry the repository's
+  contents out during setup
+  ([0019](docs/decisions/0019-setup-hosts.md#consequences)).
+
+  Setup and the session share the workspace, `~/.local/share/mise` and
+  `~/.cache`, and nothing else. A download outside those is gone when the
+  session starts, so a Go repository sets `GOMODCACHE` under `~/.cache`
+  in `mise.toml`. An untracked file that setup leaves in the workspace
+  ends up in the pull request unless `.gitignore` covers it.
 - **The labels** `ready`, `in-progress` and `in-review`:
 
   ```bash
@@ -477,6 +502,7 @@ judge = "my-hive-judge"
 
 [builder]
 protected_paths = ["docs/security/"]
+setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
 
 [review]
 dependency_lockfile = "uv.lock"
@@ -489,7 +515,8 @@ human_merge_paths = ["pyproject.toml", "uv.lock"]
 
 Every key is optional. A missing key grants nothing: no App is trusted
 and merges wait for a person. The two path lists default to empty, which
-adds no paths beyond the floor, so list every path you rely on:
+adds no paths beyond the floor, so list every path you rely on. The host
+list defaults to empty too, which opens no host beyond hive's fixed ones:
 
 | Key | Type | Default | Read by | What it sets |
 |---|---|---|---|---|
@@ -497,6 +524,7 @@ adds no paths beyond the floor, so list every path you rely on:
 | `apps.inspector` | string | `""` | Builder, Inspector, Judge, Reconciler | The Inspector App's slug. The Builder accepts its `rework`, the Inspector skips commits it already reviewed, its `inspected` label may start the Judge, the Judge weighs its review, and the reconciler trusts its state labels |
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
 | `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
+| `builder.setup_hosts` | list of strings | `[]` | Builder | Hosts the Builder's runner may reach over HTTPS while it sets up the toolchain, beyond hive's fixed ones ([0019](docs/decisions/0019-setup-hosts.md)) |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
 | `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |
@@ -508,8 +536,16 @@ adds no paths beyond the floor, so list every path you rely on:
   key out until that role is installed; nothing trusts an App that isn't
   named.
 - A path is a path or a glob; one ending in `/` covers everything under it.
-- A list item may not be empty or contain a comma (give each path its own
-  item), and no string may contain a line break.
+- A host is a lowercase hostname and nothing else: no port, wildcard,
+  scheme, path or IP address. It has at least two labels, and the last is
+  letters only (`proxy.golang.org`; not `localhost`, and not an
+  internationalized top-level domain). hive allows HTTPS (port 443) to
+  each. Don't list `example.com`: the Builder uses it to check that
+  unlisted hosts are refused. The
+  hosts stay open to the runner for the whole think job; the session's
+  container still reaches only the Claude API.
+- A list item may not be empty or contain a comma (give each path or host
+  its own item), and no string may contain a line break.
 
 The file is read from the default branch only, never from a pull request,
 so a pull request can't change the rules it is judged by. Change it through

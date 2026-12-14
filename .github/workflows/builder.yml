@@ -116,6 +116,7 @@ jobs:
       round: ${{ steps.gate.outputs.round }}
       protected-paths: ${{ steps.policy.outputs.protected-paths }}
       trusted-reviewer-apps: ${{ steps.policy.outputs.trusted-reviewer-apps }}
+      setup-hosts: ${{ steps.policy.outputs.setup-hosts }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -215,6 +216,11 @@ jobs:
     outputs:
       usage: ${{ steps.result.outputs.usage }}
     steps:
+      # The fixed list is the floor. Its last line adds the hosts the policy
+      # file lists in builder.setup_hosts, each on port 443 (decision 0019);
+      # with none, the line is empty. The list holds for the whole job, while
+      # the runner holds the Claude token: after setup, run nothing from the
+      # repository on the runner itself, only in the session container.
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -244,6 +250,7 @@ jobs:
             production.cloudfront.docker.com:443
             archive.ubuntu.com:80
             security.ubuntu.com:80
+            ${{ needs.gate.outputs.setup-hosts }}
 
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -309,6 +316,36 @@ jobs:
           docker run --rm -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
             bash -c 'mise trust && mise install && mise run setup'
+
+      # The block must still hold with the policy's hosts added (decision
+      # 0019). Same image and network as the setup; no workspace, no volumes,
+      # no token.
+      - name: Check that other hosts are still refused
+        run: |
+          # The container exits 0 whatever curl returns, so a failure of
+          # docker itself (no image, no curl) can't pass for a refusal. Any
+          # curl failure counts as refused, a timeout or a DNS error too:
+          # only a completed request shows the block is open.
+          out=$(docker run --rm "$IMAGE" bash -c '
+            command -v curl > /dev/null || exit 3
+            curl -sS -o /dev/null --max-time 10 https://example.com
+            echo "probe-curl-exit=$?"') || {
+            echo "::error::The egress check could not run its container."
+            exit 1
+          }
+          case "$out" in
+            probe-curl-exit=0)
+              echo "::error::The setup container reached example.com, a host hive never allows. Either builder.setup_hosts in .github/hive/hive.toml lists example.com (remove it; this check uses that host), or the egress block does not hold. See the runbook's Egress section."
+              exit 1
+              ;;
+            probe-curl-exit=[1-9]*)
+              echo "example.com is refused, as it should be (curl exit ${out#*=})."
+              ;;
+            *)
+              echo "::error::The egress check gave no result."
+              exit 1
+              ;;
+          esac
 
       - name: Exchange the federation token
         env:
