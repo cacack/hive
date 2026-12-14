@@ -1,5 +1,7 @@
 # hive
 
+<img src="docs/brand/hive.svg" width="96" alt="The hive mark: a hexagon, half hollow and half solid">
+
 Event-driven AI agent roles for GitHub repositories, built on zero trust.
 
 A hive is a set of narrow roles (a Planner, a Builder, an Inspector, and
@@ -64,6 +66,7 @@ store or leak. Full setup is in [USAGE.md](USAGE.md).
 - [docs/architecture/model.md](docs/architecture/model.md): the idea behind it: stigmergy and the beekeeper
 - [docs/architecture/flows.md](docs/architecture/flows.md): who wakes whom, credentials, identities and models, with diagrams
 - [docs/decisions/](docs/decisions/): why it's built this way
+- [docs/brand/](docs/brand/README.md): the marks and colors for hive and its roles
 - [docs/guides/workload-identity-federation.md](docs/guides/workload-identity-federation.md): Claude Console setup
 - [docs/operations/runbook.md](docs/operations/runbook.md): stopping, retrying, reading rejections
 - [docs/operations/rollout.md](docs/operations/rollout.md): bringing a repository onto hive, and moving it to a newer release
