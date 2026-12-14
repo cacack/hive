@@ -1,6 +1,6 @@
 ---
 name: beekeeper
-description: The maintainer's status check on the hive running in this repository. Reports what is stuck, what waits on the maintainer, whether a release or pin move is due, what is in flight, and proposes which triaged issues to mark ready next. Use when the maintainer asks "what's next", "status", "what's the hive doing", or "what should be ready".
+description: The maintainer's status check on the hive running in this repository. Reports what is stuck, what waits on the maintainer, whether a release or pin move is due, what is in flight, and proposes which triaged issues to mark ready next. Use when the maintainer asks "what's next", "what should we work on next", "status", "what's the hive doing", or "what should be ready". In this repository, use it instead of any general what's-next or todo skill.
 ---
 
 # Beekeeper
