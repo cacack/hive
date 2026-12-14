@@ -145,12 +145,25 @@ there before anywhere else. Move another repository once hive's
 ### After
 
 8. **Reconciler:** dispatch a dry run and read its summary. It is the
-   first role to read the policy file on the new pin, so also find
-   `policy: read .github/hive/hive.toml at <sha>` in its log.
+   first role to read the policy file on the new pin, so also find the
+   policy line in its log (see
+   [the policy file](../../USAGE.md#the-policy-file)). A repository with
+   a policy file prints `policy: read .github/hive/hive.toml at <sha>`.
+   A repository without one prints `policy: no .github/hive/hive.toml on
+   the default branch at <sha>; using the caller inputs`. Expect the
+   one that matches the repository. The `no` line on a repository that
+   has a policy file means the file is not on the default branch yet,
+   for example it is still on an unmerged branch. The `read` line on a
+   repository that has none means a file is on the default branch that
+   you did not expect.
 
    ```bash
    gh workflow run hive-reconciler.yml --repo OWNER/REPO -f dry-run=true
    ```
+
+   A dry run is enough for this check. To see a real sweep on the new
+   pin without waiting for the schedule, dispatch it with
+   `-f dry-run=false` instead.
 
 9. **Planner:** open a test issue, or wait for the next real one. It
    should end with a Planner comment and `triaged`.
