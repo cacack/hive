@@ -36,6 +36,7 @@ def diff(path="src/app.py", body="+x = 1\n", header=""):
 
 def fields(**overrides):
     base = {"title": "ci: enforce an 80% coverage floor",
+            "pr_title": "enforce an 80% coverage floor",
             "summary": "Adds fail_under = 80.",
             "criteria": [{"criterion": "CI fails below 80%", "status": "met",
                           "evidence": "fail_under in pyproject.toml"}],
@@ -216,9 +217,42 @@ class Fields(unittest.TestCase):
                     hb.check_fields(fields(findings_declined=[
                         {"finding": "f", "reason": bad}]))
 
+    def test_rejects_bad_pr_title(self):
+        for bad in ("x" * 73, "", "a\nb", "see <b>"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(hb.hp.Rejected):
+                    hb.check_fields(fields(pr_title=bad))
+        f = fields()
+        del f["pr_title"]
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields(f)
+
     def test_rejects_long_title(self):
         with self.assertRaises(hb.hp.Rejected):
             hb.check_fields(fields(title="x" * 73))
+
+
+class TitleSplit(unittest.TestCase):
+    def test_commit_uses_title_and_pull_request_uses_pr_title(self):
+        plan = hb.make_plan(diff(), fields(), 45, PROTECTED, RUN_URL)
+        with mock.patch.object(hb, "commit_patch") as commit, \
+                mock.patch.object(hb, "git"), \
+                mock.patch.object(hb.hp, "gh"), \
+                mock.patch.object(hb.subprocess, "run") as run, \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
+            run.return_value.stdout = "x"
+            hb.apply_plan(plan, "o/r", 45, RUN_URL, "w", "p", ("n", "e"))
+        self.assertEqual(commit.call_args.args[2],
+                         "ci: enforce an 80% coverage floor")
+        create = [c.args[0] for c in run.call_args_list
+                  if c.args[0][:3] == ["gh", "pr", "create"]][0]
+        self.assertEqual(create[create.index("--title") + 1],
+                         "enforce an 80% coverage floor")
+
+    def test_pr_title_keeps_the_prefix_when_the_repository_wants_it(self):
+        plan = hb.make_plan(diff(), fields(pr_title="ci: x"), 45, PROTECTED,
+                            RUN_URL)
+        self.assertEqual(plan["pr_title"], "ci: x")
 
 
 class Plan(unittest.TestCase):
@@ -227,6 +261,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(plan["action"], "pr")
         self.assertEqual(plan["branch"], "hive/issue-45")
         self.assertIn("Closes #45", plan["body"])
+        self.assertEqual(plan["title"], "ci: enforce an 80% coverage floor")
+        self.assertEqual(plan["pr_title"], "enforce an 80% coverage floor")
         self.assertIn("- [x] CI fails below 80%", plan["body"])
         self.assertIn("Declined: Add --cov to addopts", plan["body"])
 

@@ -46,7 +46,7 @@ MAX_FILES = 40
 MAX_PATCH_BYTES = 200_000
 MAX_CHANGED_LINES = 2_000
 
-MAX_LEN = {"title": 72, "summary": 600, "criterion": 300, "evidence": 300,
+MAX_LEN = {"title": 72, "pr_title": 72, "summary": 600, "criterion": 300, "evidence": 300,
            "tests": 300, "finding": 300, "reason": 200}
 MAX_ITEMS = {"criteria": 10, "addressed": 10, "declined": 10}
 CRITERION_STATUS = ("met", "partly met", "not met")
@@ -292,7 +292,7 @@ def check_fields(fields):
     promise came from the AI step, so it is checked again here."""
     if not isinstance(fields, dict):
         raise hp.Rejected("the Builder's output is not an object")
-    expected = {"title", "summary", "criteria", "tests", "findings_addressed",
+    expected = {"title", "pr_title", "summary", "criteria", "tests", "findings_addressed",
                 "findings_declined"}
     if set(fields) != expected:
         raise hp.Rejected("the Builder's output has missing or unexpected fields")
@@ -308,6 +308,10 @@ def check_fields(fields):
     title = hp.check_text("title", fields["title"], MAX_LEN["title"])
     if not title or "\n" in title:
         raise hp.Rejected("title is empty or more than one line")
+    pr_title = hp.check_text("pr_title", fields["pr_title"],
+                             MAX_LEN["pr_title"])
+    if not pr_title or "\n" in pr_title:
+        raise hp.Rejected("pr_title is empty or more than one line")
     criteria = []
     for c in items("criteria", MAX_ITEMS["criteria"]):
         if not isinstance(c, dict) or set(c) != {"criterion", "status",
@@ -335,6 +339,7 @@ def check_fields(fields):
         check_line(declined_line(declined[-1]))
     return {
         "title": title,
+        "pr_title": pr_title,
         "summary": hp.check_text("summary", fields["summary"],
                                  MAX_LEN["summary"]),
         "criteria": criteria,
@@ -384,6 +389,7 @@ def make_plan(patch, fields, number, protected, run_url, think_result="success",
     except hp.Rejected as err:
         return {"action": "reject", "reason": str(err)}
     plan = {"action": "pr", "title": clean["title"],
+            "pr_title": clean["pr_title"],
             "branch": f"{BRANCH_PREFIX}{number}",
             "body": render_body(clean, number, run_url, dry_run, rework_round)}
     if rework_round is not None:
@@ -455,7 +461,7 @@ def apply_plan(plan, repo, number, run_url, workdir, patch_path, author,
                        input=plan["body"])
     else:
         subprocess.run(["gh", "pr", "create", "--repo", repo, "--head",
-                        plan["branch"], "--title", plan["title"],
+                        plan["branch"], "--title", plan["pr_title"],
                         "--body-file", "-"],
                        check=True, text=True, input=plan["body"])
     hp.gh("issue", "edit", issue, "--repo", repo, "--add-label", REVIEW_LABEL,
