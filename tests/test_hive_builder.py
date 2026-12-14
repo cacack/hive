@@ -182,6 +182,39 @@ class Fields(unittest.TestCase):
         with self.assertRaises(hb.hp.Rejected):
             hb.check_fields(fields(summary="`<version>`"))
 
+    def test_placeholder_in_a_code_span_is_accepted(self):
+        ok = [{"criterion": "Pins `pkg==<version>`", "status": "met",
+               "evidence": "`<version>` is read from `x`"}]
+        dec = [{"finding": "Use `<name>`", "reason": "`<name>` is unset"}]
+        clean = hb.check_fields(fields(criteria=ok, findings_declined=dec))
+        self.assertEqual(clean["criteria"][0]["criterion"],
+                         "Pins `pkg==<version>`")
+
+    def test_joined_pairs_cannot_leave_html_outside_a_span(self):
+        for first, second in (("` x", "<b>` y"), ("`<b>", "</b>`"),
+                              ("a `<i>` b `", "` <u>"),
+                              # each field passes alone; only the line fails
+                              ("`<b>`", "`"), ("`", "`<b>`")):
+            with self.subTest(pair=(first, second)):
+                with self.assertRaises(hb.hp.Rejected):
+                    hb.check_fields(fields(criteria=[
+                        {"criterion": first, "status": "met",
+                         "evidence": second}]))
+                with self.assertRaises(hb.hp.Rejected):
+                    hb.check_fields(fields(findings_declined=[
+                        {"finding": first, "reason": second}]))
+
+    def test_links_mentions_images_in_a_code_span_are_rejected(self):
+        for bad in ("`https://x.example`", "`@someone`", "`![a](b)`",
+                    "`[a](b)`"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(hb.hp.Rejected):
+                    hb.check_fields(fields(criteria=[
+                        {"criterion": bad, "status": "met", "evidence": "e"}]))
+                with self.assertRaises(hb.hp.Rejected):
+                    hb.check_fields(fields(findings_declined=[
+                        {"finding": "f", "reason": bad}]))
+
     def test_rejects_long_title(self):
         with self.assertRaises(hb.hp.Rejected):
             hb.check_fields(fields(title="x" * 73))

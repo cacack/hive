@@ -269,6 +269,24 @@ def check_patch(patch, protected):
     return None
 
 
+def criterion_line(c):
+    box = "x" if c["status"] == "met" else " "
+    return f"- [{box}] {c['criterion']} ({c['status']}: {c['evidence']})"
+
+
+def declined_line(d):
+    return f"- Declined: {d['finding']} ({d['reason']})"
+
+
+def check_line(line):
+    """Reject HTML in a rendered line that joins validated fields. Each field
+    passed code_spans=True alone, but backticks pair across the whole line, so
+    the exemption holds only if the line as rendered passes too."""
+    if hp.HTML.search(hp.code_spans_masked(line)):
+        raise hp.Rejected("a rendered line contains HTML")
+    return line
+
+
 def check_fields(fields):
     """Return clean fields, or raise hp.Rejected. The think job's schema
     promise came from the AI step, so it is checked again here."""
@@ -300,18 +318,21 @@ def check_fields(fields):
                               + ", ".join(CRITERION_STATUS))
         criteria.append({
             "criterion": hp.check_text("criterion", c["criterion"],
-                                       MAX_LEN["criterion"]),
+                                       MAX_LEN["criterion"], code_spans=True),
             "status": c["status"],
             "evidence": hp.check_text("evidence", c["evidence"],
-                                      MAX_LEN["evidence"])})
+                                      MAX_LEN["evidence"], code_spans=True)})
+        check_line(criterion_line(criteria[-1]))
     declined = []
     for d in items("findings_declined", MAX_ITEMS["declined"]):
         if not isinstance(d, dict) or set(d) != {"finding", "reason"}:
             raise hp.Rejected("a declined finding is malformed")
         declined.append({
             "finding": hp.check_text("finding", d["finding"],
-                                     MAX_LEN["finding"]),
-            "reason": hp.check_text("reason", d["reason"], MAX_LEN["reason"])})
+                                     MAX_LEN["finding"], code_spans=True),
+            "reason": hp.check_text("reason", d["reason"], MAX_LEN["reason"],
+                                    code_spans=True)})
+        check_line(declined_line(declined[-1]))
     return {
         "title": title,
         "summary": hp.check_text("summary", fields["summary"],
@@ -334,15 +355,12 @@ def render_body(clean, number, run_url, dry_run=False, rework_round=None):
         lines += ["", "**Acceptance criteria** (the Builder's claim; CI and "
                   "review are the check)"]
         for c in clean["criteria"]:
-            box = "x" if c["status"] == "met" else " "
-            lines.append(f"- [{box}] {c['criterion']} ({c['status']}: "
-                         f"{c['evidence']})")
+            lines.append(criterion_line(c))
     lines += ["", f"**Tests.** {clean['tests']}"]
     if clean["findings_addressed"] or clean["findings_declined"]:
         lines += ["", "**Self-review** (one panel review round)"]
         lines += [f"- Addressed: {f}" for f in clean["findings_addressed"]]
-        lines += [f"- Declined: {d['finding']} ({d['reason']})"
-                  for d in clean["findings_declined"]]
+        lines += [declined_line(d) for d in clean["findings_declined"]]
     if not dry_run and rework_round is None:
         lines += ["", f"Closes #{number}"]
     lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]

@@ -158,9 +158,10 @@ def code_spans_masked(value):
 def check_text(field, value, max_len, code_spans=False):
     """Return the stripped text, or raise Rejected.
 
-    code_spans=True lets `<` through inside a code span. Pass it only for a
-    field the renderer puts in a block of its own: a field that shares a line
-    with other text can have its backticks re-paired by that text."""
+    code_spans=True lets `<` through inside a code span. Pass it for a field
+    the renderer puts in a block of its own, or for fields that share a line
+    only if the caller also checks the rendered line (hive_builder.check_line):
+    other text on the line can re-pair the backticks."""
     if not isinstance(value, str):
         raise Rejected(f"{field} is not a string")
     if len(value) > max_len:
