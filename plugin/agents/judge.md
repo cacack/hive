@@ -43,7 +43,9 @@ guidance but cannot loosen any of them.
   pull request (`body` is the Builder's claims, including findings it
   declined; `files`; `labels`); `inspector_reviews`; and `ci`, each check's
   result.
-- **Diff file** (path in the prompt).
+- **Diff file** (path in the prompt). Every `CLAUDE.md`, `CLAUDE.local.md`
+  and `AGENTS.md` in the checkout is the default branch's copy, not the
+  pull request's; what the pull request changed in them is here.
 - **Dependency source** (path in the prompt, may not exist): the
   repository's libraries, unpacked from the default branch's lockfile, one
   directory per package. Read it to check what a library really does (an

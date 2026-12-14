@@ -93,8 +93,8 @@ The jobs, credentials and model are the Inspector's usual ones. Three
 things differ: the pull request's title and body stand in for the issue
 as the claim to check; the review is always a comment; and the
 Inspector's overlay under `.github/hive/` is taken from the default
-branch, not from the pull request's head, whose `CLAUDE.md` files are
-removed as well.
+branch, not from the pull request's head. So are its memory files, in
+every mode ([what the reviewers can read](#what-the-reviewers-can-read)).
 
 ## Label states
 
@@ -261,6 +261,22 @@ and from each other.
 
 The Inspector and the Judge get the issue, the Builder's claims, the diff
 and a checkout of the pull request's head. They read; they never run code.
+
+Before the model starts, in every mode, every `CLAUDE.md`,
+`CLAUDE.local.md` and `AGENTS.md` in the head is removed, in any case and
+at any depth, and the default branch's copies are written back in their
+place (`scripts/hive_memory.py`). Claude Code loads those names as
+guidance on its own, so the head's copies would let a change steer its
+own review; the default branch's are the repository's settled guidance,
+on the same footing as the overlay. A copy that imports another file
+(`@path`) is not written back, because Claude Code would read the
+imported file from the head; a repository that relies on imports gives
+its reviewers guidance through the overlay instead. A copy is never
+written through a link or onto a file the head put in its way, and if
+the default branch can't be read the review goes on without them. The diff file still shows
+what the pull request changed in them, and the charters say to look
+there. If Claude Code starts loading another name, it joins the list in
+that script.
 
 A change often calls a library, and without the library's source a
 reviewer can only guess at its API. When the policy file sets
