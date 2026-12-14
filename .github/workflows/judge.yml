@@ -265,12 +265,9 @@ jobs:
         id: schema
         run: echo "json=$(jq -c . .hive/schemas/judge.schema.json)" >> "$GITHUB_OUTPUT"
 
-      # Held at 1.0.290: on 1.0.296 the Judge's session (claude-fable-5-2)
-      # ends at once with no output (#111). Move it with the other roles'
-      # pins once a live Judge run passes on the newer version.
       - name: Think
         id: claude
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           anthropic_organization_id: ${{ inputs.anthropic-organization-id }}
           anthropic_federation_rule_id: ${{ inputs.anthropic-federation-rule-id }}
