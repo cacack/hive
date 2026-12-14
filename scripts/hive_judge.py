@@ -148,7 +148,7 @@ def check_ruling(ruling):
 def headline(clean, outcome):
     """The frame's one bold line: role, then outcome in words."""
     if outcome == "merge":
-        return "**Judge: merged.**"
+        return "**Judge: merging (every check passed).**"
     if outcome == "held":
         return "**Judge: merge held for a person.**"
     if clean["ruling"] == "rework":
@@ -162,22 +162,22 @@ def render(clean, outcome, veto, head, run_url):
     Judge has no details section. Frame HTML sits on lines of its own."""
     lines = [marker(head), headline(clean, outcome)]
     if outcome == "held":
-        lines += ["", "**Action needed.** A maintainer should review and "
+        lines += ["", "**Action needed (maintainer).** A maintainer should review and "
                   "merge this pull request. The ruling was merge, but the "
                   "scripted checks held it: " + "; ".join(veto) + "."]
         if clean["question"]:
             lines[-1] += f" The Judge also asks: {clean['question']}"
     elif clean["ruling"] == "human":
-        lines += ["", f"**Action needed.** A maintainer decides: "
+        lines += ["", f"**Action needed (maintainer).** A maintainer decides: "
                   f"{clean['question']}"]
     elif clean["ruling"] == "rework":
-        lines += ["", "**Action needed.** None from a person. The Builder "
-                  "addresses the directions below."]
+        lines += ["", "**Action needed (Builder).** Address the directions "
+                  "below."]
         if clean["question"]:
             lines[-1] += f" A maintainer may also answer: {clean['question']}"
     elif clean["question"]:
         lines += ["", f"**Question for the maintainer.** {clean['question']}"]
-    lines += ["", clean["reasons"]]
+    lines += ["", f"**Why.** {clean['reasons']}"]
     if clean["directions"]:
         lines += ["", "**Directions for the Builder**"]
         lines += [f"- {d}" for d in clean["directions"]]
@@ -217,7 +217,7 @@ def merge_body(title):
 
 def rejection_comment(reason, run_url):
     return (f"{VERSION_MARKER} -->\n**Judge: could not rule.**\n\n"
-            f"**Action needed.** A maintainer should look. Remove "
+            f"**Action needed (maintainer).** A maintainer should look. Remove "
             f"`{hp.HUMAN_LABEL}` to let the Judge try again, or decide the "
             f"pull request yourself.\n\n"
             f"The Judge could not rule: {reason}.\n\n"

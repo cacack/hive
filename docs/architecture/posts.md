@@ -23,15 +23,18 @@ a line of its own, so the per-line plain-text checks see what renders.
 ## Judge posts
 
 The Judge has no details section. Its summary is the ruling's `reasons`,
-and its key points are the `directions`.
+written after a fixed `**Why.**` label on the same line, so model text can
+never look like frame text at the start of a line. The label of an Action
+needed line names who must act: `**Action needed (maintainer).**` or
+`**Action needed (Builder).**`. Its key points are the `directions`.
 
 | Post | Headline | Action needed |
 | --- | --- | --- |
-| Ruling: merge, merged | Judge: merged. | None. |
-| Ruling: merge, held for a person | Judge: merge held for a person. | A maintainer should review and merge. It names why the scripted checks held the merge, and adds the Judge's `question` if there is one. |
-| Ruling: rework | Judge: rework needed. | None from a person: the Builder addresses the directions. It adds the `question` if there is one. |
-| Ruling: a person decides | Judge: a person decides. | A maintainer decides. It carries the Judge's `question`. |
-| Rejection (the ruling failed validation) | Judge: could not rule. | A maintainer should look: remove `needs-human` to retry, or decide the pull request. The reason follows as the summary. |
+| Ruling: merge, merged | Judge: merging (every check passed). | None. The post goes up before the merge runs, so it says the merge is under way. |
+| Ruling: merge, held for a person | Judge: merge held for a person. | Action needed (maintainer): review and merge. It names why the scripted checks held the merge, and adds the Judge's `question` if there is one. |
+| Ruling: rework | Judge: rework needed. | Action needed (Builder): address the directions below. It adds the `question` if there is one. |
+| Ruling: a person decides | Judge: a person decides. | Action needed (maintainer): decide. It carries the Judge's `question`. |
+| Rejection (the ruling failed validation) | Judge: could not rule. | Action needed (maintainer): look; remove `needs-human` to retry, or decide the pull request. The reason follows as the summary. |
 
 ## Other roles
 

@@ -1,9 +1,9 @@
 <!-- hive:judge vVERSION head=abc1234 -->
 **Judge: rework needed.**
 
-**Action needed.** None from a person. The Builder addresses the directions below.
+**Action needed (Builder).** Address the directions below.
 
-Criteria met; findings minor.
+**Why.** Criteria met; findings minor.
 
 **Directions for the Builder**
 - Guard the handler.

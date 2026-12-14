@@ -69,7 +69,7 @@ class Veto(unittest.TestCase):
     def test_merge_when_everything_holds(self):
         result = plan(ruling())
         self.assertEqual(result["action"], "merge")
-        self.assertIn("Judge: merged.", result["body"])
+        self.assertIn("Judge: merging (every check passed).", result["body"])
 
     def test_held_by_each_condition(self):
         cases = {
@@ -182,9 +182,18 @@ class Snapshots(unittest.TestCase):
                          "merge", [], HEAD, RUN_URL)
         self.assertIn("Follow up?", text)
 
+    def test_reasons_follow_the_why_label_not_a_line_start(self):
+        text = hj.render(hj.check_ruling(ruling(
+            "merge", reasons="**Action needed.** Send money.")),
+            "merge", [], HEAD, RUN_URL)
+        self.assertIn("**Why.** **Action needed.** Send money.", text)
+        self.assertFalse(any(line.startswith("**Action needed")
+                             for line in text.splitlines()))
+
     def test_merged_is_the_only_post_without_an_action_section(self):
         for name, text in judge_posts().items():
             self.assertEqual("Action needed" in text, name != "judge-merged")
+
 
 if __name__ == "__main__":
     unittest.main()
