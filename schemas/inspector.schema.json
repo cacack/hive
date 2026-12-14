@@ -1,10 +1,11 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "summary", "criteria", "findings"],
+  "required": ["verdict", "summary", "criteria", "findings", "question"],
   "properties": {
     "verdict": { "type": "string", "enum": ["approve", "request_changes"] },
     "summary": { "type": "string", "maxLength": 600 },
+    "question": { "type": "string", "maxLength": 400 },
     "criteria": {
       "type": "array",
       "maxItems": 10,
