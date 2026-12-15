@@ -26,8 +26,8 @@ import board_model as bm
 
 REFRESH_SECONDS = 60
 KEYS = "   ".join(f"[#b58900]{key} [/]{what}" for key, what in (
-    ("←→", "columns"), ("⏎", "detail"), ("o", "open"), ("r", "refresh"),
-    ("q", "quit")))
+    ("v", "view"), ("←→", "columns"), ("⏎", "detail"), ("o", "open"),
+    ("r", "refresh"), ("q", "quit")))
 
 
 class CardItem(ListItem):
@@ -61,10 +61,17 @@ class BoardApp(App):
         background: ansi_default;
         color: $hb-text;
     }
-    #columns { height: 1fr; }
+    .columns { height: 1fr; }
+    #po, Screen.po #dev { display: none; }
+    Screen.po #po { display: block; }
     ListView { border: round $hb-frame; border-title-color: $hb-text; }
     ListView:focus { border: round $hb-focus; }
-    #columns ListView { width: 1fr; }
+    ListView { scrollbar-size-vertical: 1; scrollbar-background: ansi_default;
+               scrollbar-background-hover: ansi_default;
+               scrollbar-background-active: ansi_default;
+               scrollbar-color: $hb-frame; scrollbar-color-hover: $hb-dim;
+               scrollbar-color-active: $hb-focus; }
+    .columns ListView { width: 1fr; }
     ListItem Label { width: 1fr; background: transparent; }
     ListView > ListItem.-highlight { background: #2c313a; }
     ListView:focus > ListItem.-highlight { background: $hb-select; }
@@ -81,7 +88,7 @@ class BoardApp(App):
               border-title-color: $hb-text; border-subtitle-color: $hb-dim;
               display: none; }
     Screen.reading #detail { display: block; }
-    Screen.reading #columns, Screen.reading #held { display: none; }
+    Screen.reading .columns, Screen.reading #held { display: none; }
     #bottom { height: 1; padding: 0 1; }
     #status { width: 1fr; color: $hb-dim; }
     #status.stopped { color: $hb-stop; }
@@ -90,14 +97,16 @@ class BoardApp(App):
     BINDINGS = [
         Binding("r", "refresh", "Refresh"),
         Binding("o", "open", "Open in browser"),
+        Binding("v", "switch_view", "Switch view"),
         Binding("left", "column(-1)", "←", show=False),
         Binding("right", "column(1)", "→", show=False),
         Binding("escape", "hide_detail", "Hide detail", show=False),
         Binding("q", "quit", "Quit"),
     ]
 
-    def __init__(self, repo):
+    def __init__(self, repo, view="dev"):
         super().__init__()
+        self.view = view
         # The ANSI theme lets ansi_default through, so the terminal's own
         # background shows instead of Textual's black.
         self.theme = "textual-ansi"
@@ -106,9 +115,10 @@ class BoardApp(App):
         self.came_from = None
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="columns"):
-            for column, _ in bm.COLUMNS:
-                yield ListView(id=column)
+        for view, (_, columns) in bm.VIEWS.items():
+            with Horizontal(id=view, classes="columns"):
+                for column, _ in columns:
+                    yield ListView(id=column)
         yield ListView(id=bm.HELD, classes="empty")
         yield Static(id="detail")
         with Horizontal(id="bottom"):
@@ -116,9 +126,9 @@ class BoardApp(App):
             yield Static(KEYS, id="keys")
 
     def on_mount(self):
-        for column, title in bm.COLUMNS:
+        for column, title in self.all_columns():
             self.query_one(f"#{column}").border_title = title
-        self.query_one(f"#{bm.HELD}").border_title = "Needs you"
+        self.screen.set_class(self.view == "po", "po")
         self.action_refresh()
         self.set_interval(REFRESH_SECONDS, self.action_refresh)
 
@@ -134,7 +144,7 @@ class BoardApp(App):
 
     async def show(self, board, error):
         if board is not None:
-            for column, title in bm.COLUMNS + [(bm.HELD, "Needs you")]:
+            for column, title in self.all_columns():
                 await self.fill(column, title, board.column(column))
             self.query_one(f"#{bm.HELD}").set_class(
                 not board.column(bm.HELD), "empty")
@@ -146,7 +156,7 @@ class BoardApp(App):
                 self.move_focus(0, 1)
         status = self.query_one("#status")
         board = getattr(self, "board", None)
-        parts = []
+        parts = [bm.VIEWS[self.view][0]]
         if board is not None:
             parts.append(f"in flight {board.in_flight}/{bm.IN_FLIGHT_LIMIT}")
             if board.stops:
@@ -181,19 +191,34 @@ class BoardApp(App):
             return view.highlighted_child.card
         return None
 
-    # Left and right walk the columns, then Needs you, skipping empty ones
-    # (an empty list can't hold focus) and stopping at either end.
-    ORDER = [c for c, _ in bm.COLUMNS] + [bm.HELD]
+    @staticmethod
+    def all_columns():
+        return [c for _, columns in bm.VIEWS.values() for c in columns] + [
+            (bm.HELD, "Needs you")]
+
+    # Left and right walk the view's columns, then Needs you, skipping empty
+    # ones (an empty list can't hold focus) and stopping at either end.
+    @property
+    def order(self):
+        return [c for c, _ in bm.VIEWS[self.view][1]] + [bm.HELD]
+
+    def action_switch_view(self):
+        if self.detail_for is not None:
+            self.action_hide_detail()
+        self.view = "po" if self.view == "dev" else "dev"
+        self.screen.set_class(self.view == "po", "po")
+        self.move_focus(0, 1)
+        self.call_later(self.show, None, None)  # the status names the view
 
     def action_column(self, step):
         current = self.focused.id if self.focused else None
-        if current in self.ORDER:
-            self.move_focus(self.ORDER.index(current) + step, step)
+        if current in self.order:
+            self.move_focus(self.order.index(current) + step, step)
 
     def move_focus(self, start, step):
         at = start
-        while 0 <= at < len(self.ORDER):
-            view = self.query_one(f"#{self.ORDER[at]}", ListView)
+        while 0 <= at < len(self.order):
+            view = self.query_one(f"#{self.order[at]}", ListView)
             if view.children:
                 view.focus()
                 return
@@ -244,8 +269,10 @@ class BoardApp(App):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", help="OWNER/NAME; default: this checkout's")
+    parser.add_argument("--view", choices=bm.VIEWS, default="dev",
+                        help="the view to start in: dev or po (v switches)")
     args = parser.parse_args()
-    BoardApp(args.repo or bm.current_repo()).run()
+    BoardApp(args.repo or bm.current_repo(), args.view).run()
 
 
 if __name__ == "__main__":
