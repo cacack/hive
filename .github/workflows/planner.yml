@@ -136,6 +136,20 @@ jobs:
           path: .hive
           persist-credentials: false
 
+      # The issue standard the Planner drafts criteria to (#62). One pin for
+      # every role, in .github/plugins.sha.
+      - name: Read the plugins pin
+        id: plugins
+        run: echo "sha=$(tr -d '[:space:]' < .hive/.github/plugins.sha)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the maintainer's plugins (pinned)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cacack/claude-code-plugins
+          ref: ${{ steps.plugins.outputs.sha }}
+          path: .plugins
+          persist-credentials: false
+
       - name: Build context
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,6 +184,7 @@ jobs:
             Run the Planner for issue #${{ inputs.issue-number }}.
             Context file: .hive-context/context.json
             Overlay: .github/hive/planner.md (may not exist)
+            Issue standard: .plugins/plugins/authoring/skills/issue-standards/references/standard.md
             Return the structured output.
           # --setting-sources user: only the settings file the action writes on
           # this runner, never the repository's .claude/ or CLAUDE.md. The

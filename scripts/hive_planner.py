@@ -44,7 +44,7 @@ RECORD_SCHEMA = 1
 USAGE_FIELDS = ("cost_usd", "turns", "duration_ms")
 
 MAX_LABELS = 10
-MAX_ITEMS = {"acceptance_criteria": 10, "duplicates": 5, "questions": 5}
+MAX_ITEMS = {"acceptance_criteria": 5, "duplicates": 5, "questions": 5}
 MAX_LEN = {"summary": 600, "acceptance_criteria": 300, "questions": 300,
            "reason": 200, "label": 50}
 

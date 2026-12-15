@@ -94,8 +94,6 @@ env:
   CLAUDE_CODE_VERSION: 2.1.332
   CLAUDE_MODEL: claude-sonnet-5-5
   MISE_VERSION: 2026.11.14
-  # The maintainer's public plugins, for the self-review (decision 0011).
-  PLUGINS_SHA: d7fd62e17486228cf602835dc4b0c3df4f7cc8f9
   PROXY_IMAGE: python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -283,11 +281,17 @@ jobs:
           path: .hive
           persist-credentials: false
 
+      # The maintainer's public plugins, for the self-review (decision 0011).
+      # One pin for every role, in .github/plugins.sha.
+      - name: Read the plugins pin
+        id: plugins
+        run: echo "sha=$(tr -d '[:space:]' < .hive/.github/plugins.sha)" >> "$GITHUB_OUTPUT"
+
       - name: Check out the review plugins (pinned)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cacack/claude-code-plugins
-          ref: ${{ env.PLUGINS_SHA }}
+          ref: ${{ steps.plugins.outputs.sha }}
           path: .plugins
           persist-credentials: false
 
