@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.12](https://github.com/cacack/hive/compare/v0.5.11...v0.5.12) (2026-12-15)
+
+
+### Features
+
+* **planner:** draft acceptance criteria to the issue standard ([ce725fe](https://github.com/cacack/hive/commit/ce725fe1b5dc0db4da4f06e7ab28b0163333ec5c))
+
+
+### Bug Fixes
+
+* allow an at sign inside a code span in the plain-text check ([b4d765f](https://github.com/cacack/hive/commit/b4d765f7a0a3e3ba20bf67a1d14e9dd458c9adce))
+* **planner:** state the limit of five criteria in the charter ([cf7075a](https://github.com/cacack/hive/commit/cf7075a6effd389a137320e3a2b9637890f7bfa9))
+
 ## [0.5.11](https://github.com/cacack/hive/compare/v0.5.10...v0.5.11) (2026-12-14)
 
 
