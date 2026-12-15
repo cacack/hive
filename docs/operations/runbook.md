@@ -43,9 +43,14 @@ another repository. It shows To Do (`ready`), In Progress
 (`in-progress`, `rework`), Verify (`in-review`, `inspected`) and Done
 (completed in the last day), refreshed every minute. Red cards are
 stopped (`agent-stop`, or a `hive-stop` label covering the role that
-moves them next); yellow ones wait on you (`needs-human`, or a
+moves them next) or blocked (an open issue GitHub lists under "blocked
+by", or one the body names as "Blocked by #N"); yellow ones wait on you (`needs-human`, or a
 `human-merge` pull request the Judge has reached). Enter shows a card's
-latest comment and `o` opens it in a browser. In tmux, put it above
+latest comment and `o` opens it in a browser. `v` switches to the
+product owner's view of the work before `ready`: New (not yet triaged),
+Questions (the Planner asked and no person has replied) and Groomed
+(nothing left to answer), both highest value and lowest effort first; start
+there with `--view po`. In tmux, put it above
 Claude Code with `tmux split-window -vb -l 16 'mise run board'`.
 
 ## Stop the hive on one issue
