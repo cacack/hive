@@ -25,7 +25,7 @@ permissions: {}
 jobs:
   inspector:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'in-review'
-    uses: cacack/hive/.github/workflows/inspector.yml@e8f6d4d456236db3d4b2127fb04516a0e6dae7f4 # v0.5.10
+    uses: cacack/hive/.github/workflows/inspector.yml@5cc9ac4f53074586fc76debc44b85e239f0e7f47 # v0.5.11
     permissions:
       contents: read
       issues: write
