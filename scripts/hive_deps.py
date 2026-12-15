@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import pathlib
+import shutil
 import sys
 import tomllib
 import urllib.request
@@ -26,6 +27,9 @@ import zipfile
 
 ALLOWED_PREFIX = "https://files.pythonhosted.org/"
 MAX_TOTAL_BYTES = 200_000_000
+# A package may unpack to at most this many times its lockfile size.
+UNPACK_RATIO = 20
+CHUNK = 1 << 16
 
 
 def pick_wheel(wheels):
@@ -79,25 +83,54 @@ def verify(data, wheel):
         raise Mismatch("size does not match the lockfile")
 
 
-def safe_extract(data, dest):
-    """Unzip, refusing absolute paths and parent-directory escapes."""
+def safe_extract(data, dest, limit, root):
+    """Unzip, refusing absolute paths, parent-directory escapes and more than
+    `limit` unpacked bytes, and a `dest` that is not directly under `root`. Every member is checked before anything is
+    written, and a failure removes `dest`, so a rejected package leaves
+    nothing behind."""
     dest = pathlib.Path(dest).resolve()
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        for member in zf.infolist():
-            target = (dest / member.filename).resolve()
-            if not str(target).startswith(str(dest) + "/") and target != dest:
-                raise Mismatch(f"unsafe path in wheel: {member.filename}")
-            if member.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(zf.read(member))
+    if dest.parent != pathlib.Path(root).resolve():
+        raise Mismatch("package folder is outside the output folder")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            members = zf.infolist()
+            declared = 0
+            for member in members:
+                target = (dest / member.filename).resolve()
+                if not str(target).startswith(str(dest) + "/") and target != dest:
+                    raise Mismatch(f"unsafe path in wheel: {member.filename}")
+                declared += member.file_size
+            if declared > limit:
+                raise Mismatch(f"unpacked size passes the limit of {limit} bytes")
+            written = 0
+            for member in members:
+                target = (dest / member.filename).resolve()
+                if member.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member) as src, open(target, "wb") as dst:
+                    # zipfile reads only the header's size; count anyway.
+                    while chunk := src.read(CHUNK):
+                        written += len(chunk)
+                        if written > limit:
+                            raise Mismatch(
+                                f"unpacked size passes the limit of {limit} bytes")
+                        dst.write(chunk)
+    except BaseException:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
 
 
-def download(url):
+def download(url, limit):
+    """Read at most `limit` bytes; refuse a longer response without reading
+    the rest of it."""
     req = urllib.request.Request(url, headers={"User-Agent": "hive-deps"})
     with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.read()
+        data = resp.read(limit + 1)
+    if len(data) > limit:
+        raise Mismatch(f"download passes the limit of {limit} bytes")
+    return data
 
 
 def fetch_all(lock_text, out, fetch=download):
@@ -108,13 +141,22 @@ def fetch_all(lock_text, out, fetch=download):
     done, failed, total = [], [], 0
     for name, version, wheel in todo:
         try:
-            data = fetch(wheel["url"])
-            total += len(data)
-            if total > MAX_TOTAL_BYTES:
+            remaining = MAX_TOTAL_BYTES - total
+            if remaining <= 0:
                 failed.append((name, "total size limit reached"))
                 break
+            if wheel.get("size", 0) > remaining:
+                failed.append((name, "total size limit reached"))
+                continue
+            limit = min(remaining, wheel.get("size", remaining))
+            data = fetch(wheel["url"], limit)
+            if len(data) > limit:
+                raise Mismatch(f"download passes the limit of {limit} bytes")
+            total += len(data)
             verify(data, wheel)
-            safe_extract(data, out / f"{name}-{version}")
+            unpack_limit = min(UNPACK_RATIO * wheel.get("size", len(data)),
+                               MAX_TOTAL_BYTES - total)
+            safe_extract(data, out / f"{name}-{version}", unpack_limit, out)
             done.append(f"{name}-{version}")
         except (Mismatch, OSError, zipfile.BadZipFile) as err:
             failed.append((name, str(err)))

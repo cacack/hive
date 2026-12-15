@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
@@ -18,7 +19,7 @@ HOST = "https://files.pythonhosted.org/packages/aa/bb/"
 
 def wheel_bytes(files):
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, text in files.items():
             zf.writestr(name, text)
     return buf.getvalue()
@@ -62,7 +63,7 @@ class Fetch(unittest.TestCase):
         url = HOST + "lib-1.0-py3-none-any.whl"
         text = lock([("lib", [(url, recorded_hash or sha(data), size or len(data))])])
         with tempfile.TemporaryDirectory() as out:
-            manifest = hd.fetch_all(text, out, fetch=lambda u: data)
+            manifest = hd.fetch_all(text, out, fetch=lambda u, limit: data)
             files = sorted(str(p.relative_to(out)) for p in pathlib.Path(out).rglob("*.py"))
         return manifest, files
 
@@ -81,6 +82,81 @@ class Fetch(unittest.TestCase):
     def test_refuses_a_path_escape(self):
         manifest, _ = self.run_fetch(wheel_bytes({"../../escape.py": ""}))
         self.assertIn("unsafe path", manifest["failed"][0])
+
+    def test_refuses_a_download_over_the_lockfile_size(self):
+        data = wheel_bytes({"lib/x.py": "x = 1\n"})
+        url = HOST + "lib-1.0-py3-none-any.whl"
+        text = lock([("lib", [(url, sha(data), len(data))])])
+        seen = []
+
+        def fetch(u, limit):
+            seen.append(limit)
+            return data + b"0" * 10
+
+        with tempfile.TemporaryDirectory() as out:
+            manifest = hd.fetch_all(text, out, fetch=fetch)
+            self.assertEqual(list(pathlib.Path(out).iterdir()), [])
+        self.assertEqual(seen, [len(data)])
+        self.assertEqual(manifest["unpacked"], [])
+        self.assertIn("download passes the limit", manifest["failed"][0])
+
+    def test_download_reads_no_more_than_the_limit_plus_one(self):
+        reads = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                reads.append(n)
+                return b"x" * n
+
+        with mock.patch.object(hd.urllib.request, "urlopen", return_value=Resp()):
+            with self.assertRaises(hd.Mismatch):
+                hd.download(HOST + "x.whl", 100)
+        self.assertEqual(reads, [101])
+
+    def test_refuses_a_wheel_that_unpacks_past_the_limit(self):
+        data = wheel_bytes({"lib/a.py": "0" * 100_000})
+        self.assertLess(len(data) * hd.UNPACK_RATIO, 100_000)
+        manifest, files = self.run_fetch(data)
+        self.assertEqual(manifest["unpacked"], [])
+        self.assertIn("unpacked size", manifest["failed"][0])
+        self.assertEqual(files, [])
+
+    def test_a_rejected_wheel_leaves_no_folder(self):
+        data = wheel_bytes({"lib/a.py": "a", "lib/b.py": "b", "../../c.py": "c"})
+        url = HOST + "lib-1.0-py3-none-any.whl"
+        text = lock([("lib", [(url, sha(data), len(data))])])
+        with tempfile.TemporaryDirectory() as out:
+            manifest = hd.fetch_all(text, out, fetch=lambda u, limit: data)
+            self.assertEqual([p.name for p in pathlib.Path(out).iterdir()], [])
+        self.assertIn("unsafe path", manifest["failed"][0])
+
+    def test_refuses_a_package_folder_outside_the_output_folder(self):
+        data = wheel_bytes({"lib/a.py": "a"})
+        with tempfile.TemporaryDirectory() as out:
+            victim = pathlib.Path(out) / "victim"
+            victim.mkdir()
+            (victim / "keep").write_text("x")
+            root = pathlib.Path(out) / "deps"
+            root.mkdir()
+            with self.assertRaises(hd.Mismatch):
+                hd.safe_extract(data, root / ".." / "victim", 1000, root)
+            self.assertTrue((victim / "keep").exists())
+
+    def test_a_wheel_larger_than_the_remaining_budget_is_not_fetched(self):
+        data = wheel_bytes({"lib/x.py": ""})
+        text = lock([("lib", [(HOST + "lib-1.0-py3-none-any.whl", sha(data), len(data))])])
+        seen = []
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(hd, "MAX_TOTAL_BYTES", 10):
+            manifest = hd.fetch_all(text, out, fetch=lambda u, l: seen.append(l) or data)
+        self.assertEqual(seen, [])
+        self.assertIn("total size limit", manifest["failed"][0])
 
 
 class ReviewerWorkflows(unittest.TestCase):

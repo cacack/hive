@@ -36,10 +36,14 @@ the think job before the model starts and unpacks the dependencies under
   mismatch means the package is not unpacked.
 - Unpacking refuses absolute paths and paths that leave the target
   directory.
-- Total download size is capped at 200 MB. The cap is checked after each
-  file is read, so it limits the number of packages, not the size of one
-  response or of the unpacked tree. When it is reached, the packages not
-  yet fetched are not listed in the manifest.
+- Total download size is capped at 200 MB. Each download stops reading at
+  the smaller of the remaining total and the lockfile's size for that
+  wheel, and the package is listed as failed. A wheel whose lockfile size
+  passes the remaining total is not fetched at all. When the total is used up,
+  the packages not yet fetched are not listed in the manifest.
+- Unpacked size is capped per package at the smaller of 20 times the
+  wheel's lockfile size (`UNPACK_RATIO`) and what is left of the 200 MB
+  total. A package over the cap is listed as failed.
 - Source distributions are skipped, because building one runs its code.
   So is a package with no pure-Python wheel and no CPython 3.13 or abi3
   manylinux x86_64 wheel (see `pick_wheel`). Other interpreters and
@@ -53,8 +57,10 @@ the think job before the model starts and unpacks the dependencies under
   If Claude Code starts loading another name, it joins the list.
 - The fetch is best effort (`continue-on-error` in the workflow). If the
   script fails partway, the review goes on. The cleanup is a separate
-  step that runs even then. Files already unpacked, including a package
-  that failed after some members were written, stay readable.
+  step that runs even then. Packages already unpacked stay readable.
+- Every member's path and declared size is checked before any file is
+  written, and a package that fails while unpacking has its folder
+  removed. A rejected package leaves no files.
 
 ### What the reviewers can and cannot read
 
@@ -86,14 +92,6 @@ add a package or a URL by opening a pull request. The hash check means a
 tampered or swapped file is rejected, even from the allowed host. The one
 remaining input is text the model reads. That is the same exposure as the
 diff, and it is treated as data ([0001](0001-zero-trust.md)).
-
-### Known gaps
-
-These are limits of the shipped code, recorded so they are not mistaken
-for guarantees. Each would be a behavior change, so none is made here.
-
-- A package that fails partway can leave partial files.
-- The size cap does not bound one response or the unpacked size.
 
 ## Consequences
 
