@@ -9,6 +9,10 @@ python = "3.13"
 description = "Nothing to install: the scripts use only the standard library"
 run = "python3 --version"
 
+[tasks.board]
+description = "Show the hive board for this repository (needs uv; fetches Textual)"
+run = "uv run tools/board.py"
+
 [tasks.test]
 description = "Run the unit tests (no network)"
 run = "python3 -m unittest discover -s tests -v"
