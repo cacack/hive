@@ -152,6 +152,12 @@ summary lists what it would do. The schedule runs for real. To backfill
 older issues, dispatch it with an earlier `since`; `max-dispatch`
 (default 5) still caps each sweep.
 
+The Planner drafts acceptance criteria to the maintainer's issue standard
+(the `issue-standards` skill in `cacack/claude-code-plugins`), read as a
+file at the commit in hive's `.github/plugins.sha`. The Builder's review
+plugins come from the same commit. A proposal has at most five criteria,
+the standard's limit.
+
 ## 5. Optional: add an overlay
 
 `.github/hive/planner.md` adds repository-specific guidance on top of the

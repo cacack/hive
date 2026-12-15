@@ -11,7 +11,7 @@
     "summary": { "type": "string", "maxLength": 600 },
     "acceptance_criteria": {
       "type": "array",
-      "maxItems": 10,
+      "maxItems": 5,
       "items": { "type": "string", "maxLength": 300 }
     },
     "duplicates": {
