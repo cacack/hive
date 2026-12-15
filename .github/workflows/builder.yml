@@ -211,6 +211,9 @@ jobs:
           esac
 
       # GITHUB_TOKEN's label events start no workflows, so this can't loop.
+      # A claim leaves one state label: the Planner's `triaged` goes too,
+      # or the reconciler flags the issue for conflicting states (#156).
+      # Removing a label the issue doesn't have is a no-op.
       - name: Claim the issue
         if: steps.halt.outputs.stopped != 'true'
         env:
@@ -220,8 +223,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           case "$MODE" in
-            build)  gh issue edit "$ISSUE" --repo "$TARGET" --remove-label ready --add-label in-progress ;;
-            rework) gh issue edit "$ISSUE" --repo "$TARGET" --remove-label rework --add-label in-progress ;;
+            build)  gh issue edit "$ISSUE" --repo "$TARGET" --remove-label ready --remove-label triaged --add-label in-progress ;;
+            rework) gh issue edit "$ISSUE" --repo "$TARGET" --remove-label rework --remove-label triaged --add-label in-progress ;;
             cap)
               gh issue edit "$ISSUE" --repo "$TARGET" --remove-label rework --add-label needs-human
               python3 .hive/scripts/hive_builder.py post --kind cap --run-url "$RUN_URL" \
