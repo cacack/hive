@@ -37,6 +37,17 @@ In hive's own repository, the `beekeeper` skill
 session and proposes what to mark `ready` next. It adds `ready` only to
 an issue you name.
 
+To watch the flow without asking, run the board in a terminal pane:
+`mise run board`, or `uv run tools/board.py --repo OWNER/REPO` for
+another repository. It shows To Do (`ready`), In Progress
+(`in-progress`, `rework`), Verify (`in-review`, `inspected`) and Done
+(completed in the last day), refreshed every minute. Red cards are
+stopped (`agent-stop`, or a `hive-stop` label covering the role that
+moves them next); yellow ones wait on you (`needs-human`, or a
+`human-merge` pull request the Judge has reached). Enter shows a card's
+latest comment and `o` opens it in a browser. In tmux, put it above
+Claude Code with `tmux split-window -vb -l 16 'mise run board'`.
+
 ## Stop the hive on one issue
 
 Add `agent-stop`. Every role checks it at the gate and again before
