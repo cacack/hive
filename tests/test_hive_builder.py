@@ -208,9 +208,8 @@ class Fields(unittest.TestCase):
                     hb.check_fields(fields(findings_declined=[
                         {"finding": first, "reason": second}]))
 
-    def test_links_mentions_images_in_a_code_span_are_rejected(self):
-        for bad in ("`https://x.example`", "`@someone`", "`![a](b)`",
-                    "`[a](b)`"):
+    def test_links_images_in_a_code_span_are_rejected(self):
+        for bad in ("`https://x.example`", "`![a](b)`", "`[a](b)`"):
             with self.subTest(bad=bad):
                 with self.assertRaises(hb.hp.Rejected):
                     hb.check_fields(fields(criteria=[
@@ -218,6 +217,24 @@ class Fields(unittest.TestCase):
                 with self.assertRaises(hb.hp.Rejected):
                     hb.check_fields(fields(findings_declined=[
                         {"finding": "f", "reason": bad}]))
+
+    def test_mention_in_a_code_span_is_accepted_outside_it_rejected(self):
+        ok = fields(criteria=[{"criterion": "Imports `@scope/pkg`",
+                               "status": "met", "evidence": "uses `@login_required`"}])
+        self.assertEqual(hb.check_fields(ok)["criteria"][0]["criterion"],
+                         "Imports `@scope/pkg`")
+        for bad in ("Imports @scope", "`a` @scope", "`@a` and @b"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(hb.hp.Rejected):
+                    hb.check_fields(fields(criteria=[
+                        {"criterion": bad, "status": "met", "evidence": "e"}]))
+        # Backticks pair across the rendered line, so a mention that lands
+        # outside a span once the fields are joined is refused.
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_line("- [x] `a` (met: `@b)")
+        # Fields the renderer puts beside other text get no exemption.
+        with self.assertRaises(hb.hp.Rejected):
+            hb.check_fields(fields(tests="ran `@x`"))
 
     def test_rejects_bad_pr_title(self):
         for bad in ("x" * 73, "", "a\nb", "see <b>"):
