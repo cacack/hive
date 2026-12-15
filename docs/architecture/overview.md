@@ -47,10 +47,10 @@ credential and model used at each step.
 | (none) | `needs-triage` | The reconciler, for an issue whose event was missed | v0.2 |
 | (none) or `needs-triage` | `triaged` | Planner act job | v0.1 |
 | `triaged` | `ready` | A maintainer (write access, not a bot) | v0.3, by the Builder's gate |
-| `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready` | v0.3 |
+| `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready`; it removes `triaged` too, so one state label remains | v0.3 |
 | `in-progress` | `in-review` | Builder act job, when it opens or updates a pull request | v0.3 |
 | `in-review` | `rework` | A maintainer, or the Inspector act job on blocking or major findings ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
-| `rework` | `in-progress` | Builder claim job, within two rounds | v0.4 |
+| `rework` | `in-progress` | Builder claim job, within two rounds; it removes any `triaged` left from before | v0.4 |
 | `rework` | `needs-human` | Builder claim job, on a third round | v0.4 |
 | `in-review` | `inspected` | Inspector act job, when it doesn't ask for a rework | v0.5 |
 | `inspected` | `rework` | Judge act job, on a rework ruling | v0.5 |
