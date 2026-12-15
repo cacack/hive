@@ -75,6 +75,14 @@ class Mismatch(Exception):
     pass
 
 
+class TooLarge(Mismatch):
+    """A download passed its limit. `read` is how many bytes were read."""
+
+    def __init__(self, message, read):
+        super().__init__(message)
+        self.read = read
+
+
 def verify(data, wheel):
     digest = hashlib.sha256(data).hexdigest()
     if f"sha256:{digest}" != wheel["hash"]:
@@ -129,7 +137,7 @@ def download(url, limit):
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = resp.read(limit + 1)
     if len(data) > limit:
-        raise Mismatch(f"download passes the limit of {limit} bytes")
+        raise TooLarge(f"download passes the limit of {limit} bytes", len(data))
     return data
 
 
@@ -151,7 +159,8 @@ def fetch_all(lock_text, out, fetch=download):
             limit = min(remaining, wheel.get("size", remaining))
             data = fetch(wheel["url"], limit)
             if len(data) > limit:
-                raise Mismatch(f"download passes the limit of {limit} bytes")
+                raise TooLarge(f"download passes the limit of {limit} bytes",
+                               len(data))
             total += len(data)
             verify(data, wheel)
             unpack_limit = min(UNPACK_RATIO * wheel.get("size", len(data)),
@@ -159,6 +168,8 @@ def fetch_all(lock_text, out, fetch=download):
             safe_extract(data, out / f"{name}-{version}", unpack_limit, out)
             done.append(f"{name}-{version}")
         except (Mismatch, OSError, zipfile.BadZipFile) as err:
+            if isinstance(err, TooLarge):
+                total += err.read  # bytes that crossed the network count
             failed.append((name, str(err)))
     return {"unpacked": done, "skipped": [f"{n}: {r}" for n, r in skipped],
             "failed": [f"{n}: {r}" for n, r in failed]}

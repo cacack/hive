@@ -38,7 +38,9 @@ the think job before the model starts and unpacks the dependencies under
   directory.
 - Total download size is capped at 200 MB. Each download stops reading at
   the smaller of the remaining total and the lockfile's size for that
-  wheel, and the package is listed as failed. A wheel whose lockfile size
+  wheel. A download that passes that limit stops reading and the package
+  is listed as failed. Every byte read counts toward the total, whether
+  the wheel is accepted or rejected. A wheel whose lockfile size
   passes the remaining total is not fetched at all. When the total is used up,
   the packages not yet fetched are not listed in the manifest.
 - Unpacked size is capped per package at the smaller of 20 times the

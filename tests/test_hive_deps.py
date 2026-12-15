@@ -136,6 +136,63 @@ class Fetch(unittest.TestCase):
             self.assertEqual([p.name for p in pathlib.Path(out).iterdir()], [])
         self.assertIn("unsafe path", manifest["failed"][0])
 
+    def test_a_rejected_download_counts_toward_the_total(self):
+        a = wheel_bytes({"a/x.py": "x = 1\n"})
+        b = wheel_bytes({"b/x.py": "y = 2\n"})
+        text = lock([("a", [(HOST + "a-1.0-py3-none-any.whl", sha(a), len(a))]),
+                     ("b", [(HOST + "b-1.0-py3-none-any.whl", sha(b), len(b))])])
+        limits = []
+
+        def fetch(url, limit):
+            limits.append(limit)
+            if len(limits) == 1:
+                raise hd.TooLarge("download passes the limit", limit + 1)
+            return b
+
+        budget = len(a) + len(b)
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(hd, "MAX_TOTAL_BYTES", budget):
+            manifest = hd.fetch_all(text, out, fetch=fetch)
+        # The rejected read of len(a)+1 bytes leaves len(b)-1, too little for b.
+        self.assertEqual(limits, [len(a)])
+        self.assertIn("total size limit", manifest["failed"][-1])
+
+    def test_download_error_carries_the_bytes_read(self):
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                return b"x" * n
+
+        with mock.patch.object(hd.urllib.request, "urlopen", return_value=Resp()):
+            with self.assertRaises(hd.TooLarge) as ctx:
+                hd.download(HOST + "x.whl", 100)
+        self.assertEqual(ctx.exception.read, 101)
+
+    def test_a_zip_that_understates_its_size_fails_and_leaves_no_folder(self):
+        data = wheel_bytes({"lib/a.py": "a", "lib/b.py": "b" * 500})
+        self.assertGreaterEqual(len(data) * hd.UNPACK_RATIO, 501)
+        url = HOST + "lib-1.0-py3-none-any.whl"
+        text = lock([("lib", [(url, sha(data), len(data))])])
+        real_open = zipfile.ZipFile.open
+
+        def lying_open(self, member, *a, **kw):
+            name = getattr(member, "filename", member)
+            if name == "lib/b.py":
+                return io.BytesIO(b"b" * 1_000_000)
+            return real_open(self, member, *a, **kw)
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(zipfile.ZipFile, "open", lying_open):
+            manifest = hd.fetch_all(text, out, fetch=lambda u, limit: data)
+            self.assertEqual(list(pathlib.Path(out).iterdir()), [])
+        self.assertEqual(manifest["unpacked"], [])
+        self.assertIn("unpacked size", manifest["failed"][0])
+
     def test_refuses_a_package_folder_outside_the_output_folder(self):
         data = wheel_bytes({"lib/a.py": "a"})
         with tempfile.TemporaryDirectory() as out:
