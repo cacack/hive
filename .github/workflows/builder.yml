@@ -467,7 +467,7 @@ jobs:
     environment: hive-builder
     permissions:
       contents: read
-      issues: write # only for the failure report below; everything else uses the App token
+      issues: write # the stop switch and the failure report below; everything else uses the App token
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -530,6 +530,7 @@ jobs:
 
       - name: PR preflight
         env:
+          GH_TOKEN: ${{ github.token }} # reads the stop switch only
           ISSUE: ${{ inputs.issue-number }}
           PROTECTED: ${{ needs.gate.outputs.protected-paths }}
           THINK_RESULT: ${{ needs.think.result }}
@@ -538,7 +539,7 @@ jobs:
           ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" \
+          python3 .hive/scripts/hive_builder.py preflight --repo "$TARGET" --issue "$ISSUE" \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" ${ROUND:+--round "$ROUND"} \
             --scanner-result "${SCAN_RESULT:-skipped}" --out "$RUNNER_TEMP/plan.json"

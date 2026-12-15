@@ -38,6 +38,7 @@ credential and model used at each step.
 | `released` | Reserved for a later role | A later act job |
 | `needs-human` | A run was held, rejected or failed | Any act job, or the reconciler |
 | `agent-stop` | Every role takes no action here | A maintainer only |
+| `hive-stop`, `hive-stop:ROLE` | A repository label, never on an issue: every role, or the one named, takes no action in this repository ([0023](../decisions/0023-repository-stop-switch.md)) | An account with write access |
 
 ### Transitions
 

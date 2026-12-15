@@ -51,7 +51,7 @@ gh label create spam         --repo OWNER/REPO --color 000000 --description "The
 
 The later roles add their own labels (steps 7 to 9), and `released` is
 reserved. The Planner treats all of them as state labels and never
-proposes them.
+proposes them, and the same goes for the `hive-stop` switch below.
 
 Give your other labels clear descriptions. The Planner chooses labels by
 their descriptions.
@@ -186,6 +186,13 @@ gh workflow run hive-planner.yml --repo OWNER/REPO -f issue=123
 
 Check the stop label works: add `agent-stop` to an issue, then run the
 workflow on it. The run should end at the gate with nothing posted.
+
+To stop every role on the whole repository, create the `hive-stop`
+label; to stop one role, create `hive-stop:planner` (or `builder`,
+`inspector`, `judge`, `reconciler`). Deleting the label resumes. Only an
+account with write access can create or delete a label. The
+[runbook](docs/operations/runbook.md#stop-the-hive-on-a-whole-repository)
+has the commands and how to check it is on.
 
 ## 7. Optional: add the Builder
 

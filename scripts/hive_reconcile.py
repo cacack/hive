@@ -18,7 +18,7 @@ import sys
 from typing import NamedTuple
 
 from hive_planner import (HUMAN_LABEL, INTAKE_LABEL, STATE_LABELS, STOP_LABEL,
-                          VERSION, emit_record)
+                          VERSION, emit_record, fetch_halt)
 
 MARKER = f"<!-- hive:reconciler v{VERSION} -->"
 ACTIONS_BOT = "github-actions[bot]"
@@ -245,6 +245,18 @@ def sweep_record(rows, errors, args):
 
 def sweep(args, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
+    halt = fetch_halt(args.repo, "reconciler")
+    if halt:
+        # The stop switch: no dispatch, no flag, no comment (0023).
+        report = f"Reconciler stopped: {halt}.\n"
+        if args.summary:
+            with open(args.summary, "a", encoding="utf-8") as f:
+                f.write(report)
+        sys.stdout.write(report)
+        emit_record("run", args.repo, {"role": "reconciler",
+                                       "action": "skip", "reason": halt},
+                    now=now)
+        return 0
     cfg = Config(since=parse_time(args.since + "T00:00:00Z"),
                  grace=dt.timedelta(minutes=args.grace_minutes),
                  stuck_after=dt.timedelta(hours=args.stuck_hours))

@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Chris Clonch
+"""The repository-wide stop switch (#132, 0023): every role's gate and act."""
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+
+import hive_builder as hb  # noqa: E402
+import hive_inspector as hi  # noqa: E402
+import hive_judge as hj  # noqa: E402
+import hive_planner as hp  # noqa: E402
+import hive_reconcile as hr  # noqa: E402
+
+REASON = "the repository has the hive-stop label"
+RUN_URL = "https://github.com/o/r/actions/runs/1"
+
+
+def labels(*names):
+    return [{"name": n} for n in names]
+
+
+class HaltReason(unittest.TestCase):
+    def test_no_switch(self):
+        self.assertIsNone(hp.halt_reason(labels("bug", "agent-stop"), "builder"))
+
+    def test_the_bare_label_stops_every_role(self):
+        for role in hp.ROLES:
+            self.assertEqual(hp.halt_reason(labels("hive-stop"), role), REASON)
+
+    def test_a_named_role_stops_only_that_role(self):
+        switch = labels("hive-stop:builder")
+        self.assertEqual(hp.halt_reason(switch, "builder"),
+                         "the repository has the hive-stop:builder label")
+        for role in hp.ROLES - {"builder"}:
+            self.assertIsNone(hp.halt_reason(switch, role), role)
+
+    def test_an_unknown_role_stops_every_role(self):
+        for role in hp.ROLES:
+            self.assertIsNotNone(
+                hp.halt_reason(labels("hive-stop:biulder"), role), role)
+
+    def test_a_longer_name_is_not_the_switch(self):
+        self.assertIsNone(hp.halt_reason(labels("hive-stopper"), "planner"))
+
+    def test_fetch_halt_searches_for_the_switch(self):
+        with mock.patch.object(hp, "gh_json",
+                               return_value=labels("hive-stop")) as gh_json:
+            self.assertEqual(hp.fetch_halt("o/r", "judge"), REASON)
+        args = gh_json.call_args.args
+        self.assertEqual(args[args.index("--search") + 1], "hive-stop")
+
+
+class PlannerNeverProposesTheSwitch(unittest.TestCase):
+    REPO_LABELS = [{"name": n, "description": ""}
+                   for n in ("bug", "triaged", "hive-stop", "hive-stop:judge")]
+
+    def test_left_out_of_available_labels(self):
+        issue = {"number": 7, "title": "t", "body": "", "labels": [],
+                 "comments": []}
+        names = [l["name"] for l in hp.build_context(
+            issue, self.REPO_LABELS, [])["available_labels"]]
+        self.assertEqual(names, ["bug"])
+
+    def test_refused_if_proposed(self):
+        proposal = {"labels": ["hive-stop"], "summary": "s",
+                    "acceptance_criteria": [], "duplicates": [], "questions": []}
+        with self.assertRaisesRegex(hp.Rejected, "workflow-state"):
+            hp.validate(proposal, {"number": 7}, self.REPO_LABELS, [])
+
+
+class Stopped(unittest.TestCase):
+    """With the switch on, each command ends before reading anything else
+    and writes nothing; gates and the sweep print a record with the reason."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name)
+        # Only the switch may be read; any write or other read fails the test.
+        for target in (mock.patch.object(hp, "fetch_halt", return_value=REASON),
+                       mock.patch.object(hp, "gh_json", side_effect=AssertionError),
+                       mock.patch.object(hp, "gh", side_effect=AssertionError),
+                       mock.patch("subprocess.run", side_effect=AssertionError)):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def run_main(self, module, argv):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = module.main(argv)
+        return code, out.getvalue()
+
+    def assertRecord(self, stdout, role):
+        lines = [l for l in stdout.splitlines()
+                 if l.startswith(hp.RECORD_PREFIX)]
+        self.assertEqual(len(lines), 1, stdout)
+        record = json.loads(lines[0][len(hp.RECORD_PREFIX):])
+        self.assertEqual((record["role"], record["action"], record["reason"]),
+                         (role, "skip", REASON))
+
+    def plan_file(self):
+        return json.loads((self.dir / "plan.json").read_text())
+
+    def test_planner(self):
+        code, out = self.run_main(hp, ["context", "--repo", "o/r", "--issue", "7",
+                                       "--out", str(self.dir / "ctx.json")])
+        self.assertEqual(code, 3)
+        self.assertRecord(out, "planner")
+        self.run_main(hp, ["plan", "--repo", "o/r", "--issue", "7",
+                           "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
+        self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
+        hp.apply_plan(self.plan_file(), "o/r", 7, RUN_URL)
+
+    def test_builder(self):
+        output = self.dir / "gate.out"
+        code, out = self.run_main(hb, ["gate", "--repo", "o/r", "--issue", "7",
+                                       "--output", str(output)])
+        self.assertEqual(code, 3)
+        self.assertIn("mode=skip", output.read_text())
+        self.assertRecord(out, "builder")
+        self.run_main(hb, ["preflight", "--repo", "o/r", "--issue", "7",
+                           "--patch", str(self.dir / "none.patch"),
+                           "--fields", str(self.dir / "none.json"),
+                           "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
+        self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
+        hb.apply_plan(self.plan_file(), "o/r", 7, RUN_URL, "work", "p", ("a", "e"))
+
+    def test_inspector(self):
+        code, out = self.run_main(hi, ["gate", "--repo", "o/r", "--issue", "7",
+                                       "--output", str(self.dir / "gate.out")])
+        self.assertEqual(code, 3)
+        self.assertRecord(out, "inspector")
+        self.run_main(hi, ["plan", "--repo", "o/r", "--issue", "7",
+                           "--review", str(self.dir / "none.json"),
+                           "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
+        self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
+        hi.apply_plan(self.plan_file(), "o/r", 7, 8, "abc", RUN_URL)
+
+    def test_judge(self):
+        code, out = self.run_main(hj, ["gate", "--repo", "o/r", "--issue", "7",
+                                       "--inspector-login", "i[bot]",
+                                       "--judge-login", "j[bot]"])
+        self.assertEqual(code, 3)
+        self.assertRecord(out, "judge")
+        self.run_main(hj, ["plan", "--repo", "o/r", "--issue", "7", "--head", "abc",
+                           "--ruling", str(self.dir / "none.json"),
+                           "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
+        self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
+        hj.apply_plan(self.plan_file(), "o/r", 7, 8, "abc", RUN_URL)
+
+    def test_reconciler(self):
+        with mock.patch.object(hr, "fetch_halt", return_value=REASON), \
+                mock.patch.object(hr, "fetch_open_issues",
+                                  side_effect=AssertionError):
+            code, out = self.run_main(hr, ["sweep", "--repo", "o/r",
+                                           "--planner-workflow", "p.yml",
+                                           "--since", "2026-01-01"])
+        self.assertEqual(code, 0)
+        self.assertIn("Reconciler stopped", out)
+        self.assertRecord(out, "reconciler")
+
+
+if __name__ == "__main__":
+    unittest.main()

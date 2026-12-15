@@ -320,6 +320,10 @@ def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
     """Post the review and labels with GH_TOKEN (the Inspector App's).
     `number` is the issue. Pull-request mode (`human_pr`) has none: it
     touches only the pull request and always posts a comment review."""
+    if plan["action"] == "skip":
+        # The stop switch: write nothing, not even a label (0023).
+        print(f"skip: {plan['reason']}")
+        return
     if plan.get("matches"):
         hp.gh("pr", "edit", str(pr), "--repo", repo, "--add-label",
               HUMAN_MERGE_LABEL)
@@ -462,8 +466,14 @@ def main(argv=None):
         human_pr = args.issue is None
     number, subject = (args.pr, "pr") if human_pr else (args.issue, "issue")
 
+    # The stop switch first, in the gate and again before the act job writes.
+    halt = (hp.fetch_halt(args.repo, "inspector")
+            if args.command in ("gate", "plan") else None)
+
     if args.command == "gate":
-        if human_pr:
+        if halt:
+            why, pr = halt, None
+        elif human_pr:
             pr = fetch_pr(args.repo, args.pr)
             reviewed = (fetch_reviewed_commits(args.repo, args.pr,
                                                args.reviewer)
@@ -514,6 +524,12 @@ def main(argv=None):
             return 1
         with open(args.out, "w") as f:
             json.dump(build_context(issue, pr), f, indent=2)
+        return 0
+
+    if args.command == "plan" and halt:
+        with open(args.out, "w") as f:
+            json.dump({"action": "skip", "reason": halt}, f, indent=2)
+        print(f"skip: {halt}")
         return 0
 
     if args.command == "plan":

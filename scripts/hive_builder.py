@@ -473,6 +473,10 @@ def apply_plan(plan, repo, number, run_url, workdir, patch_path, author,
     """Push and open (or update) the pull request, or flag a human. Uses
     GH_TOKEN (the Builder App's token) for gh and for the push."""
     issue = str(number)
+    if plan["action"] == "skip":
+        # The stop switch: write nothing, not even a label (0023).
+        print(f"skip: {plan['reason']}")
+        return
     if plan["action"] == "reject":
         hp.gh("issue", "edit", issue, "--repo", repo, "--add-label",
               hp.HUMAN_LABEL, "--remove-label", CLAIM_LABEL)
@@ -530,6 +534,15 @@ def permission_of(repo, actor):
 def run_gate(args):
     """Decide build, rework, cap or skip, and write mode, pr and round for the
     workflow. Exit 3 means skip."""
+    halt = hp.fetch_halt(args.repo, "builder")
+    if halt:
+        if args.output:
+            with open(args.output, "a") as f:
+                f.write("mode=skip\npr=\nround=0\n")
+        print(f"skip: {halt}")
+        hp.emit_record("run", args.repo, plan_record(
+            {"action": "skip", "reason": halt}, args.issue, "gate"))
+        return 3
     issue = fetch_issue(args.repo, args.issue)
     names = hp.label_names(issue)
     prs = fetch_open_builder_prs(args.repo, args.issue)
@@ -598,6 +611,8 @@ def main(argv=None):
                    help="for a rework: the pull request whose review to include")
     c.add_argument("--out", required=True)
     p = sub.add_parser("preflight")
+    p.add_argument("--repo", default=None,
+                   help="read the stop switch here before anything is written")
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--patch", required=True)
     p.add_argument("--fields", required=True)
@@ -688,11 +703,15 @@ def main(argv=None):
                 fields = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             fields = None
-        result = make_plan(patch, fields, args.issue,
-                           read_protected(args.protected), args.run_url,
-                           args.think_result, args.scanner_result, args.dry_run,
-                           args.round,
-                           hp.session_error(os.environ.get(args.usage_env)))
+        halt = args.repo and hp.fetch_halt(args.repo, "builder")
+        if halt:
+            result = {"action": "skip", "reason": halt}
+        else:
+            result = make_plan(patch, fields, args.issue,
+                               read_protected(args.protected), args.run_url,
+                               args.think_result, args.scanner_result,
+                               args.dry_run, args.round,
+                               hp.session_error(os.environ.get(args.usage_env)))
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
         print(f"{result['action']}: {result.get('reason', 'ok')}")
