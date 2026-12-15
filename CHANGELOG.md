@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.13](https://github.com/cacack/hive/compare/v0.5.12...v0.5.13) (2026-12-15)
+
+
+### Features
+
+* a hive-stop label stops every role on a repository ([9c921c5](https://github.com/cacack/hive/commit/9c921c5ca22aa37c02cfd167c814b2ecc1b6ca50))
+* a product owner view on the board, with blocked cards in red ([aea0a88](https://github.com/cacack/hive/commit/aea0a880b8ae11912abeebc1a0836031e52f6fb5))
+* a terminal Kanban board of the hive's work ([6564e2b](https://github.com/cacack/hive/commit/6564e2b87b31a23dd1f1e79d7abdca9bcd5882c0))
+
+
+### Bug Fixes
+
+* a retried Inspector run finishes a label move its review left undone ([28795f4](https://github.com/cacack/hive/commit/28795f4bb422d21e117d28fae639996bae5b335c))
+* **deps:** count rejected downloads toward the 200 MB total ([66461f2](https://github.com/cacack/hive/commit/66461f2949aa6ef0edfc413c103813b7c9448118))
+* stop switch ignores case and also guards the Builder's claim ([2079145](https://github.com/cacack/hive/commit/2079145e495754908cedfee3a9eab9d5a4c977be))
+* the Builder's claim removes triaged, leaving one state label ([952fb6e](https://github.com/cacack/hive/commit/952fb6ed620f678b7c9d85e0199883172e358233))
+* tighten the Inspector relabel after panel review ([92e1302](https://github.com/cacack/hive/commit/92e1302bb4e7938e2dfac533c97137e7bac645fe))
+
 ## [0.5.12](https://github.com/cacack/hive/compare/v0.5.11...v0.5.12) (2026-12-15)
 
 
