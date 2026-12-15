@@ -1,6 +1,6 @@
 # 0023: A repository label stops the hive on a whole repository
 
-Status: accepted, 2026-12-15. Answers cacack/hive#132.
+Status: accepted, 2026-12-14. Answers cacack/hive#132.
 
 ## Context
 
@@ -23,10 +23,13 @@ run that started before the switch was set still writes nothing.
 - `hive-stop:ROLE` stops one role: `planner`, `builder`, `inspector`,
   `judge` or `reconciler`. A role name hive doesn't know stops every
   role, so a misspelled switch never leaves the hive running.
+- Case doesn't matter, as it doesn't to GitHub: `Hive-Stop` is the
+  switch too.
 - The label's existence is the switch. It is never applied to an issue;
   it only needs to exist in the repository.
 
-Every gate checks it first, every act job checks it again before writing,
+Every gate checks it first; the Builder's claim job, which writes labels
+before the think job, and every act job check it again before writing;
 and the reconciler checks it before a sweep. A stopped run writes nothing,
 not even a label, and prints a run record whose reason names the label.
 One function, `halt_reason` in `scripts/hive_planner.py`, decides; each
@@ -46,7 +49,7 @@ something going wrong, and the Planner doesn't read the policy file.
 ### Not an Actions variable
 
 The issue proposed a repository variable such as `HIVE_STOP`. A probe on
-2026-12-15, a workflow in a throwaway repository calling a reusable
+2026-12-14, a workflow in a throwaway repository calling a reusable
 workflow in hive, showed:
 
 - a called workflow's `vars` are the caller repository's, so a gate could
@@ -66,7 +69,13 @@ labels, whenever it reads them.
   `gh label delete hive-stop`. Neither needs a commit or anything outside
   GitHub.
 - A think job already running when the switch is set runs to the end;
-  only its write is stopped. Cancelling it is a separate step.
+  only its write is stopped. Cancelling it is a separate step. The
+  Planner's think job is the exception: it builds its context with the
+  gate's own command, so it ends at that step and the run shows red,
+  though its act job still writes nothing.
+- A run that can't read the switch fails, as any failed API call does.
+  The failure report that follows may still add `needs-human` and post,
+  so a broken read leans toward a person looking, not toward silence.
 - A run stopped in its act job leaves labels as they were. An issue the
   Builder had claimed stays `in-progress`, so after resuming, a person
   re-adds `ready` (see the runbook).

@@ -46,6 +46,13 @@ class HaltReason(unittest.TestCase):
             self.assertIsNotNone(
                 hp.halt_reason(labels("hive-stop:biulder"), role), role)
 
+    def test_case_is_ignored_as_github_does(self):
+        self.assertEqual(hp.halt_reason(labels("Hive-Stop"), "judge"),
+                         "the repository has the Hive-Stop label")
+        switch = labels("HIVE-STOP:Builder")
+        self.assertIsNotNone(hp.halt_reason(switch, "builder"))
+        self.assertIsNone(hp.halt_reason(switch, "judge"))
+
     def test_a_longer_name_is_not_the_switch(self):
         self.assertIsNone(hp.halt_reason(labels("hive-stopper"), "planner"))
 
@@ -59,7 +66,7 @@ class HaltReason(unittest.TestCase):
 
 class PlannerNeverProposesTheSwitch(unittest.TestCase):
     REPO_LABELS = [{"name": n, "description": ""}
-                   for n in ("bug", "triaged", "hive-stop", "hive-stop:judge")]
+                   for n in ("bug", "triaged", "hive-stop", "Hive-Stop:judge")]
 
     def test_left_out_of_available_labels(self):
         issue = {"number": 7, "title": "t", "body": "", "labels": [],
@@ -131,6 +138,23 @@ class Stopped(unittest.TestCase):
                            "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
         self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
         hb.apply_plan(self.plan_file(), "o/r", 7, RUN_URL, "work", "p", ("a", "e"))
+
+    def test_builder_claim(self):
+        code, out = self.run_main(hb, ["halt", "--repo", "o/r", "--issue", "7",
+                                       "--stage", "claim"])
+        self.assertEqual(code, 3)
+        self.assertRecord(out, "builder")
+
+    def test_builder_preflight_needs_the_repo_unless_a_dry_run(self):
+        argv = ["preflight", "--issue", "7", "--patch", "p", "--fields", "f",
+                "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")]
+        with self.assertRaises(SystemExit), \
+                mock.patch("sys.stderr", io.StringIO()):
+            hb.main(argv)
+        # A dry run writes nothing, so it may plan without reading the switch.
+        self.run_main(hb, argv + ["--dry-run"])
+        hp.fetch_halt.assert_not_called()
+        self.assertNotEqual(self.plan_file()["action"], "skip")
 
     def test_inspector(self):
         code, out = self.run_main(hi, ["gate", "--repo", "o/r", "--issue", "7",

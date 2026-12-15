@@ -52,20 +52,25 @@ gh label create hive-stop --repo OWNER/REPO --color 000000 --description "Every 
 ```
 
 Every role and the reconciler then end at the gate with nothing posted, and
-a run already past its gate writes nothing from its act job. Each run's
+a run already past its gate writes nothing from the Builder's claim job or
+any act job. Each run's
 log says `skip: the repository has the hive-stop label`. A think job that
 is already running finishes but writes nothing; cancel it with
 `gh run cancel` if you need it to stop sooner.
 
 To stop one role only, create `hive-stop:ROLE` instead, where ROLE is
 `planner`, `builder`, `inspector`, `judge` or `reconciler`. Any other
-name after the colon stops every role.
+name after the colon stops every role. Case doesn't matter.
 
 Check whether it is on:
 
 ```bash
 gh label list --repo OWNER/REPO --search hive-stop
 ```
+
+The search also lists lookalikes such as `hive-stopper`; only `hive-stop`
+and `hive-stop:ROLE` are the switch. A run that can't read the switch
+fails, and its failure report may still add `needs-human`.
 
 Resume with `gh label delete hive-stop --repo OWNER/REPO --yes`. An issue
 the Builder had claimed when it stopped keeps `in-progress`; remove that

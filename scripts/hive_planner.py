@@ -115,6 +115,8 @@ def label_names(issue):
 
 
 def is_halt_label(name):
+    """GitHub label names ignore case, so the switch does too."""
+    name = name.lower()
     return name == HALT_LABEL or name.startswith(HALT_LABEL + ":")
 
 
@@ -125,8 +127,9 @@ def halt_reason(repo_labels, role):
     for name in sorted(l["name"] for l in repo_labels):
         if not is_halt_label(name):
             continue
-        target = name[len(HALT_LABEL) + 1:]
-        if name == HALT_LABEL or target == role or target not in ROLES:
+        key = name.lower()
+        target = key[len(HALT_LABEL) + 1:]
+        if key == HALT_LABEL or target == role or target not in ROLES:
             return f"the repository has the {name} label"
     return None
 

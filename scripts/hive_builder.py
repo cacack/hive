@@ -612,7 +612,8 @@ def main(argv=None):
     c.add_argument("--out", required=True)
     p = sub.add_parser("preflight")
     p.add_argument("--repo", default=None,
-                   help="read the stop switch here before anything is written")
+                   help="read the stop switch here before anything is written; "
+                   "required unless --dry-run")
     p.add_argument("--issue", type=int, required=True)
     p.add_argument("--patch", required=True)
     p.add_argument("--fields", required=True)
@@ -647,6 +648,11 @@ def main(argv=None):
     r.add_argument("--reason", required=True)
     r.add_argument("--think-result", default=None)
     r.add_argument("--usage-env", default="THINK_USAGE")
+    h = sub.add_parser("halt", help="exit 3 if the stop switch stops the "
+                       "Builder, for a job that writes before the act job")
+    h.add_argument("--repo", required=True)
+    h.add_argument("--issue", type=int, required=True)
+    h.add_argument("--stage", required=True)
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
     a.add_argument("--issue", type=int, required=True)
@@ -661,9 +667,21 @@ def main(argv=None):
     a.add_argument("--think-result", default=None)
     a.add_argument("--usage-env", default="THINK_USAGE")
     args = parser.parse_args(argv)
+    if args.command == "preflight" and not args.repo and not args.dry_run:
+        parser.error("preflight needs --repo to read the stop switch, "
+                     "unless --dry-run")
 
     if args.command == "gate":
         return run_gate(args)
+
+    if args.command == "halt":
+        halt = hp.fetch_halt(args.repo, "builder")
+        if not halt:
+            return 0
+        print(f"skip: {halt}")
+        hp.emit_record("run", args.repo, plan_record(
+            {"action": "skip", "reason": halt}, args.issue, args.stage))
+        return 3
 
     if args.command == "post":
         if args.kind == "cap":
@@ -703,7 +721,8 @@ def main(argv=None):
                 fields = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             fields = None
-        halt = args.repo and hp.fetch_halt(args.repo, "builder")
+        # Only a dry run, which writes nothing, may leave the switch unread.
+        halt = hp.fetch_halt(args.repo, "builder") if args.repo else None
         if halt:
             result = {"action": "skip", "reason": halt}
         else:

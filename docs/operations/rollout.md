@@ -72,9 +72,10 @@ Rules that hold at every stage:
 
 To back out a role, start from the last stage added: the Judge before
 the Inspector, the Inspector before the Builder. A role left running
-after the one that feeds it is gone has nothing to act on. Disable the
-role's caller workflow
-([stop the hive](runbook.md#stop-the-hive-on-a-whole-repository)), finish
+after the one that feeds it is gone has nothing to act on. Stop the role
+with `hive-stop:ROLE`
+([stop the hive](runbook.md#stop-the-hive-on-a-whole-repository)) or
+disable its caller workflow with `gh workflow disable`, finish
 or close the issues it has in flight, then remove its `apps.*` key, so
 nothing trusts an App that no longer runs. Removing the key first has a
 cost: the reconciler stops trusting the state labels that App already

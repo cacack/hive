@@ -35,6 +35,7 @@ gh issue list --state open --limit 100 --json number,title,labels,updatedAt
 gh pr list --state open --json number,title,labels,author,headRefName,isDraft
 gh release list --limit 1 --json tagName,publishedAt
 grep -h "uses: cacack/hive/" .github/workflows/hive-*.yml
+gh label list --search hive-stop --json name
 ```
 
 ## Report
@@ -55,8 +56,10 @@ brief:
 
 Report in this order, skipping empty sections:
 
-1. **Stuck:** `needs-human` or `agent-stop` issues, and conflicting state
-   labels. One line each, with what the hive's last comment says.
+1. **Stuck:** a `hive-stop` or `hive-stop:ROLE` repository label, any case
+   (the hive, or that role, is stopped: say so first); `needs-human` or
+   `agent-stop` issues; and conflicting state labels. One line each, with
+   what the hive's last comment says.
 2. **Waiting on you:** open pull requests with `human-merge`, or from a
    hive App with no ruling yet. Each with its issue.
 3. **Shipping:** an open release pull request (label

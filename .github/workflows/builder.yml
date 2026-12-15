@@ -174,17 +174,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read # the hive checkout, for the round-cap post
+      contents: read # the hive checkout
       issues: write
+    outputs:
+      stopped: ${{ steps.halt.outputs.stopped }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
-      # Only for the round-cap post, which the script renders.
+      # For the stop switch and the round-cap post, which the script renders.
       - name: Check out hive at this workflow's commit
-        if: needs.gate.outputs.mode == 'cap'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
@@ -192,8 +193,26 @@ jobs:
           path: .hive
           persist-credentials: false
 
+      # The switch may have been set since the gate read it (0023).
+      - name: Read the stop switch
+        id: halt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue-number }}
+        run: |
+          set +e
+          python3 .hive/scripts/hive_builder.py halt --repo "$TARGET" --issue "$ISSUE" --stage claim
+          status=$?
+          set -e
+          case "$status" in
+            0) ;;
+            3) echo "stopped=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
       # GITHUB_TOKEN's label events start no workflows, so this can't loop.
       - name: Claim the issue
+        if: steps.halt.outputs.stopped != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
@@ -214,7 +233,8 @@ jobs:
     needs: [gate, claim]
     if: >-
       always() && needs.gate.outputs.run == 'true' && needs.gate.outputs.mode != 'cap' &&
-      (needs.claim.result == 'success' || (inputs.dry-run && needs.claim.result == 'skipped'))
+      ((needs.claim.result == 'success' && needs.claim.outputs.stopped != 'true') ||
+       (inputs.dry-run && needs.claim.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -467,7 +487,7 @@ jobs:
     environment: hive-builder
     permissions:
       contents: read
-      issues: write # the stop switch and the failure report below; everything else uses the App token
+      issues: write # the failure report below (the stop switch only reads); everything else uses the App token
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
