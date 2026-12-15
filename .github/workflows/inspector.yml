@@ -131,6 +131,9 @@ jobs:
       run: ${{ steps.gate.outputs.run }}
       pr: ${{ steps.gate.outputs.pr }}
       head: ${{ steps.gate.outputs.head }}
+      # Set when a review is already on the head commit but its label move
+      # failed: the act job only moves the label, with no session (#82).
+      relabel: ${{ steps.gate.outputs.relabel }}
       # The run's mode, chosen once in the gate step: `pr` or `issue`, and
       # the flag and number every later hive_inspector.py call passes.
       mode: ${{ steps.gate.outputs.mode }}
@@ -221,7 +224,7 @@ jobs:
 
   think:
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.run == 'true' && needs.gate.outputs.relabel == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -401,7 +404,9 @@ jobs:
 
   act:
     needs: [gate, think]
-    if: always() && needs.gate.outputs.run == 'true' && !inputs.dry-run && needs.think.result != 'skipped'
+    if: >-
+      always() && needs.gate.outputs.run == 'true' && !inputs.dry-run &&
+      (needs.think.result != 'skipped' || needs.gate.outputs.relabel != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: hive-inspector
@@ -449,14 +454,21 @@ jobs:
           SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
           REVIEW: ${{ needs.think.outputs.review }}
           HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
+          RELABEL: ${{ needs.gate.outputs.relabel }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
+          if [ -n "$RELABEL" ]; then
+            # No session ran: the review is already posted (#82).
+            flags=(--relabel "$RELABEL")
+          else
+            printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
+            flags=(--review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE"
+                   --think-result "$THINK_RESULT")
+          fi
           python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
-            --review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE" \
-            --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+            "${flags[@]}" --run-url "$RUN_URL" --out "$RUNNER_TEMP/plan.json"
 
       - name: Post the review
         env:
