@@ -241,6 +241,10 @@ def failed_comment(run_url, session_error=None):
 def apply_plan(plan, repo, number, pr, head, run_url):
     """Carry out the plan with GH_TOKEN (the Judge App's)."""
     issue = str(number)
+    if plan["action"] == "skip":
+        # The stop switch: write nothing, not even a label (0023).
+        print(f"skip: {plan['reason']}")
+        return
     if plan["action"] == "reject":
         hp.gh("issue", "edit", issue, "--repo", repo, "--add-label",
               hp.HUMAN_LABEL)
@@ -359,19 +363,27 @@ def main(argv=None):
                 args.think_result, os.environ.get(args.usage_env))))
         return 0
 
+    # The stop switch first, in the gate and again before the act job writes.
+    halt = (hp.fetch_halt(args.repo, "judge")
+            if args.command in ("gate", "plan") else None)
+
     if args.command == "gate":
-        issue = hb.fetch_issue(args.repo, args.issue)
-        pr = fetch_pr(args.repo, args.issue)
-        head = pr["headRefOid"] if pr else ""
-        if args.dry_run:
-            why = None if pr else "there is no open Builder pull request"
+        if halt:
+            why, pr, head = halt, None, ""
         else:
-            inspected = pr and inspector_reviewed(
-                fetch_reviews(args.repo, pr["number"]), args.inspector_login,
-                head)
-            ruled = pr and already_ruled(fetch_comments(args.repo, pr["number"]),
-                                         args.judge_login, head)
-            why = gate(issue, pr, inspected, ruled)
+            issue = hb.fetch_issue(args.repo, args.issue)
+            pr = fetch_pr(args.repo, args.issue)
+            head = pr["headRefOid"] if pr else ""
+            if args.dry_run:
+                why = None if pr else "there is no open Builder pull request"
+            else:
+                inspected = pr and inspector_reviewed(
+                    fetch_reviews(args.repo, pr["number"]),
+                    args.inspector_login, head)
+                ruled = pr and already_ruled(
+                    fetch_comments(args.repo, pr["number"]), args.judge_login,
+                    head)
+                why = gate(issue, pr, inspected, ruled)
         if args.output:
             with open(args.output, "a") as f:
                 f.write(f"pr={pr['number'] if pr else ''}\nhead={head}\n")
@@ -394,6 +406,12 @@ def main(argv=None):
                             fetch_checks(args.repo, pr["number"]))
         with open(args.out, "w") as f:
             json.dump(ctx, f, indent=2)
+        return 0
+
+    if args.command == "plan" and halt:
+        with open(args.out, "w") as f:
+            json.dump({"action": "skip", "reason": halt}, f, indent=2)
+        print(f"skip: {halt}")
         return 0
 
     if args.command == "plan":

@@ -37,6 +37,17 @@ In hive's own repository, the `beekeeper` skill
 session and proposes what to mark `ready` next. It adds `ready` only to
 an issue you name.
 
+To watch the flow without asking, run the board in a terminal pane:
+`mise run board`, or `uv run tools/board.py --repo OWNER/REPO` for
+another repository. It shows To Do (`ready`), In Progress
+(`in-progress`, `rework`), Verify (`in-review`, `inspected`) and Done
+(completed in the last day), refreshed every minute. Red cards are
+stopped (`agent-stop`, or a `hive-stop` label covering the role that
+moves them next); yellow ones wait on you (`needs-human`, or a
+`human-merge` pull request the Judge has reached). Enter shows a card's
+latest comment and `o` opens it in a browser. In tmux, put it above
+Claude Code with `tmux split-window -vb -l 16 'mise run board'`.
+
 ## Stop the hive on one issue
 
 Add `agent-stop`. Every role checks it at the gate and again before
@@ -44,11 +55,41 @@ acting. Remove it to allow runs again.
 
 ## Stop the hive on a whole repository
 
-Disable the caller workflows (`gh workflow disable hive-planner.yml`, and
-`hive-reconciler.yml` so it stops dispatching), or
-remove the repository from the federation rule's list in the Claude
-Console, which stops every think job for that repository. Disabling the
-rule stops the hive everywhere.
+Create the `hive-stop` label
+([0023](../decisions/0023-repository-stop-switch.md)):
+
+```bash
+gh label create hive-stop --repo OWNER/REPO --color 000000 --description "Every hive role stops in this repository"
+```
+
+Every role and the reconciler then end at the gate with nothing posted, and
+a run already past its gate writes nothing from the Builder's claim job or
+any act job. Each run's
+log says `skip: the repository has the hive-stop label`. A think job that
+is already running finishes but writes nothing; cancel it with
+`gh run cancel` if you need it to stop sooner.
+
+To stop one role only, create `hive-stop:ROLE` instead, where ROLE is
+`planner`, `builder`, `inspector`, `judge` or `reconciler`. Any other
+name after the colon stops every role. Case doesn't matter.
+
+Check whether it is on:
+
+```bash
+gh label list --repo OWNER/REPO --search hive-stop
+```
+
+The search also lists lookalikes such as `hive-stopper`; only `hive-stop`
+and `hive-stop:ROLE` are the switch. A run that can't read the switch
+fails, and its failure report may still add `needs-human`.
+
+Resume with `gh label delete hive-stop --repo OWNER/REPO --yes`. An issue
+the Builder had claimed when it stopped keeps `in-progress`; remove that
+and add `ready` again to rebuild it.
+
+To stop the hive on every repository at once, disable the federation rule
+in the Claude Console. That stops every think job, though not the scripts
+around them.
 
 ## An issue got `needs-human`
 
@@ -227,6 +268,9 @@ refused. The run's summary page says why (`Inspector skipped pull request
   requests. Review it yourself.
 - **"this is a Builder pull request"**: dispatch with the issue's number
   in `issue` instead.
+- **"the repository has the hive-stop label"**: someone stopped the hive
+  on this repository ([above](#stop-the-hive-on-a-whole-repository)).
+  Delete the label to resume.
 - **"pull request has agent-stop"**: remove the label if the hold is
   over.
 - **"the Inspector already reviewed this commit"**: its review is already

@@ -31,6 +31,10 @@ STATE_LABELS = frozenset({
     "rework", "inspected", "released", "agent-stop", "needs-human",
 })
 STOP_LABEL = "agent-stop"
+# The repository-wide stop switch (0023): a repository label, not an issue
+# label. HALT_LABEL stops every role; HALT_LABEL + ":" + a role stops that one.
+HALT_LABEL = "hive-stop"
+ROLES = frozenset({"planner", "builder", "inspector", "judge", "reconciler"})
 DONE_LABEL = "triaged"
 INTAKE_LABEL = "needs-triage"
 HUMAN_LABEL = "needs-human"
@@ -110,6 +114,35 @@ def label_names(issue):
     return {label["name"] for label in issue.get("labels", [])}
 
 
+def is_halt_label(name):
+    """GitHub label names ignore case, so the switch does too."""
+    name = name.lower()
+    return name == HALT_LABEL or name.startswith(HALT_LABEL + ":")
+
+
+def halt_reason(repo_labels, role):
+    """Return why the stop switch stops `role`, or None. `repo_labels` is
+    the repository's labels. A role name hive doesn't know stops every role:
+    a misspelled switch must not leave the hive running."""
+    for name in sorted(l["name"] for l in repo_labels):
+        if not is_halt_label(name):
+            continue
+        key = name.lower()
+        target = key[len(HALT_LABEL) + 1:]
+        if key == HALT_LABEL or target == role or target not in ROLES:
+            return f"the repository has the {name} label"
+    return None
+
+
+def fetch_halt(repo, role):
+    """The stop switch, read live, for roles that don't already hold the
+    repository's labels. The search keeps the switch visible in a repository
+    with more labels than one page holds; halt_reason matches names exactly."""
+    return halt_reason(gh_json("label", "list", "--repo", repo, "--search",
+                               HALT_LABEL, "--limit", "100", "--json", "name"),
+                       role)
+
+
 def gate(issue):
     """Return why the Planner should not run on this issue, or None."""
     if issue.get("state") != "OPEN":
@@ -136,7 +169,8 @@ def build_context(issue, labels, open_issues):
         },
         "available_labels": [
             {"name": l["name"], "description": l.get("description", "")}
-            for l in labels if l["name"] not in STATE_LABELS
+            for l in labels
+            if l["name"] not in STATE_LABELS and not is_halt_label(l["name"])
         ],
         "open_issues": [
             {"number": i["number"], "title": i["title"]}
@@ -214,7 +248,7 @@ def validate(proposal, issue, labels, open_issues):
     clean_labels = []
     for name in check_list(proposal, "labels"):
         name = check_text("label", name, MAX_LEN["label"])
-        if name in STATE_LABELS:
+        if name in STATE_LABELS or is_halt_label(name):
             raise Rejected(f"label {name!r} is a workflow-state label")
         if name not in known:
             raise Rejected(f"label {name!r} does not exist in the repo")
@@ -488,6 +522,18 @@ def main(argv=None):
         emit_record("run", args.repo, plan_record(
             plan, args.issue, "act", args.think_result,
             parse_usage(os.environ.get(args.usage_env))))
+        return 0
+
+    # The stop switch first, in the gate and again before the act job writes.
+    halt = fetch_halt(args.repo, "planner")
+    if halt:
+        print(f"skip: {halt}")
+        if args.command == "context":
+            emit_record("run", args.repo, plan_record(
+                {"action": "skip", "reason": halt}, args.issue, "gate"))
+            return 3
+        with open(args.out, "w") as f:
+            json.dump({"action": "skip", "reason": halt}, f, indent=2)
         return 0
 
     issue = fetch_issue(args.repo, args.issue)

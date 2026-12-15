@@ -52,7 +52,8 @@ maintainer stands outside it, sets its boundaries, and can stop it:
 - **Stepping in.** Any held, rejected or failed run becomes `needs-human`,
   and a person with triage access or higher clears it.
 - **Stopping everything.** `agent-stop` makes every role take no action
-  on that issue ([runbook](../operations/runbook.md)).
+  on that issue, and the `hive-stop` label on the whole repository
+  ([runbook](../operations/runbook.md)).
 
 Roles do work and make rulings inside these boundaries. The beekeeper
 decides where the boundaries are.
