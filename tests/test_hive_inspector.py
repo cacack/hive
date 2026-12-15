@@ -276,6 +276,7 @@ class GatePrCommand(unittest.TestCase):
         with mock.patch.object(hi, "fetch_pr", return_value=pr), \
                 mock.patch.object(hi, "fetch_reviewed_commits",
                                   return_value=set(reviewed)), \
+                mock.patch.object(hi.hp, "fetch_halt", return_value=None), \
                 tempfile.NamedTemporaryFile("r", suffix=".out") as output, \
                 redirect_stdout(out):
             code = hi.main(["gate", "--repo", "o/r", "--pr", "61", "--reviewer",
@@ -304,6 +305,7 @@ class GatePrCommand(unittest.TestCase):
         with mock.patch.object(hi.hb, "fetch_issue",
                                return_value=issue(labels=())), \
                 mock.patch.object(hi, "fetch_builder_pr", return_value=PR), \
+                mock.patch.object(hi.hp, "fetch_halt", return_value=None), \
                 tempfile.NamedTemporaryFile("r", suffix=".md") as summary, \
                 redirect_stdout(io.StringIO()):
             code = hi.main(["gate", "--repo", "o/r", "--issue", "34",
