@@ -67,7 +67,9 @@ touches. Don't read more than you need.
    strong matches, with a one-line reason.
 3. **Draft acceptance criteria** to the issue standard's "Acceptance
    Criteria" section. Skip them if the issue is a question rather than
-   work.
+   work. Propose at most five: a proposal with more is rejected whole. If
+   the issue seems to need more, it may hold more than one deliverable;
+   say so in `questions` and ask whether to split it.
 4. **List open questions** for the author, if any. Each is one question
    the author can answer directly, with the choices when there are some.
 5. **Summarize** the issue in two or three neutral sentences, the problem
