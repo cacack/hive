@@ -257,6 +257,16 @@ The Claude Code version is pinned the same way. If the Builder's model
 changes, check that the Inspector's and the Judge's still differ from it
 and from each other.
 
+## What the Planner reads
+
+The Planner gets the issue and the repository's labels and open issues in
+a context file, the overlay, and a checkout of the repository. It also
+reads the "Acceptance Criteria" section of the maintainer's issue
+standard, from `cacack/claude-code-plugins` at the commit in
+`.github/plugins.sha`, the same pin as the Builder's review plugins. It
+reads the standard as a file, so its tools stay Read, Glob and Grep, with
+no Skill tool ([0020](../decisions/0020-shared-skills.md)).
+
 ## What the reviewers can read
 
 The Inspector and the Judge get the issue, the Builder's claims, the diff

@@ -60,16 +60,18 @@ comment says why and links the run.
   an overlay.
 - **"… contains a link / @-mention / HTML"**: the proposal broke the
   plain-text floor. Read the issue for an injection attempt before
-  retrying. The Planner, Builder and Inspector let an angle bracket
-  through inside a code span in a criterion, its evidence or note, a
+  retrying. The Planner, Builder and Inspector let an angle bracket or
+  an at sign through inside a code span in a criterion, its evidence or note, a
   finding, its reason, title or detail, as in `` `pkg==<version>` ``. It
   must be one line with no backslash, no doubled or unpaired backtick,
   and no `<` outside the spans. The Builder and Inspector also check the
   whole rendered line, since backticks pair across the fields that share
   it. A harmless placeholder that misses those conditions is still
-  reported as HTML; rewording it in the issue (`VERSION`) and re-queuing
-  clears it. Links, @-mentions and images are rejected even inside a
-  span.
+  reported as HTML or as an @-mention; rewording it in the issue
+  (`VERSION`) and re-queuing clears it. Links and images are rejected
+  even inside a span. An at sign outside a span is rejected, and so is
+  one in a field that gets no exemption, such as a summary or the Judge's
+  output.
 - **"Pre-screen held this issue"**: the comment lists the checks that
   fired. Read the issue as data, then either release it (below), close it,
   or label it `spam` so the author's next issues are held too. Hidden

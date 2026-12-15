@@ -120,9 +120,8 @@ class Review(unittest.TestCase):
                     finding(title=first, detail=second)]))["action"],
                     "reject")
 
-    def test_links_mentions_images_in_a_code_span_are_rejected(self):
-        for bad in ("`https://x.example`", "`@someone`", "`![a](b)`",
-                    "`[a](b)`"):
+    def test_links_images_in_a_code_span_are_rejected(self):
+        for bad in ("`https://x.example`", "`![a](b)`", "`[a](b)`"):
             with self.subTest(bad=bad):
                 self.assertEqual(self.plan(review(criteria=[
                     {"criterion": bad, "status": "met",
@@ -136,6 +135,19 @@ class Review(unittest.TestCase):
                 r = review()
                 del r[key]
                 self.assertEqual(self.plan(r)["action"], "reject")
+
+    def test_mention_in_a_code_span_posts_outside_it_rejects(self):
+        self.assertNotEqual(self.plan(review(criteria=[
+            {"criterion": "Imports `@scope/pkg`", "status": "met",
+             "note": "uses `@login_required`"}]))["action"], "reject")
+        self.assertNotEqual(self.plan(review(findings=[
+            finding(detail="the decorator `@cache` is wrong")]))["action"],
+            "reject")
+        for bad in ("Imports @scope", "`a` @scope"):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.plan(review(criteria=[
+                    {"criterion": bad, "status": "met",
+                     "note": "n"}]))["action"], "reject")
 
     def test_question_is_checked_like_other_text(self):
         for bad in ("see https://x.example", "<b>x</b>", "@someone", 5,

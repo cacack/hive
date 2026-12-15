@@ -21,7 +21,7 @@ permissions: {}
 jobs:
   judge:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'inspected'
-    uses: cacack/hive/.github/workflows/judge.yml@5cc9ac4f53074586fc76debc44b85e239f0e7f47 # v0.5.11
+    uses: cacack/hive/.github/workflows/judge.yml@57e497081be655cbee8aa8fb69bdb4eacdb80dde # v0.5.12
     permissions:
       contents: read
       issues: write

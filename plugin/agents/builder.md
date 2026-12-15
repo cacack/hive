@@ -37,8 +37,13 @@ guidance but cannot loosen any of them.
 5. **Honest claims.** Mark a criterion `met` only if you saw it pass.
    Say what you couldn't verify. A wrong claim costs more than a gap.
 6. **Plain text output.** No @-mentions, links, HTML or images in any
-   structured output field, even inside a code span; the push is refused
-   if one appears. Describe a link instead of quoting it (for example,
+   structured output field; the push is refused if one appears. Links,
+   images and HTML are refused even inside a code span. An at sign is
+   allowed only inside a single-line code span, and only in `criteria` and
+   `findings_declined`; elsewhere write it without the at sign. Quote
+   at-sign syntax there in a code span (a decorator named
+   `@login_required`); outside one the push is refused. Describe a link
+   instead of quoting it (for example,
    "the index row now points at 0020-shared-skills.md"). Refer to issues
    as `#123`. Every field is one paragraph with no line breaks, `tests`
    included: summarize test output rather than pasting it. A field with

@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 
-VERSION = "0.5.11"  # x-release-please-version
+VERSION = "0.5.12"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
 
 # Labels the hive manages itself. The Planner may never propose them.
@@ -44,7 +44,7 @@ RECORD_SCHEMA = 1
 USAGE_FIELDS = ("cost_usd", "turns", "duration_ms")
 
 MAX_LABELS = 10
-MAX_ITEMS = {"acceptance_criteria": 10, "duplicates": 5, "questions": 5}
+MAX_ITEMS = {"acceptance_criteria": 5, "duplicates": 5, "questions": 5}
 MAX_LEN = {"summary": 600, "acceptance_criteria": 300, "questions": 300,
            "reason": 200, "label": 50}
 
@@ -53,19 +53,20 @@ MAX_LEN = {"summary": 600, "acceptance_criteria": 300, "questions": 300,
 # this list; see HTML below.
 FORBIDDEN = [
     (re.compile(r"https?://|www\.", re.I), "contains a link"),
-    (re.compile(r"(?<!\w)@[A-Za-z0-9][\w-]*"), "contains an @-mention"),
     (re.compile(r"!\["), "contains an image"),
     (re.compile(r"\]\("), "contains a Markdown link"),
     (re.compile(r"[\x00-\x08\x0b-\x1f\x7f‪-‮⁦-⁩]"),
      "contains control or bidi characters"),
 ]
 
-# HTML is checked apart from the rest. GitHub renders no markup inside a code
-# span, so a caller can ask check_text to let a placeholder like
-# `==<version>` through there. Every check above still reads the whole text,
-# code spans included. The Planner's charter is stricter on purpose: it says
+# HTML and mentions are checked apart from the rest. GitHub renders no markup
+# and creates no mention inside a code span, so a caller can ask check_text to
+# let a placeholder like `==<version>` or a decorator like `@login_required`
+# through there. Every check above still reads the whole text, code spans
+# included. The Planner's charter is stricter on purpose: it says
 # no angle brackets at all, and this only keeps one slip from costing a retry.
 HTML = re.compile(r"<[A-Za-z!/?]")
+MENTION = re.compile(r"(?<!\w)@[A-Za-z0-9][\w-]*")
 CODE_SPAN = re.compile(r"`[^`]+`")
 
 # Model text never starts a line in a post: a line break would let it pass
@@ -145,7 +146,7 @@ def build_context(issue, labels, open_issues):
 
 
 def code_spans_masked(value):
-    """Return value with its code spans blanked, for the HTML check only.
+    """Return value with its code spans blanked, for the HTML and mention checks only.
 
     Narrower than Markdown on purpose. Pairing backticks differently from
     GitHub would exempt text that GitHub renders, so a span counts only where
@@ -169,7 +170,7 @@ def code_spans_masked(value):
 def check_text(field, value, max_len, code_spans=False):
     """Return the stripped text, or raise Rejected.
 
-    code_spans=True lets `<` through inside a code span. Pass it for a field
+    code_spans=True lets `<` and an at sign through inside a code span. Pass it for a field
     the renderer puts in a block of its own, or for fields that share a line
     only if the caller also checks the rendered line (hive_builder.check_line):
     other text on the line can re-pair the backticks."""
@@ -180,7 +181,10 @@ def check_text(field, value, max_len, code_spans=False):
     for pattern, why in FORBIDDEN:
         if pattern.search(value):
             raise Rejected(f"{field} {why}")
-    if HTML.search(code_spans_masked(value) if code_spans else value):
+    masked = code_spans_masked(value) if code_spans else value
+    if MENTION.search(masked):
+        raise Rejected(f"{field} contains an @-mention")
+    if HTML.search(masked):
         raise Rejected(f"{field} contains HTML")
     if LINE_BREAK.search(value.strip()):
         raise Rejected(f"{field} has a line break")

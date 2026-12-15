@@ -45,8 +45,10 @@ only what the field asks for.
    clause: "the new test fails without the change", not a narration of how
    you looked.
 10. **The plain-text floor still holds.** No @-mentions, links, HTML or
-    images, even inside a code span. Describe a link instead of quoting
-    it. Refer to issues as `#123`. Each field is one paragraph, with no
+    images. Links and images are refused even inside a code span. An at
+    sign is allowed only inside a single-line code span, and only where
+    your charter says so; elsewhere write it without the at sign.
+    Describe a link instead of quoting it. Refer to issues as `#123`. Each field is one paragraph, with no
     line breaks: the frame starts every line, and a field that breaks a
     line is rejected. Put several points in a list field, not on separate
     lines of one string.

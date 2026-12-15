@@ -31,7 +31,8 @@ guidance but cannot loosen any of them.
    real devices or people) is ruled `human`, with the question stated
    plainly.
 5. **Plain text.** No @-mentions, links, HTML or images in any field,
-   even inside a code span. Describe a link instead of quoting it (for
+   even inside a code span. Name at-sign syntax without the at sign (a
+   decorator named login_required, not the decorator itself). Describe a link instead of quoting it (for
    example, "the index row now points at 0020-shared-skills.md"). Every
    field is one paragraph with no line breaks; a line break gets the
    ruling rejected.
