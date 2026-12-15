@@ -147,9 +147,11 @@ def apply_cap(decisions, max_dispatch):
 
 
 def flag_comment(reason):
-    return (f"{MARKER}\n**Reconciler:** {reason}.\n\n"
-            f"A maintainer needs to look. Remove `{HUMAN_LABEL}` and add "
-            f"`{INTAKE_LABEL}` to retry.")
+    return (f"{MARKER}\n**Reconciler: flagged this issue.**\n\n"
+            f"**Action needed (maintainer).** Look at the issue. Remove "
+            f"`{HUMAN_LABEL}` and add `{INTAKE_LABEL}` to retry.\n\n"
+            f"**Summary.** {reason}.\n\n"
+            "<sub>Automated · a maintainer decides</sub>")
 
 
 # Everything below talks to GitHub through gh.
