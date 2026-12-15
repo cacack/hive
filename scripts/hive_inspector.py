@@ -68,12 +68,32 @@ def fetch_pr(repo, number):
 
 
 def fetch_reviewed_commits(repo, pr, reviewer_login):
+    """The commits the Inspector reviewed, each with the state of its latest
+    review there (APPROVED, CHANGES_REQUESTED, COMMENTED, ...). The API lists
+    reviews oldest first, so a later review of a commit wins."""
     reviews = hb.gh_json("api", "--paginate", "--slurp",
                          f"repos/{repo}/pulls/{pr}/reviews?per_page=100")
     flat = [r for page in reviews for r in page] if reviews and isinstance(
         reviews[0], list) else reviews
-    return {r.get("commit_id") for r in flat
+    return {r.get("commit_id"): r.get("state") for r in flat
             if r.get("user", {}).get("login") == reviewer_login}
+
+
+ALREADY_REVIEWED = "the Inspector already reviewed this commit"
+
+# The label a posted review moves its issue to, by the review's state: the
+# same choice apply_plan makes when it posts one.
+LABEL_FOR_REVIEW = {"CHANGES_REQUESTED": hb.REWORK_LABEL,
+                    "APPROVED": INSPECTED_LABEL,
+                    "COMMENTED": INSPECTED_LABEL}
+
+
+def pending_label(reviewed_commits, pr):
+    """The label a review already posted on the head commit still owes its
+    issue, or None. Ask only after gate() says ALREADY_REVIEWED: its earlier
+    checks mean the issue is still in review, so the run that posted the
+    review never moved the label (#82)."""
+    return LABEL_FOR_REVIEW.get(reviewed_commits.get(pr["headRefOid"]))
 
 
 def gate(issue, pr, reviewed_commits):
@@ -89,7 +109,7 @@ def gate(issue, pr, reviewed_commits):
     if pr is None:
         return "there is no open Builder pull request"
     if pr["headRefOid"] in reviewed_commits:
-        return "the Inspector already reviewed this commit"
+        return ALREADY_REVIEWED
     return None
 
 
@@ -111,7 +131,7 @@ def gate_pr(pr, enabled, reviewed_commits):
     if hp.STOP_LABEL in hp.label_names(pr):
         return f"pull request has {hp.STOP_LABEL}"
     if pr["headRefOid"] in reviewed_commits:
-        return "the Inspector already reviewed this commit"
+        return ALREADY_REVIEWED
     return None
 
 
@@ -324,6 +344,13 @@ def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
         # The stop switch: write nothing, not even a label (0023).
         print(f"skip: {plan['reason']}")
         return
+    if plan["action"] == "relabel":
+        # The review is already on the head commit; only its label move
+        # failed. Finish it without a second review (#82).
+        hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
+              plan["label"], "--remove-label", hb.REVIEW_LABEL)
+        print(f"relabel: {plan['label']}")
+        return
     if plan.get("matches"):
         hp.gh("pr", "edit", str(pr), "--repo", repo, "--add-label",
               HUMAN_MERGE_LABEL)
@@ -375,6 +402,8 @@ def plan_record(plan, number, stage, think_result=None, usage=None,
               "action": plan["action"]}
     if plan["action"] in ("reject", "skip"):
         fields["reason"] = plan["reason"]
+    if plan["action"] == "relabel":
+        fields["label"] = plan["label"]
     if plan["action"] == "review":
         fields["event"] = plan["event"]
         if "verdict" in plan:  # pull-request mode, where event is COMMENT
@@ -421,7 +450,11 @@ def main(argv=None):
     p = sub.add_parser("plan")
     p.add_argument("--repo", required=True)
     add_subject(p)
-    p.add_argument("--review", required=True)
+    p.add_argument("--review", default=None,
+                   help="the think job's review; not with --relabel")
+    p.add_argument("--relabel", default=None,
+                   choices=sorted(set(LABEL_FOR_REVIEW.values())),
+                   help="the gate's label for a review already posted")
     p.add_argument("--human-merge", default="")
     p.add_argument("--run-url", required=True)
     p.add_argument("--think-result", default="success")
@@ -471,6 +504,7 @@ def main(argv=None):
             if args.command in ("gate", "plan") else None)
 
     if args.command == "gate":
+        relabel = None
         if halt:
             why, pr = halt, None
         elif human_pr:
@@ -488,12 +522,16 @@ def main(argv=None):
             else:
                 reviewed = (fetch_reviewed_commits(args.repo, pr["number"],
                                                    args.reviewer)
-                            if pr and args.reviewer else set())
+                            if pr and args.reviewer else {})
                 why = gate(issue, pr, reviewed)
+                if why == ALREADY_REVIEWED:
+                    relabel = pending_label(reviewed, pr)
+                    why = None if relabel else why
         if args.output:
             with open(args.output, "a") as f:
                 f.write(f"pr={pr['number'] if pr else ''}\n"
-                        f"head={pr['headRefOid'] if pr else ''}\n")
+                        f"head={pr['headRefOid'] if pr else ''}\n"
+                        f"relabel={relabel or ''}\n")
         if why:
             print(f"skip: {why}")
             if human_pr and args.summary:
@@ -504,7 +542,11 @@ def main(argv=None):
                 {"action": "skip", "reason": why}, number, "gate",
                 subject=subject))
             return 3
-        print(f"review PR #{pr['number']} at {pr['headRefOid'][:7]}")
+        if relabel:
+            print(f"relabel: the review on {pr['headRefOid'][:7]} is posted; "
+                  f"move the issue to {relabel}")
+        else:
+            print(f"review PR #{pr['number']} at {pr['headRefOid'][:7]}")
         return 0
 
     if args.command == "context":
@@ -530,6 +572,13 @@ def main(argv=None):
         with open(args.out, "w") as f:
             json.dump({"action": "skip", "reason": halt}, f, indent=2)
         print(f"skip: {halt}")
+        return 0
+
+    if args.command == "plan" and args.relabel:
+        result = {"action": "relabel", "label": args.relabel}
+        with open(args.out, "w") as f:
+            json.dump(result, f, indent=2)
+        print(f"relabel: {args.relabel}")
         return 0
 
     if args.command == "plan":

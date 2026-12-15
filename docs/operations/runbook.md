@@ -145,6 +145,12 @@ comment says why and links the run.
   state label is the usual cause; fix the template.
 - **Reconciler: "conflicting state labels"**: decide which state is right
   and remove the others.
+- **"Inspector: failed before posting a review"**, with the review on the
+  pull request anyway: the review posted, but moving the issue from
+  `in-review` failed. Remove `needs-human` and dispatch the Inspector with
+  the issue's number. It sees its own review on the head commit, posts no
+  second one, and moves the issue to `inspected` or `rework` as that
+  review decided.
 
 To retry or release: remove `needs-human`, add `needs-triage`. Added by
 a person with triage access, that also skips the pre-screen for the run.
