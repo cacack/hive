@@ -13,7 +13,6 @@
 ### Bug Fixes
 
 * a retried Inspector run finishes a label move its review left undone ([28795f4](https://github.com/cacack/hive/commit/28795f4bb422d21e117d28fae639996bae5b335c))
-* **deps:** count rejected downloads toward the 200 MB total ([be96281](https://github.com/cacack/hive/commit/be96281818ae774c3ea9a27fee7fa68a0ecb326b))
 * **deps:** count rejected downloads toward the 200 MB total ([66461f2](https://github.com/cacack/hive/commit/66461f2949aa6ef0edfc413c103813b7c9448118))
 * stop switch ignores case and also guards the Builder's claim ([2079145](https://github.com/cacack/hive/commit/2079145e495754908cedfee3a9eab9d5a4c977be))
 * the Builder's claim removes triaged, leaving one state label ([952fb6e](https://github.com/cacack/hive/commit/952fb6ed620f678b7c9d85e0199883172e358233))
