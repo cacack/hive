@@ -81,11 +81,16 @@ def fetch_reviewed_commits(repo, pr, reviewer_login):
 
 ALREADY_REVIEWED = "the Inspector already reviewed this commit"
 
-# The label a posted review moves its issue to, by the review's state: the
-# same choice apply_plan makes when it posts one.
-LABEL_FOR_REVIEW = {"CHANGES_REQUESTED": hb.REWORK_LABEL,
-                    "APPROVED": INSPECTED_LABEL,
-                    "COMMENTED": INSPECTED_LABEL}
+def next_label(rework):
+    """Where a review moves its issue: `rework` when it asks for changes,
+    else `inspected`. The one rule for a first run and a retry alike."""
+    return hb.REWORK_LABEL if rework else INSPECTED_LABEL
+
+
+# The same rule, by the state GitHub stores for a posted review.
+LABEL_FOR_REVIEW = {"CHANGES_REQUESTED": next_label(True),
+                    "APPROVED": next_label(False),
+                    "COMMENTED": next_label(False)}
 
 
 def pending_label(reviewed_commits, pr):
@@ -108,6 +113,7 @@ def gate(issue, pr, reviewed_commits):
         return f"issue does not have {hb.REVIEW_LABEL}"
     if pr is None:
         return "there is no open Builder pull request"
+    # Keep this last: pending_label relies on the checks above having passed.
     if pr["headRefOid"] in reviewed_commits:
         return ALREADY_REVIEWED
     return None
@@ -346,7 +352,10 @@ def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
         return
     if plan["action"] == "relabel":
         # The review is already on the head commit; only its label move
-        # failed. Finish it without a second review (#82).
+        # failed. Finish it without a second review (#82). A pull request
+        # with no issue has no label to move.
+        if human_pr:
+            raise ValueError("a relabel plan needs an issue")
         hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
               plan["label"], "--remove-label", hb.REVIEW_LABEL)
         print(f"relabel: {plan['label']}")
@@ -383,14 +392,10 @@ def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
     if human_pr:
         print(f"review: {event}")
         return
-    if plan["rework"]:
-        # The Builder's gate applies the round cap (decision 0012).
-        hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
-              hb.REWORK_LABEL, "--remove-label", hb.REVIEW_LABEL)
-    else:
-        # The App's label event wakes the Judge (decision 0015).
-        hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
-              INSPECTED_LABEL, "--remove-label", hb.REVIEW_LABEL)
+    # `rework` meets the Builder's round cap (0012); the App's `inspected`
+    # label event wakes the Judge (0015).
+    hp.gh("issue", "edit", str(number), "--repo", repo, "--add-label",
+          next_label(plan["rework"]), "--remove-label", hb.REVIEW_LABEL)
     print(f"review: {plan['event']}")
 
 
@@ -499,6 +504,13 @@ def main(argv=None):
         human_pr = args.issue is None
     number, subject = (args.pr, "pr") if human_pr else (args.issue, "issue")
 
+    if args.command == "plan" and (args.review is None) == (
+            args.relabel is None):
+        p.error("give exactly one of --review FILE and --relabel LABEL")
+    if args.command == "plan" and args.relabel and human_pr:
+        p.error("--relabel needs --issue: a pull request with no issue has "
+                "no label to move")
+
     # The stop switch first, in the gate and again before the act job writes.
     halt = (hp.fetch_halt(args.repo, "inspector")
             if args.command in ("gate", "plan") else None)
@@ -512,7 +524,7 @@ def main(argv=None):
             reviewed = (fetch_reviewed_commits(args.repo, args.pr,
                                                args.reviewer)
                         if pr and args.reviewer and not args.dry_run
-                        else set())
+                        else {})
             why = gate_pr(pr, args.human_prs == "true", reviewed)
         else:
             issue = hb.fetch_issue(args.repo, args.issue)

@@ -324,6 +324,34 @@ class Relabel(unittest.TestCase):
                                    "--remove-label", "in-review")
         self.assertEqual(hi.plan_record(plan, 7, "act")["label"], "rework")
 
+    def test_plan_takes_exactly_one_of_review_and_relabel(self):
+        base = ["plan", "--repo", "o/r", "--issue", "7", "--run-url", RUN_URL,
+                "--out", "unused.json"]
+        for extra in ([], ["--review", "r.json", "--relabel", "inspected"]):
+            with self.subTest(extra=extra), \
+                    mock.patch.object(hi.hp, "fetch_halt") as halt, \
+                    redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                hi.main(base + extra)
+            halt.assert_not_called()
+
+    def test_a_pull_request_with_no_issue_cannot_be_relabeled(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            hi.main(["plan", "--repo", "o/r", "--pr", "61", "--relabel",
+                     "inspected", "--run-url", RUN_URL, "--out", "unused.json"])
+        with mock.patch.object(hi.hp, "gh") as gh, \
+                self.assertRaises(ValueError):
+            hi.apply_plan({"action": "relabel", "label": "inspected"}, "o/r",
+                          None, 61, "abc1234", RUN_URL, human_pr=True)
+        gh.assert_not_called()
+
+    def test_a_retry_and_a_first_run_choose_the_same_label(self):
+        for state, rework in (("CHANGES_REQUESTED", True), ("APPROVED", False),
+                              ("COMMENTED", False)):
+            with self.subTest(state=state):
+                self.assertEqual(hi.LABEL_FOR_REVIEW[state],
+                                 hi.next_label(rework))
+
     def test_the_stop_switch_still_wins_in_the_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan_file = pathlib.Path(tmp) / "plan.json"
@@ -335,6 +363,27 @@ class Relabel(unittest.TestCase):
                          "--out", str(plan_file)])
             self.assertEqual(json.loads(plan_file.read_text())["action"],
                              "skip")
+
+
+class FetchReviewedCommits(unittest.TestCase):
+    """Each commit maps to the state of the Inspector's latest review there;
+    the API lists reviews oldest first."""
+
+    REVIEWS = [
+        {"user": {"login": "insp[bot]"}, "commit_id": "a", "state": "COMMENTED"},
+        {"user": {"login": "someone"}, "commit_id": "a", "state": "APPROVED"},
+        {"user": {"login": "insp[bot]"}, "commit_id": "b", "state": "APPROVED"},
+        {"user": {"login": "insp[bot]"}, "commit_id": "a",
+         "state": "CHANGES_REQUESTED"},
+    ]
+
+    def test_the_latest_review_wins_flat_or_paged(self):
+        for reply in (self.REVIEWS, [self.REVIEWS[:2], self.REVIEWS[2:]]):
+            with self.subTest(paged=reply is not self.REVIEWS), \
+                    mock.patch.object(hi.hb, "gh_json", return_value=reply):
+                self.assertEqual(
+                    hi.fetch_reviewed_commits("o/r", 53, "insp[bot]"),
+                    {"a": "CHANGES_REQUESTED", "b": "APPROVED"})
 
 
 class FetchPr(unittest.TestCase):
