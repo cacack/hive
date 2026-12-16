@@ -16,7 +16,8 @@
       ],
       "extra-files": [
         "scripts/hive_planner.py",
-        {"type": "json", "path": "plugin/.claude-plugin/plugin.json", "jsonpath": "$.version"}
+        {"type": "json", "path": "plugin/.claude-plugin/plugin.json", "jsonpath": "$.version"},
+        {"type": "json", "path": "plugins/beekeeper/.claude-plugin/plugin.json", "jsonpath": "$.version"}
       ]
     }
   }

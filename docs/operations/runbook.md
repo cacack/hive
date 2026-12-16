@@ -32,9 +32,10 @@ Check these in order, most stuck first:
    - prefer high value and low effort (the `value:` and `effort:`
      labels).
 
-In hive's own repository, the `beekeeper` skill
-(`.claude/skills/beekeeper/`) gathers all of this in a Claude Code
-session and proposes what to mark `ready` next. It adds `ready` only to
+The `beekeeper` skill gathers all of this in a Claude Code session and
+proposes what to mark `ready` next. hive's own repository loads it; any
+other installs it from hive's marketplace
+([USAGE](../../USAGE.md#the-beekeeper-skill)). It adds `ready` only to
 an issue you name.
 
 To watch the flow without asking, run the board in a terminal pane:

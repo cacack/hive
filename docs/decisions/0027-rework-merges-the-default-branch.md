@@ -1,4 +1,4 @@
-# 0025: A rework merges the default branch first
+# 0027: A rework merges the default branch first
 
 Status: accepted, 2026-12-15. Answers cacack/hive#89. Refines
 [0012](0012-rework-is-an-issue-state.md).

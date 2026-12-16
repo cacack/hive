@@ -12,9 +12,12 @@
   apply      Carry out a plan: push the branch and open the pull request,
              or flag the issue for a human.
   merge      Rework, think job: merge the default branch into the pull
-             request's branch before the session (decision 0025).
+             request's branch before the session (decision 0027).
   unresolved Rework, think job: list the merged files still in conflict.
   remerge    Rework, act job: repeat that merge on the base commit.
+  relay      Decide whether a pull request review starts a rework: a
+             maintainer's "Request changes" on a Builder pull request whose
+             issue is in review (decision 0025).
 
 Each run prints one record line, as the Planner's do. Everything the think
 job produced is untrusted. Stdlib only.
@@ -37,6 +40,12 @@ MAX_REWORK_ROUNDS = 2  # a third request goes to a person (decision 0012)
 CAP_REASON = f"the pull request already had {MAX_REWORK_ROUNDS} rework rounds"
 CLAIM_LABEL = "in-progress"
 REVIEW_LABEL = "in-review"
+INSPECTED_LABEL = "inspected"  # reviewed; the Judge rules next (0015)
+CHANGES_REQUESTED = "CHANGES_REQUESTED"
+# A review's web URL: the relay passes it, and the gate reads the review
+# back from it (decision 0025).
+REVIEW_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)"
+                        r"#pullrequestreview-([1-9]\d*)")
 WRITE_PERMISSIONS = frozenset({"admin", "write"})  # the API reports maintain as write
 BRANCH_PREFIX = "hive/issue-"
 
@@ -55,6 +64,8 @@ MAX_LEN = {"title": 72, "pr_title": 72, "summary": 600, "criterion": 300, "evide
            "tests": 300, "finding": 300, "reason": 200, "question": 400}
 MAX_ITEMS = {"criteria": 10, "addressed": 10, "declined": 10}
 CRITERION_STATUS = ("met", "partly met", "not met")
+# A conventional-commit prefix: `type: `, `type(scope): ` or `type!: `.
+COMMIT_PREFIX = re.compile(r"[a-z]+(?:\([^()\n]*\))?!?: +(?=\S)")
 
 # Credentials this job handles or could reach, plus common key shapes. A hit
 # in an added line stops the push: the patch would carry it to a public
@@ -109,6 +120,25 @@ def fetch_review(repo, pr):
     }
 
 
+def fetch_review_request(repo, url):
+    """Read a review back from its URL: (issue, None) when it is a
+    maintainer's request for changes on a Builder pull request, else
+    (None, why). The URL only says where to look; GitHub's answer counts."""
+    parsed = parse_review_url(url)
+    if parsed is None:
+        return None, "the review URL is not a pull request review's"
+    url_repo, number, review_id = parsed
+    if url_repo.lower() != repo.lower():
+        return None, "the review is on another repository"
+    review = gh_json("api", f"repos/{repo}/pulls/{number}/reviews/{review_id}")
+    pr = gh_json("api", f"repos/{repo}/pulls/{number}")
+    user = review.get("user") or {}
+    permission = (fetch_permission(repo, user["login"])
+                  if user.get("type") == "User" and user.get("login") else None)
+    why = review_why(review, pr, repo, permission)
+    return (None, why) if why else (issue_of_branch(pr["head"]["ref"]), None)
+
+
 def fetch_permission(repo, login):
     return gh_json("api", f"repos/{repo}/collaborators/{login}/permission"
                    ).get("permission")
@@ -155,10 +185,13 @@ def gate(issue, ready_by, permission, open_prs, has_mise):
 
 
 def rework_gate(issue, rework_by, permission, open_prs, rounds,
-                trusted_apps=()):
+                trusted_apps=(), review_checked=False):
     """Decide a rework run: ("rework", None), ("cap", why) or ("skip", why).
     Pure; no I/O. `rounds` counts every time `rework` was added, this one
-    included. `trusted_apps` are App slugs whose `rework` counts (0012)."""
+    included. `trusted_apps` are App slugs whose `rework` counts (0012).
+    `review_checked` is true when the run names a review the gate read back
+    and found to be a maintainer's request for changes (0025): then the
+    relay's `rework` counts too."""
     if issue.get("state") != "OPEN":
         return "skip", "issue is not open"
     names = hp.label_names(issue)
@@ -173,7 +206,7 @@ def rework_gate(issue, rework_by, permission, open_prs, rounds,
         return "skip", f"no record of who added {REWORK_LABEL}"
     login, account_type = rework_by
     trusted = {f"{slug}[bot]" for slug in trusted_apps}
-    if not (account_type == "Bot" and login in trusted):
+    if not (account_type == "Bot" and login in trusted) and not review_checked:
         if account_type != "User":
             return "skip", (f"{REWORK_LABEL} was added by a "
                             f"{account_type or 'unknown'} account that isn't "
@@ -184,6 +217,57 @@ def rework_gate(issue, rework_by, permission, open_prs, rounds,
     if rounds > MAX_REWORK_ROUNDS:
         return "cap", CAP_REASON
     return "rework", None
+
+
+def parse_review_url(url):
+    """(repo, pull request, review id) from a review's web URL, or None."""
+    m = REVIEW_URL.fullmatch(url or "")
+    return (m.group(1), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def issue_of_branch(ref):
+    """The issue number in a Builder branch name, or None."""
+    m = re.fullmatch(rf"{re.escape(BRANCH_PREFIX)}([1-9]\d*)", ref or "")
+    return int(m.group(1)) if m else None
+
+
+def review_why(review, pr, repo, permission):
+    """Return why a review isn't a maintainer's request for changes on an
+    open Builder pull request, or None (decision 0025). Pure; no I/O.
+    `review` and `pr` are the REST API's objects; `permission` is the
+    reviewer's on `repo`."""
+    if review.get("state") != CHANGES_REQUESTED:
+        return "the review does not request changes"
+    head = pr.get("head") or {}
+    if ((head.get("repo") or {}).get("full_name") or "").lower() != repo.lower():
+        return "the pull request's branch is in another repository"
+    if issue_of_branch(head.get("ref")) is None:
+        return f"the pull request's branch is not a {BRANCH_PREFIX}N branch"
+    if pr.get("state") != "open":
+        return "the pull request is not open"
+    user = review.get("user") or {}
+    if user.get("type") != "User":
+        return f"the review is from a {user.get('type') or 'unknown'} account"
+    if permission not in WRITE_PERMISSIONS:
+        return "the review is from an account without write access"
+    return None
+
+
+def relay_why(issue):
+    """Return why a maintainer's review should not move this issue to
+    `rework`, or None. Pure; no I/O. A review while the issue is in `rework`
+    or `in-progress` is ignored: that round is already open (decision 0025)."""
+    if issue.get("state") != "OPEN":
+        return "issue is not open"
+    names = hp.label_names(issue)
+    for label in (hp.STOP_LABEL, hp.HUMAN_LABEL):
+        if label in names:
+            return f"issue has {label}"
+    if REWORK_LABEL in names or CLAIM_LABEL in names:
+        return "a rework round is already open"
+    if not names & {REVIEW_LABEL, INSPECTED_LABEL}:
+        return f"issue has neither {REVIEW_LABEL} nor {INSPECTED_LABEL}"
+    return None
 
 
 def build_context(issue, review=None):
@@ -360,6 +444,17 @@ def check_fields(fields):
     }
 
 
+def plain_title(title):
+    """The title without a conventional-commit prefix, its first letter
+    capitalized; unchanged when it has no prefix. For a repository whose
+    policy sets `builder.pr_title = "plain"`."""
+    match = COMMIT_PREFIX.match(title)
+    if not match:
+        return title
+    rest = title[match.end():]
+    return rest[:1].upper() + rest[1:]
+
+
 def render_body(clean, number, run_url, dry_run=False, rework_round=None):
     """The post shape of decision 0021, in order: marker, headline, Action
     needed (only for a question), summary, key points, details, footer. The
@@ -399,11 +494,14 @@ def backticked(paths):
 
 def make_plan(patch, fields, number, protected, run_url, think_result="success",
               scanner_result="success", dry_run=False, rework_round=None,
-              error=None, unresolved=(), workflow_changes=()):
+              error=None, unresolved=(), workflow_changes=(),
+              pr_title_rule="any"):
     """The act job's decision: pr or reject. Pure; no I/O. `error` is the
     think session's error type, if it reported one. `unresolved` lists the
     files a rework's merge left in conflict; `workflow_changes`, the
-    workflow files that stopped the merge."""
+    workflow files that stopped the merge. `pr_title_rule` is the
+    policy's `builder.pr_title`: under "plain" a prefixed pull request title
+    is rewritten, and `retitled` keeps the title the Builder gave."""
     if workflow_changes:
         return {"action": "reject",
                 "reason": "the default branch changed workflow files ("
@@ -429,10 +527,15 @@ def make_plan(patch, fields, number, protected, run_url, think_result="success",
         clean = check_fields(fields)
     except hp.Rejected as err:
         return {"action": "reject", "reason": str(err)}
+    pr_title = clean["pr_title"]
+    if pr_title_rule == "plain":
+        pr_title = plain_title(pr_title)
     plan = {"action": "pr", "title": clean["title"],
-            "pr_title": clean["pr_title"],
+            "pr_title": pr_title,
             "branch": f"{BRANCH_PREFIX}{number}",
             "body": render_body(clean, number, run_url, dry_run, rework_round)}
+    if pr_title != clean["pr_title"]:
+        plan["retitled"] = clean["pr_title"]
     if rework_round is not None:
         plan["round"] = rework_round
     return plan
@@ -480,7 +583,7 @@ def git_out(*args, cwd):
                           capture_output=True, text=True).stdout
 
 
-# --- the default branch, for a rework (decision 0025) ----------------------
+# --- the default branch, for a rework (decision 0027) ----------------------
 
 # The think job's local merge commit never leaves the runner.
 LOCAL_IDENTITY = {"GIT_AUTHOR_NAME": "hive", "GIT_AUTHOR_EMAIL": "hive@invalid",
@@ -698,8 +801,16 @@ def run_gate(args):
                 "skip", "there is no open Builder pull request to rework")
         else:
             by = events[-1] if events else None
+            review_issue, review_bad = (
+                fetch_review_request(args.repo, args.review_url)
+                if args.review_url else (None, None))
+            if args.review_url and not review_bad and review_issue != args.issue:
+                review_bad = "the review is on another issue's pull request"
             mode, why = rework_gate(issue, by, permission_of(args.repo, by),
-                                    prs, rounds, read_list(args.trusted_apps))
+                                    prs, rounds, read_list(args.trusted_apps),
+                                    bool(args.review_url) and not review_bad)
+            if mode == "skip" and review_bad:
+                why = f"{why}; the review doesn't count: {review_bad}"
     elif args.dry_run:
         mode, why = ("build", None) if issue.get("state") == "OPEN" else (
             "skip", "issue is not open")
@@ -726,6 +837,33 @@ def run_gate(args):
     return 0
 
 
+def run_relay(args):
+    """Decide whether a review moves its issue to `rework`, and write the
+    issue and the state labels it leaves (`from`, which the workflow puts
+    back if the Builder dispatch fails) for the workflow. Exit 3 means
+    nothing to do."""
+    number, why, issue = None, hp.fetch_halt(args.repo, "builder"), None
+    if not why:
+        number, why = fetch_review_request(args.repo, args.review_url)
+    if not why:
+        issue = fetch_issue(args.repo, number)
+        why = relay_why(issue)
+    if why:
+        print(f"skip: {why}")
+        hp.emit_record("run", args.repo, plan_record(
+            {"action": "skip", "reason": why}, number, "relay"))
+        return 3
+    if args.output:
+        with open(args.output, "a") as f:
+            leaves = sorted(hp.label_names(issue) & {REVIEW_LABEL,
+                                                     INSPECTED_LABEL})
+            f.write(f"issue={number}\nfrom={','.join(leaves)}\n")
+    print(f"relay: issue #{number} to {REWORK_LABEL}")
+    hp.emit_record("run", args.repo, plan_record(
+        {"action": "relay"}, number, "relay"))
+    return 0
+
+
 def read_list(text):
     return tuple(p.strip() for p in (text or "").split(",") if p.strip())
 
@@ -744,8 +882,17 @@ def main(argv=None):
                    help="skip the label and author checks (development runs)")
     g.add_argument("--trusted-apps", default="",
                    help="comma-separated App slugs whose rework label counts")
+    g.add_argument("--review-url", default="",
+                   help="the review a relay dispatch names; read back and "
+                   "checked before its rework counts")
     g.add_argument("--output", default=None,
                    help="file to append mode, pr and round to ($GITHUB_OUTPUT)")
+    v = sub.add_parser("relay", help="exit 3 unless a review moves its "
+                       "issue to rework")
+    v.add_argument("--repo", required=True)
+    v.add_argument("--review-url", required=True)
+    v.add_argument("--output", default=None,
+                   help="file to append the issue to ($GITHUB_OUTPUT)")
     c = sub.add_parser("context")
     c.add_argument("--repo", required=True)
     c.add_argument("--issue", type=int, required=True)
@@ -761,6 +908,8 @@ def main(argv=None):
     p.add_argument("--fields", required=True)
     p.add_argument("--protected", default="",
                    help="comma-separated extra protected paths or globs")
+    p.add_argument("--pr-title", default="any", choices=("any", "plain"),
+                   help="the policy's builder.pr_title rule")
     p.add_argument("--run-url", required=True)
     p.add_argument("--think-result", default="success")
     p.add_argument("--scanner-result", default="success")
@@ -834,6 +983,9 @@ def main(argv=None):
 
     if args.command == "gate":
         return run_gate(args)
+
+    if args.command == "relay":
+        return run_relay(args)
 
     if args.command == "halt":
         halt = hp.fetch_halt(args.repo, "builder")
@@ -911,9 +1063,13 @@ def main(argv=None):
                                read_lines(args.unresolved) if args.unresolved
                                else (),
                                read_lines(args.workflow_changes)
-                               if args.workflow_changes else ())
+                               if args.workflow_changes else (),
+                               args.pr_title)
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
+        if "retitled" in result:
+            print(f"pr_title: rewrote {result['retitled']!r} as "
+                  f"{result['pr_title']!r} (builder.pr_title is plain)")
         print(f"{result['action']}: {result.get('reason', 'ok')}")
         return 0
 

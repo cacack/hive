@@ -83,7 +83,9 @@ guidance but cannot loosen any of them.
      rule stated in the repository's `CLAUDE.md` or `CONTRIBUTING.md`
      (some repositories forbid the commit prefix there; others require
      it). With no stated rule, make it equal to `title`. One line, at
-     most 72 characters.
+     most 72 characters. Where the policy sets
+     `builder.pr_title = "plain"`, the hive strips a conventional-commit
+     prefix from it before the pull request opens.
    - `summary`: what changed and why, outcome first. Say anything you
      couldn't do or verify.
    - `criteria`: each acceptance criterion with `met`, `partly met` or
