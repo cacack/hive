@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
 import datetime as dt
+import os
 import pathlib
 import sys
 import unittest
@@ -221,6 +222,25 @@ class TrustedApps(unittest.TestCase):
         self.assertFalse(hr.actor_is_trusted("cacack-hive-builder[bot]", no_role))
         self.assertFalse(hr.actor_is_trusted("other[bot]", no_role,
                                              ("cacack-hive-builder",)))
+
+
+class Snapshots(unittest.TestCase):
+    """The flag post is compared with tests/snapshots/reconciler-flag.md.
+    To regenerate after an intended change, run
+    UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_hive_reconcile.py
+    then review the diff of tests/snapshots/ before committing."""
+
+    def test_flag_matches_its_snapshot(self):
+        text = hr.flag_comment("waiting for the Planner since 2026-12-08 05:00 UTC")
+        text = text.replace(f"v{hr.VERSION}", "vVERSION")
+        path = pathlib.Path(__file__).resolve().parent / "snapshots" / "reconciler-flag.md"
+        if os.environ.get("UPDATE_SNAPSHOTS"):
+            path.write_text(text)
+        self.assertEqual(path.read_text(), text)
+        lines = text.splitlines()
+        self.assertTrue(lines[0].startswith("<!-- hive:reconciler"))
+        self.assertTrue(lines[1].startswith("**Reconciler: "))
+        self.assertIn("**Action needed (maintainer).**", text)
 
 
 if __name__ == "__main__":

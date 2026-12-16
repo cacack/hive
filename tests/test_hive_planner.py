@@ -3,7 +3,9 @@
 import datetime as dt
 import io
 import json
+import os
 import pathlib
+import re
 import sys
 import unittest
 
@@ -466,6 +468,74 @@ class SessionError(unittest.TestCase):
                       "purchased credit balance is too low.", body)
         self.assertIn("Promotional credit doesn't cover Claude Code.", body)
         self.assertIn("remove `needs-human` and add `needs-triage`", body)
+
+
+SNAPSHOTS = ROOT / "tests" / "snapshots"
+MODEL = ["Parser drops a tag.", "Decoding the sample keeps the tag.",
+         "Is this a regression?", "duplicate of an older report"]
+FRAME_HTML = ("<details>", "</details>", "<summary>Labels</summary>", "<sub>")
+
+
+def planner_posts():
+    """One fixture per Planner post type, rendered by the real functions."""
+    def apply(p, iss=None):
+        result = plan(p, iss or issue(["needs-triage"]))
+        assert result["action"] == "apply", result
+        return result["comment"]
+    posts = {
+        "planner-proposal": apply(proposal(
+            duplicates=[{"number": 3,
+                         "reason": "duplicate of an older report"}])),
+        "planner-proposal-question": apply(proposal(
+            questions=["Is this a regression?"])),
+        "planner-hold": hp.hold_comment("body has an HTML comment", RUN_URL),
+        "planner-rejection": hp.rejection_comment(
+            "the proposal has missing or unexpected fields", RUN_URL),
+        "planner-rejection-billing": hp.rejection_comment(
+            "x", RUN_URL, "billing_error"),
+    }
+    return {k: v.replace(f"v{hp.VERSION}", "vVERSION")
+            for k, v in posts.items()}
+
+
+class Snapshots(unittest.TestCase):
+    """Each post type's rendered text is compared with tests/snapshots/NAME.md.
+
+    To regenerate after an intended change, run:
+
+        UPDATE_SNAPSHOTS=1 python3 -m unittest discover -s tests -p test_hive_planner.py
+
+    then review the diff of tests/snapshots/ before committing."""
+
+    def test_posts_match_their_snapshots(self):
+        for name, text in planner_posts().items():
+            path = SNAPSHOTS / f"{name}.md"
+            with self.subTest(post=name):
+                if os.environ.get("UPDATE_SNAPSHOTS"):
+                    path.write_text(text)
+                self.assertEqual(path.read_text(), text)
+
+    def test_headline_is_the_first_visible_line(self):
+        for name, text in planner_posts().items():
+            with self.subTest(post=name):
+                lines = text.splitlines()
+                self.assertTrue(lines[0].startswith("<!-- hive:planner"))
+                self.assertTrue(lines[1].startswith("**Planner: "))
+
+    def test_action_needed_names_who(self):
+        for name, text in planner_posts().items():
+            with self.subTest(post=name):
+                self.assertRegex(text, r"\*\*Action needed \((maintainer|author)\)\.\*\*")
+        self.assertIn("(author)", planner_posts()["planner-proposal-question"])
+        self.assertIn("(maintainer)", planner_posts()["planner-proposal"])
+
+    def test_frame_html_never_shares_a_line_with_model_text(self):
+        for name, text in planner_posts().items():
+            for line in text.splitlines():
+                if re.search(r"<(?!!--)", line):
+                    with self.subTest(post=name, line=line):
+                        self.assertFalse(any(m in line for m in MODEL))
+                        self.assertTrue(line.startswith(FRAME_HTML))
 
 
 if __name__ == "__main__":

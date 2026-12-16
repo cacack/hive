@@ -2,9 +2,8 @@
 
 Decision [0021](../decisions/0021-posts-standard-and-shape.md) sets one
 shape for every post. A script writes the frame; the model writes only the
-summary, key points and its question or directions. Parts 1 to 3 of
-[#103](https://github.com/cacack/hive/issues/103) cover the Judge, the
-Builder and the Inspector.
+summary, key points and its question or directions. [#103](https://github.com/cacack/hive/issues/103) covers every role: the
+Judge, Builder, Inspector, Planner and Reconciler.
 
 ## The shape
 
@@ -108,16 +107,33 @@ hive:
 
 See the [runbook](../operations/runbook.md) for the same case.
 
-## Other roles
+## Planner posts
 
-To do, tracked in [#103](https://github.com/cacack/hive/issues/103):
+The summary sits after a fixed `**Summary.**` label on the same line. The
+key points are the proposed acceptance criteria, possible duplicates and
+questions for the author. A collapsed details block holds the labels
+added. The footer reads "Automated · a maintainer decides" with the run
+link. The Planner's output has no `question` field: its `questions` list
+is already the ask.
 
-- Planner posts: to do. The line-break rule and the session-error wording
-  above already apply to them.
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Proposal | Planner: proposed criteria for this issue. | Always. Action needed (author) when the Planner has questions: answer them, then a maintainer decides whether to add `ready`. Otherwise Action needed (maintainer): review the proposal and add `ready` to have the Builder build it. |
+| Pre-screen hold | Planner: held by the pre-screen. | Action needed (maintainer): look at the issue, then remove `needs-human` and add `needs-triage` to run the Planner. |
+| Rejection (the proposal failed validation) | Planner: could not make a proposal. | Action needed (maintainer): look, then remove `needs-human` and add `needs-triage`. A billing error replaces the line as described above. |
+
+## Reconciler posts
+
+The Reconciler is a script with no model, so it has no `question` field.
+Its Action needed line is fixed text in its frame.
+
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Flag (an issue waited too long for the Planner) | Reconciler: flagged this issue. | Action needed (maintainer): look, then remove `needs-human` and add `needs-triage` to retry. The reason follows as the summary. |
 
 ## Gallery
 
 [`tests/snapshots/`](../../tests/snapshots/) holds one rendered sample of
-each Judge, Builder and Inspector post. A test fails when a render differs
+each post type. A test fails when a render differs
 from its snapshot; the
 test file says how to regenerate them.

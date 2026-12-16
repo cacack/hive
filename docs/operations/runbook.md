@@ -118,7 +118,7 @@ comment says why and links the run.
   even inside a span. An at sign outside a span is rejected, and so is
   one in a field that gets no exemption, such as a summary or the Judge's
   output.
-- **"Pre-screen held this issue"**: the comment lists the checks that
+- **"Planner: held by the pre-screen"**: the comment lists the checks that
   fired. Read the issue as data, then either release it (below), close it,
   or label it `spam` so the author's next issues are held too. Hidden
   characters, HTML comments or imitation of hive's comments deserve a

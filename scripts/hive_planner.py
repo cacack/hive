@@ -24,6 +24,7 @@ import sys
 
 VERSION = "0.5.13"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
+FOOTER = "<sub>Automated · a maintainer decides · [Workflow run]({run_url})</sub>"
 
 # Labels the hive manages itself. The Planner may never propose them.
 STATE_LABELS = frozenset({
@@ -286,9 +287,16 @@ def validate(proposal, issue, labels, open_issues):
 
 def render(clean, run_url):
     # Each field validated with code_spans=True gets a paragraph or list item
-    # of its own, so its backticks can't pair with another field's.
-    lines = [MARKER, "**Planner proposal** (automated; a maintainer decides)",
-             "", f"**Summary.** {clean['summary']}"]
+    # of its own, so its backticks can't pair with another field's. Frame HTML
+    # sits on lines of its own, never with model text.
+    if clean["questions"]:
+        action = ("**Action needed (author).** Answer the questions below. "
+                  "Then a maintainer decides whether to add `ready`.")
+    else:
+        action = ("**Action needed (maintainer).** Review the proposal. Add "
+                  "`ready` to have the Builder build it.")
+    lines = [MARKER, "**Planner: proposed criteria for this issue.**", "",
+             action, "", f"**Summary.** {clean['summary']}"]
     if clean["acceptance_criteria"]:
         lines += ["", "**Proposed acceptance criteria**"]
         lines += [f"- [ ] {c}" for c in clean["acceptance_criteria"]]
@@ -300,10 +308,11 @@ def render(clean, run_url):
         lines += [f"- {q}" for q in clean["questions"]]
     if clean["labels"]:
         added = ", ".join(f"`{l}`" for l in clean["labels"])
-        lines += ["", f"Labels added: {added}. Remove any that don't fit."]
+        labels_line = f"Labels added: {added}. Remove any that don't fit."
     else:
-        lines += ["", "No labels added."]
-    lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
+        labels_line = "No labels added."
+    lines += ["", "<details>", "<summary>Labels</summary>", "", labels_line, "",
+              "</details>", "", FOOTER.format(run_url=run_url)]
     return "\n".join(lines) + "\n"
 
 
@@ -335,22 +344,23 @@ def make_plan(proposal, issue, labels, open_issues, run_url,
 
 
 def hold_comment(reason, run_url):
-    return (f"{MARKER}\n**Pre-screen** held this issue before any AI read "
-            f"it: {reason}.\n\nThese checks are automatic and say nothing "
-            f"about the author. A maintainer will look; to run the Planner, "
-            f"remove `{HUMAN_LABEL}` and add `{INTAKE_LABEL}`.\n\n"
-            f"<sub>[Workflow run]({run_url})</sub>\n")
+    return (f"{MARKER}\n**Planner: held by the pre-screen.**\n\n"
+            f"**Action needed (maintainer).** Look at the issue. To run the "
+            f"Planner, remove `{HUMAN_LABEL}` and add `{INTAKE_LABEL}`.\n\n"
+            f"**Summary.** The pre-screen held this issue before any AI read "
+            f"it: {reason}. These checks are automatic and say nothing about "
+            f"the author.\n\n{FOOTER.format(run_url=run_url)}\n")
 
 
 def rejection_comment(reason, run_url, session_error=None):
     retry = f"remove `{HUMAN_LABEL}` and add `{INTAKE_LABEL}`."
+    head = f"{MARKER}\n**Planner: could not make a proposal.**\n\n"
+    foot = f"{FOOTER.format(run_url=run_url)}\n"
     if session_error == BILLING_ERROR:
-        return (f"{MARKER}\n**Planner** could not make a proposal.\n\n"
-                f"{billing_action(retry)}\n\n"
-                f"<sub>[Workflow run]({run_url})</sub>\n")
-    return (f"{MARKER}\n**Planner** could not make a proposal: {reason}.\n\n"
-            f"A maintainer needs to look. Remove `{HUMAN_LABEL}` and add "
-            f"`{INTAKE_LABEL}` to retry.\n\n<sub>[Workflow run]({run_url})</sub>\n")
+        return f"{head}{billing_action(retry)}\n\n{foot}"
+    return (f"{head}**Action needed (maintainer).** Look at the issue, then "
+            f"{retry}\n\n**Summary.** The Planner could not make a "
+            f"proposal: {reason}.\n\n{foot}")
 
 
 def gh(*args):
