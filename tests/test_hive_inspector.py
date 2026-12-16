@@ -253,6 +253,139 @@ class GatePr(unittest.TestCase):
                       hi.gate_pr(human_pr(), True, {"def5678"}))
 
 
+class Relabel(unittest.TestCase):
+    """A review that posted but whose label move failed (#82): a retry moves
+    the label and posts no second review."""
+
+    def gate(self, labels, reviewed):
+        out = io.StringIO()
+        with mock.patch.object(hi.hb, "fetch_issue",
+                               return_value=issue(labels)), \
+                mock.patch.object(hi, "fetch_builder_pr", return_value=PR), \
+                mock.patch.object(hi, "fetch_reviewed_commits",
+                                  return_value=reviewed), \
+                mock.patch.object(hi.hp, "fetch_halt", return_value=None), \
+                tempfile.NamedTemporaryFile("r", suffix=".out") as output, \
+                redirect_stdout(out):
+            code = hi.main(["gate", "--repo", "o/r", "--issue", "7",
+                            "--reviewer", "hive-inspector[bot]",
+                            "--output", output.name])
+            written = output.read()
+        return code, written, out.getvalue()
+
+    def test_a_posted_review_still_in_review_is_relabeled(self):
+        for state, label in (("APPROVED", "inspected"),
+                             ("COMMENTED", "inspected"),
+                             ("CHANGES_REQUESTED", "rework")):
+            with self.subTest(state=state):
+                code, written, out = self.gate(("in-review",),
+                                               {"abc1234": state})
+                self.assertEqual(code, 0)
+                self.assertIn(f"relabel={label}\n", written)
+                self.assertIn(f"move the issue to {label}", out)
+
+    def test_a_finished_label_move_is_still_skipped(self):
+        for moved in ("inspected", "rework"):
+            with self.subTest(moved=moved):
+                code, written, out = self.gate((moved,),
+                                               {"abc1234": "APPROVED"})
+                self.assertEqual(code, 3)
+                self.assertIn("relabel=\n", written)
+                self.assertIn("does not have in-review", out)
+
+    def test_a_dismissed_review_is_not_relabeled(self):
+        code, written, out = self.gate(("in-review",),
+                                       {"abc1234": "DISMISSED"})
+        self.assertEqual(code, 3)
+        self.assertIn(hi.ALREADY_REVIEWED, out)
+
+    def test_an_unreviewed_head_is_reviewed(self):
+        code, written, _ = self.gate(("in-review",), {"older": "APPROVED"})
+        self.assertEqual(code, 0)
+        self.assertIn("relabel=\n", written)
+
+    def test_the_plan_and_apply_move_the_label_and_post_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_file = pathlib.Path(tmp) / "plan.json"
+            with mock.patch.object(hi.hp, "fetch_halt", return_value=None), \
+                    redirect_stdout(io.StringIO()):
+                hi.main(["plan", "--repo", "o/r", "--issue", "7",
+                         "--relabel", "rework", "--run-url", RUN_URL,
+                         "--out", str(plan_file)])
+            plan = json.loads(plan_file.read_text())
+        self.assertEqual(plan, {"action": "relabel", "label": "rework"})
+        with mock.patch.object(hi.hp, "gh") as gh, \
+                mock.patch.object(hi.subprocess, "run",
+                                  side_effect=AssertionError("no review")), \
+                redirect_stdout(io.StringIO()):
+            hi.apply_plan(plan, "o/r", 7, 53, "abc1234", RUN_URL)
+        gh.assert_called_once_with("issue", "edit", "7", "--repo", "o/r",
+                                   "--add-label", "rework",
+                                   "--remove-label", "in-review")
+        self.assertEqual(hi.plan_record(plan, 7, "act")["label"], "rework")
+
+    def test_plan_takes_exactly_one_of_review_and_relabel(self):
+        base = ["plan", "--repo", "o/r", "--issue", "7", "--run-url", RUN_URL,
+                "--out", "unused.json"]
+        for extra in ([], ["--review", "r.json", "--relabel", "inspected"]):
+            with self.subTest(extra=extra), \
+                    mock.patch.object(hi.hp, "fetch_halt") as halt, \
+                    redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                hi.main(base + extra)
+            halt.assert_not_called()
+
+    def test_a_pull_request_with_no_issue_cannot_be_relabeled(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            hi.main(["plan", "--repo", "o/r", "--pr", "61", "--relabel",
+                     "inspected", "--run-url", RUN_URL, "--out", "unused.json"])
+        with mock.patch.object(hi.hp, "gh") as gh, \
+                self.assertRaises(ValueError):
+            hi.apply_plan({"action": "relabel", "label": "inspected"}, "o/r",
+                          None, 61, "abc1234", RUN_URL, human_pr=True)
+        gh.assert_not_called()
+
+    def test_a_retry_and_a_first_run_choose_the_same_label(self):
+        for state, rework in (("CHANGES_REQUESTED", True), ("APPROVED", False),
+                              ("COMMENTED", False)):
+            with self.subTest(state=state):
+                self.assertEqual(hi.LABEL_FOR_REVIEW[state],
+                                 hi.next_label(rework))
+
+    def test_the_stop_switch_still_wins_in_the_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_file = pathlib.Path(tmp) / "plan.json"
+            with mock.patch.object(hi.hp, "fetch_halt",
+                                   return_value="stopped"), \
+                    redirect_stdout(io.StringIO()):
+                hi.main(["plan", "--repo", "o/r", "--issue", "7",
+                         "--relabel", "inspected", "--run-url", RUN_URL,
+                         "--out", str(plan_file)])
+            self.assertEqual(json.loads(plan_file.read_text())["action"],
+                             "skip")
+
+
+class FetchReviewedCommits(unittest.TestCase):
+    """Each commit maps to the state of the Inspector's latest review there;
+    the API lists reviews oldest first."""
+
+    REVIEWS = [
+        {"user": {"login": "insp[bot]"}, "commit_id": "a", "state": "COMMENTED"},
+        {"user": {"login": "someone"}, "commit_id": "a", "state": "APPROVED"},
+        {"user": {"login": "insp[bot]"}, "commit_id": "b", "state": "APPROVED"},
+        {"user": {"login": "insp[bot]"}, "commit_id": "a",
+         "state": "CHANGES_REQUESTED"},
+    ]
+
+    def test_the_latest_review_wins_flat_or_paged(self):
+        for reply in (self.REVIEWS, [self.REVIEWS[:2], self.REVIEWS[2:]]):
+            with self.subTest(paged=reply is not self.REVIEWS), \
+                    mock.patch.object(hi.hb, "gh_json", return_value=reply):
+                self.assertEqual(
+                    hi.fetch_reviewed_commits("o/r", 53, "insp[bot]"),
+                    {"a": "CHANGES_REQUESTED", "b": "APPROVED"})
+
+
 class FetchPr(unittest.TestCase):
     def failing(self, stderr):
         return mock.patch.object(
@@ -320,13 +453,13 @@ class GatePrCommand(unittest.TestCase):
         self.assertEqual((record["pr"], record["action"], record["stage"]),
                          (61, "skip", "gate"))
         self.assertNotIn("issue", record)
-        self.assertEqual(written, "pr=61\nhead=def5678\n")
+        self.assertEqual(written, "pr=61\nhead=def5678\nrelabel=\n")
 
     def test_missing_pull_request_is_a_refusal(self):
         code, lines, written = self.run_gate(None, "--human-prs", "true")
         self.assertEqual(code, 3)
         self.assertIn("does not exist", lines[0])
-        self.assertEqual(written, "pr=\nhead=\n")
+        self.assertEqual(written, "pr=\nhead=\nrelabel=\n")
 
     def test_dry_run_skips_only_the_reviewed_check(self):
         code, _, _ = self.run_gate(human_pr(), "--human-prs", "true")

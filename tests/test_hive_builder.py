@@ -544,6 +544,28 @@ class FailureRecord(unittest.TestCase):
                          "inspector", "--reason", "r"])
 
 
+class ClaimLeavesOneState(unittest.TestCase):
+    """The claim job swaps every earlier state label for `in-progress`,
+    including the Planner's `triaged`, so the reconciler sees one state
+    (#156)."""
+
+    def claim_line(self, mode):
+        workflow = (pathlib.Path(__file__).resolve().parents[1]
+                    / ".github" / "workflows" / "builder.yml").read_text()
+        lines = [l for l in workflow.splitlines()
+                 if l.strip().startswith(f"{mode})")]
+        self.assertEqual(len(lines), 1, mode)
+        return lines[0]
+
+    def test_build_and_rework_claims_remove_triaged(self):
+        for mode, left in (("build", hb.READY_LABEL), ("rework", "rework")):
+            with self.subTest(mode=mode):
+                line = self.claim_line(mode)
+                removed = set(re.findall(r"--remove-label (\S+)", line))
+                self.assertEqual(removed, {left, hb.hp.DONE_LABEL})
+                self.assertIn("--add-label in-progress", line)
+
+
 class WorkflowPosts(unittest.TestCase):
     """The posts the workflow writes itself come from `post`."""
 

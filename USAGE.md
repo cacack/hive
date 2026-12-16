@@ -305,8 +305,11 @@ allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
 workflows and never ships in your package, so a scoped exemption fits:
 
 ```yaml
-allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml
+allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml
 ```
+
+The list names every reusable workflow in `.github/workflows/` that
+declares `workflow_call`. Drop the entries for roles you don't call.
 
 ## 8. Optional: add the Inspector
 
