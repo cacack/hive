@@ -54,7 +54,10 @@ The Explorer proposes in structured output; it never writes. A script, the
 act job, using the hive App token ([0006](0006-app-identity-for-act-jobs.md)), opens each recommendation as an ordinary issue under
 [0002](0002-think-act.md). The issue carries one label, `source:explorer`,
 so a maintainer can filter these issues. If they prove to be noise,
-`hive-stop` stops the role at once ([0023](0023-repository-stop-switch.md)). The Planner triages the
+`hive-stop` stops the whole hive, every role, at once
+([0023](0023-repository-stop-switch.md)). Stopping only the Explorer needs
+`hive-stop:explorer`, which works once the first slice adds `explorer` as a
+known role. Until then, an unknown role name stops every role. The Planner triages the
 issue like any other. A maintainer alone sets `ready`; the Builder's gate
 already checks who set it. Nothing is built that a person did not choose.
 
@@ -87,7 +90,8 @@ An issue's text is model output, so it is untrusted data under
   App is not a trusted author in the screen today, so its account-age,
   first-timer and author-burst checks run against the App. The first slice
   must confirm that a run of 3 passes and change the screen if it does not. The
-  act script writes the issue from a fixed template; the model supplies
+  act script writes the issue from a fixed template that contains no HTML
+  comment, because the screen holds any issue body with one. The model supplies
   fields that are plain text, with no links, HTML or at signs, enforced the
   way the other roles' output is.
 - **Planner.** It triages the issue as it would any other. It does not
@@ -100,8 +104,20 @@ An issue's text is model output, so it is untrusted data under
 
 The follow-up issue is: build the Explorer with test improvements only. It
 adds the charter, a scheduled workflow with a gate, think and act job, the
-issue template, the cap of 3 and the duplicate check, and the
-`source:explorer` label. Documentation improvements follow as the second
+issue template, the cap of 3 new issues per run and the duplicate check, and the
+`source:explorer` label. It also includes:
+
+- The stop-switch wiring, and `explorer` as a known role name, so that
+  `hive-stop:explorer` stops only the Explorer.
+- The ceiling of 3 open `source:explorer` issues, separate from the per-run
+  cap.
+- A check that a run of 3 issues passes the pre-screen's author-burst
+  check, and a change to the screen if it does not. The burst window is 24
+  hours and counts closed issues, so the check must also cover two runs
+  inside one window, and the schedule must keep runs more than 24 hours
+  apart or the screen must treat the hive App as trusted for that check.
+
+Documentation improvements follow as the second
 slice.
 
 ## Consequences
