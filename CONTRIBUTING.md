@@ -4,6 +4,8 @@
 
 ```
 plugin/agents/<role>.md    Role charters (the floor and the task), as a Claude Code plugin
+plugins/beekeeper/         Maintainer skills, a separate plugin in hive's marketplace
+                           (.claude-plugin/marketplace.json); never given to a role
 schemas/<role>.schema.json Structured output each role must return
 scripts/
   hive_<role>.py           A role's mechanical steps: gate, context, validate, apply

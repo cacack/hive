@@ -514,6 +514,30 @@ state labels they set, since they hold no repository role. `merge.ordinary`
 is your autonomy level for ordinary code: leave it at `"human"` and a merge
 ruling waits for a person.
 
+## The beekeeper skill
+
+The `beekeeper` skill is the maintainer's status check: what is stuck,
+what waits on you, whether a release or pin move is due, and which
+`triaged` issues to mark `ready` next. It ships in hive's marketplace as
+its own plugin, never loaded into a role
+([0024](docs/decisions/0024-maintainer-skills-plugin.md)). Releases after
+v0.5.13 carry it. Install it at the release your workflows pin, from the
+repository's root, with `<tag>` set to that release (later than v0.5.13):
+
+```bash
+claude plugin marketplace add cacack/hive@<tag> --scope project
+claude plugin install beekeeper@hive --scope project
+```
+
+This writes `extraKnownMarketplaces` and `enabledPlugins` to
+`.claude/settings.json`; commit it. When you move the workflow pins, move
+the `ref` there to the same tag.
+
+A plugin can't ship rules, so add the routing rule yourself: copy hive's
+[`.claude/rules/beekeeper.md`](.claude/rules/beekeeper.md) to the same
+path and commit it. It sends "what's next" to the skill instead of a
+general what's-next or todo skill. Then ask "what's next" in a new session.
+
 ## The policy file
 
 `.github/hive/hive.toml` holds the repository's policy: which Apps are the

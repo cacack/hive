@@ -28,3 +28,4 @@ record that names the one it supersedes.
 | [0021](0021-posts-standard-and-shape.md) | One writing standard for the content of posts; one shape, in code, for their frame |
 | [0022](0022-reviewers-read-dependency-source.md) | Reviewers read dependency source, fetched as data and never run |
 | [0023](0023-repository-stop-switch.md) | A repository label stops the hive on a whole repository |
+| [0024](0024-maintainer-skills-plugin.md) | Maintainer skills ship in their own plugin, never in `plugin/` |
