@@ -35,3 +35,4 @@ record that names the one it supersedes.
 | [0028](0028-build-limit.md) | A repository limits how many builds are in flight |
 | [0029](0029-dependency-bump-review.md) | The Inspector reviews a dependency bump against the repository's controls, as a comment |
 | [0030](0030-product-owner.md) | The Product owner ranks the backlog in one comment and never sets `ready` |
+| [0031](0031-explorer-recommends-improvements.md) | The Explorer recommends improvements to its own repository |
