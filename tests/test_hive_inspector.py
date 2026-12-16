@@ -770,8 +770,8 @@ class IsDependabot(unittest.TestCase):
 class GateBump(unittest.TestCase):
     PINS = [{"action": "step-security/harden-runner"}]
 
-    def gate(self, pr=None, enabled=True, reviewed=(), pins=None):
-        return hi.gate_bump(pr or bump_pr(), enabled, set(reviewed),
+    def gate(self, pr=None, enabled=True, pins=None):
+        return hi.gate_bump(pr or bump_pr(), enabled,
                             self.PINS if pins is None else pins, "cacack/hive")
 
     def test_runs_on_an_open_bump(self):
@@ -794,16 +794,11 @@ class GateBump(unittest.TestCase):
         self.assertIn("only the hive itself", self.gate(pins=hive))
         self.assertIsNone(self.gate(pins=hive + self.PINS))
 
-    def test_skips_a_reviewed_head(self):
-        self.assertIn("already reviewed", self.gate(reviewed=(HEAD,)))
-
 
 class GateBumpCommand(unittest.TestCase):
-    def run_gate(self, pr, *extra, heads=()):
+    def run_gate(self, pr, *extra):
         out = io.StringIO()
         with mock.patch.object(hi, "fetch_pr", return_value=pr), \
-                mock.patch.object(hi, "fetch_bump_heads",
-                                  return_value=set(heads)) as fetch_heads, \
                 mock.patch.object(hi, "fetch_reviewed_commits") as reviews, \
                 mock.patch.object(hi, "fetch_pr_diff", return_value=(
                     "@@ -1 +1 @@\n"
@@ -818,28 +813,29 @@ class GateBumpCommand(unittest.TestCase):
                             "--output", output.name, *extra])
             written = output.read()
         reviews.assert_not_called()
-        return code, out.getvalue().splitlines(), written, fetch_heads
+        return code, out.getvalue().splitlines(), written
 
     def test_a_dependabot_pull_request_takes_the_bump_lens(self):
-        code, lines, written, _ = self.run_gate(
+        code, lines, written = self.run_gate(
             bump_pr(), "--dependency-bumps", "true")
         self.assertEqual(code, 0)
         self.assertIn("(dependency bump)", lines[0])
         self.assertIn("mode=bump\n", written)
 
     def test_human_prs_alone_does_not_open_the_bump_lens(self):
-        code, lines, written, _ = self.run_gate(
+        code, lines, written = self.run_gate(
             bump_pr(), "--human-prs", "true")
         self.assertEqual(code, 3)
         self.assertIn("review.dependency_bumps", lines[0])
         self.assertIn("mode=bump\n", written)
 
-    def test_its_own_comment_marks_the_head_reviewed(self):
-        code, lines, _, fetch_heads = self.run_gate(
-            bump_pr(), "--dependency-bumps", "true", heads=(HEAD,))
-        self.assertEqual(code, 3)
-        self.assertIn("already reviewed", lines[0])
-        fetch_heads.assert_called_once_with("o/r", 61, "hive-inspector[bot]")
+    def test_a_reviewed_head_is_reviewed_again(self):
+        # The lens runs only when a maintainer asks; the latest check run is
+        # the verdict, so no earlier review is looked up (#192).
+        code, lines, written = self.run_gate(
+            bump_pr(), "--dependency-bumps", "true")
+        self.assertEqual(code, 0)
+        self.assertFalse(hasattr(hi, "fetch_bump_heads"))
 
     def test_a_person_pull_request_keeps_the_pr_lens(self):
         out = io.StringIO()
@@ -855,21 +851,6 @@ class GateBumpCommand(unittest.TestCase):
             written = output.read()
         self.assertEqual(code, 0)
         self.assertIn("mode=pr\n", written)
-
-
-class FetchBumpHeads(unittest.TestCase):
-    def test_only_its_own_comments_count(self):
-        line = hi.BUMP_HEAD.format(head=HEAD)
-        comments = [[{"user": {"login": "hive-inspector[bot]"},
-                      "body": f"{hi.MARKER}\n{line}\nbody"},
-                     {"user": {"login": "someone"},
-                      "body": hi.BUMP_HEAD.format(head="e" * 40)},
-                     {"user": {"login": "hive-inspector[bot]"},
-                      "body": f"quoted {line}"}]]
-        with mock.patch.object(hi.hb, "gh_json", return_value=comments):
-            self.assertEqual(hi.fetch_bump_heads("o/r", 61,
-                                                 "hive-inspector[bot]"),
-                             {HEAD})
 
 
 class LoadManifest(unittest.TestCase):
@@ -901,7 +882,7 @@ class BumpReview(unittest.TestCase):
                          ("review", "COMMENT", "safe", False, []))
         self.assertIn("**Inspector: dependency bump looks safe.**",
                       plan["body"])
-        self.assertIn(hi.BUMP_HEAD.format(head=HEAD), plan["body"])
+        self.assertNotIn("hive:inspector-bump", plan["body"])
         self.assertNotIn("Action needed", plan["body"])
 
     def test_listed_changes_render_with_their_evidence(self):
@@ -1013,20 +994,65 @@ class ApplyBump(unittest.TestCase):
         return [(c.args[0], json.loads(c.kwargs["input"]))
                 for c in run.call_args_list]
 
-    def test_posts_an_issue_comment_and_never_a_review(self):
+    def test_posts_a_check_run_then_the_label_and_never_a_comment(self):
         plan = bump_plan(bump_review(), files=("uv.lock",))
         calls = self.apply(plan)
         self.assertEqual([c[0][4] for c in calls],
-                         ["repos/o/r/issues/61/labels",
-                          "repos/o/r/issues/61/comments"])
-        self.assertEqual(calls[0][1], {"labels": ["human-merge"]})
-        self.assertEqual(calls[1][1], {"body": plan["body"]})
-        self.assertFalse([c for c in calls if "pulls" in c[0][4]])
+                         ["repos/o/r/check-runs",
+                          "repos/o/r/issues/61/labels"])
+        check = calls[0][1]
+        self.assertEqual((check["name"], check["head_sha"], check["status"],
+                          check["conclusion"], check["details_url"]),
+                         (hi.BUMP_CHECK, HEAD, "completed", "success",
+                          RUN_URL))
+        self.assertEqual(check["output"],
+                         {"title": "The dependency bump looks safe",
+                          "summary": plan["body"]})
+        self.assertEqual(calls[1][1], {"labels": ["human-merge"]})
+        self.assertFalse([c for c in calls if "pulls" in c[0][4]
+                          or c[0][4].endswith("/comments")])
 
-    def test_a_rejection_is_a_comment_too(self):
-        calls = self.apply(bump_plan(None))
+    def test_a_failed_label_warns_and_keeps_the_verdict(self):
+        plan = bump_plan(bump_review(), files=("uv.lock",))
+        out = io.StringIO()
+        fail = hi.subprocess.CalledProcessError(
+            1, "gh", stderr="HTTP 403")
+        with mock.patch.object(hi.subprocess, "run",
+                               side_effect=[None, fail]) as run, \
+                redirect_stdout(out):
+            hi.apply_plan(plan, "o/r", None, 61, HEAD, RUN_URL,
+                          human_pr=True, bump=True)
+        self.assertEqual([c.args[0][4] for c in run.call_args_list],
+                         ["repos/o/r/check-runs",
+                          "repos/o/r/issues/61/labels"])
+        self.assertIn("::warning::the verdict is posted, but adding "
+                      "human-merge failed: HTTP 403", out.getvalue())
+        self.assertIn("review: safe", out.getvalue())
+
+    def test_needs_a_person_asks_for_action(self):
+        calls = self.apply(bump_plan(bump_review("needs_person",
+                                                 [change()])))
         self.assertEqual(len(calls), 1)
-        self.assertIn("**Inspector: could not review.**", calls[0][1]["body"])
+        self.assertEqual(calls[0][1]["conclusion"], "action_required")
+        self.assertEqual(calls[0][1]["output"]["title"],
+                         "The dependency bump needs a person")
+
+    def test_a_rejection_is_a_check_run_too(self):
+        calls = self.apply(bump_plan(None))
+        self.assertEqual([c[0][4] for c in calls], ["repos/o/r/check-runs"])
+        self.assertEqual(calls[0][1]["conclusion"], "action_required")
+        self.assertIn("**Inspector: could not review.**",
+                      calls[0][1]["output"]["summary"])
+
+    def test_a_check_needs_a_commit_hash(self):
+        for head in ("", "main", None):
+            with self.subTest(head=head), self.assertRaises(ValueError):
+                hi.bump_check(head, RUN_URL, "safe", "body")
+
+    def test_a_long_summary_is_cut_to_the_api_limit(self):
+        check = hi.bump_check(HEAD, RUN_URL, "safe", "x" * 70000)
+        self.assertEqual(len(check["output"]["summary"]),
+                         hi.CHECK_SUMMARY_MAX)
 
     def test_a_bump_needs_no_issue(self):
         with self.assertRaises(ValueError):
@@ -1185,6 +1211,37 @@ class HonestPosts(unittest.TestCase):
             os.environ.update(old)
         self.assertEqual(out.getvalue(), hi.failed_comment(
             RUN_URL, human_pr=True, session_error="billing_error"))
+
+    def test_post_command_prints_a_bump_check_run(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hi.main(["post", "--kind", "failed", "--human-pr", "--run-url",
+                     RUN_URL, "--check-head", HEAD])
+        check = json.loads(out.getvalue())
+        self.assertEqual((check["head_sha"], check["conclusion"],
+                          check["output"]["title"]),
+                         (HEAD, "action_required",
+                          "The Inspector failed before posting a review"))
+        self.assertEqual(check["output"]["summary"],
+                         hi.failed_comment(RUN_URL, human_pr=True))
+
+
+class BumpToken(unittest.TestCase):
+    """The act job's App token in bump mode can write checks and issues
+    but no pull request or contents, so it can't approve or merge (0029)."""
+
+    def test_bump_mode_token_permissions(self):
+        wf = (pathlib.Path(__file__).resolve().parent.parent / ".github" /
+              "workflows" / "inspector.yml").read_text()
+        step = wf[wf.index("- name: Inspector App token"):]
+        step = step[:step.index("\n      - name:")]
+        perms = dict(re.findall(r"^\s+permission-([a-z-]+): (.+)$", step,
+                                re.M))
+        bump = "needs.gate.outputs.mode == 'bump'"
+        self.assertEqual(perms, {
+            "pull-requests": f"${{{{ {bump} && 'read' || 'write' }}}}",
+            "checks": f"${{{{ {bump} && 'write' || '' }}}}",
+            "issues": "write"})
 
 
 if __name__ == "__main__":

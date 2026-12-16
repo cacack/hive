@@ -1,5 +1,4 @@
 <!-- hive:inspector vVERSION -->
-<!-- hive:inspector-bump head=ffffffffffffffffffffffffffffffffffffffff -->
 **Inspector: dependency bump looks safe.**
 
 **Summary.** Only bundle changes.

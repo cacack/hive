@@ -4,7 +4,9 @@ Status: accepted, 2026-12-15. Answers cacack/hive#46. Adds a lens to the
 Inspector's pull-request mode ([0017](0017-human-pr-review.md)). Refers
 to [0022](0022-reviewers-read-dependency-source.md), which covers a
 reviewer reading a library's source; this record covers judging a bump
-of an action against hive's permissions, defaults and tools.
+of an action against hive's permissions, defaults and tools. The section
+"The post, and the token that writes it" is superseded by
+[0032](0032-bump-verdict-check-run.md): the verdict is a check run.
 
 ## Context
 

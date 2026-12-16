@@ -14,8 +14,8 @@ name: Inspector
 # review is always a comment. When that pull request is Dependabot's, the
 # gate picks the bump lens (decision 0029): the repository opts in with
 # `review.dependency_bumps`, a script fetches what changed upstream, and the
-# act job posts a plain comment with an App token that can't approve or
-# merge.
+# act job posts the verdict as a check run on the head commit, with an App
+# token that can't write a pull request, so it can't approve or merge.
 #
 # The AI never holds a write token and never runs code. See docs/decisions.
 
@@ -475,8 +475,11 @@ jobs:
           private-key: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
           # A bump review (0029) can't approve or merge: pull requests stay
-          # read-only, and its comment and label go through the issues API.
+          # read-only, its verdict is a check run on the head commit (#192),
+          # and its human-merge label goes through the issues API. Other
+          # modes ask for no checks permission (an empty input asks none).
           permission-pull-requests: ${{ needs.gate.outputs.mode == 'bump' && 'read' || 'write' }}
+          permission-checks: ${{ needs.gate.outputs.mode == 'bump' && 'write' || '' }}
           permission-issues: write
 
       - name: Validate the review and apply the path rule
@@ -535,6 +538,7 @@ jobs:
           MODE: ${{ needs.gate.outputs.mode }}
           SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
           SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
+          HEAD: ${{ needs.gate.outputs.head }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -544,12 +548,19 @@ jobs:
             --role inspector --reason "the act job failed before it could report" \
             --think-result "$THINK_RESULT" || true
           if [ "$MODE" != issue ]; then
-            # No issue, so no label: only a comment on the pull request,
-            # posted with the App token through the issues API, which a bump
-            # review's token also reaches. The job has already failed either
-            # way.
+            # No issue, so no label: only a post on the pull request with the
+            # App token. A bump review's token can't comment, so its post is a
+            # check run on the head commit (#192). The job has already failed
+            # either way.
             if [ -z "$APP_TOKEN" ]; then
-              echo "No App token was minted, so no comment is posted on the pull request."
+              echo "No App token was minted, so nothing is posted on the pull request."
+              exit 0
+            fi
+            if [ "$MODE" = bump ]; then
+              python3 .hive/scripts/hive_inspector.py post --kind failed --human-pr --run-url "$RUN_URL" \
+                --think-result "$THINK_RESULT" --check-head "$HEAD" \
+                | GH_TOKEN="$APP_TOKEN" gh api --method POST "repos/$TARGET/check-runs" --input - \
+                > /dev/null || true
               exit 0
             fi
             python3 .hive/scripts/hive_inspector.py post --kind failed --human-pr --run-url "$RUN_URL" \

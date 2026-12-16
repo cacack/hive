@@ -309,7 +309,12 @@ refused. The run's summary page says why (`Inspector skipped pull request
 - **"pull request has agent-stop"**: remove the label if the hold is
   over.
 - **"the Inspector already reviewed this commit"**: its review is already
-  on the pull request. It reviews again after a push.
+  on the pull request. It reviews again after a push. A dependency bump
+  never gets this: each request reviews it again
+  ([0032](../decisions/0032-bump-verdict-check-run.md)).
+
+On a dependency bump, the Inspector's post below is the `Hive Inspector:
+dependency bump` check run on the head commit, not a comment.
 
 **The gate job failed.** Its log names the cause: both `issue` and `pr`
 were filled in, or neither; the policy file is invalid; or GitHub couldn't
