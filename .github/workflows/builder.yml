@@ -340,6 +340,19 @@ jobs:
           python3 .hive/scripts/hive_builder.py context --repo "$TARGET" --issue "$ISSUE" \
             ${PR:+--pr "$PR"} --out work/.hive-context/context.json
           git -C work rev-parse HEAD > out/base-sha
+          cp out/base-sha out/patch-base
+
+      # A rework starts from the default branch merged in, as a merge and
+      # never a rebase, so the session resolves any conflict (decision
+      # 0027). The merge commit stays local; the act job repeats the merge.
+      - name: Merge the default branch
+        if: needs.gate.outputs.mode == 'rework'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(gh api "repos/$TARGET" --jq .default_branch)
+          python3 .hive/scripts/hive_builder.py merge --workdir work \
+            --ref "origin/$branch" --out out
 
       - name: Install mise (copied into the image)
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
@@ -424,9 +437,13 @@ jobs:
           # A token lives about ten minutes; re-exchange every four.
           refresh() { while sleep 240; do .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"; done; }
           refresh &
-          base=$(cat out/base-sha)
+          base=$(cat out/patch-base)
           task="Run the Builder for issue #$ISSUE."
           [ -n "$ROUND" ] && task="Run the Builder's rework, round $ROUND, for issue #$ISSUE. The review is in the context file's pull_request section."
+          if [ -s out/conflicts ]; then
+            task="$task
+          The default branch is merged into the base commit with conflicts in: $(paste -sd ' ' out/conflicts)"
+          fi
           prompt="$task
           Context file: /work/.hive-context/context.json
           Overlay: /work/.github/hive/builder.md (may not exist)
@@ -459,10 +476,11 @@ jobs:
         id: result
         if: always()
         run: |
-          base=$(cat out/base-sha)
+          base=$(cat out/patch-base)
           git -C work add -A
           git -C work diff --cached --binary "$base" > out/builder.patch
           git -C work diff --cached --stat "$base"
+          python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out
           jq -cR 'fromjson? | select(.type == "result")' "$RUNNER_TEMP/session.jsonl" 2>/dev/null \
             | tail -n 1 > "$RUNNER_TEMP/result.json" || true
           # The error on the last top-level assistant message: the one that
@@ -550,6 +568,7 @@ jobs:
         run: |
           git clone --quiet --no-checkout "https://github.com/$TARGET.git" work
           git -C work checkout --quiet "$(cat out/base-sha)"
+          python3 .hive/scripts/hive_builder.py remerge --workdir work --out out
 
       - name: Scan the patch for secrets
         id: scan
@@ -578,6 +597,7 @@ jobs:
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
             --pr-title "${PR_TITLE:-any}" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" ${ROUND:+--round "$ROUND"} \
+            --unresolved out/unresolved --workflow-changes out/workflow-changes \
             --scanner-result "${SCAN_RESULT:-skipped}" --out "$RUNNER_TEMP/plan.json"
 
       - name: Push and open the pull request, or flag a human
@@ -674,6 +694,7 @@ jobs:
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
             --pr-title "${PR_TITLE:-any}" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
+            --unresolved out/unresolved --workflow-changes out/workflow-changes \
             --scanner-result "$SCAN_RESULT" --out "$RUNNER_TEMP/plan.json"
           jq -r '.action,
             (if .title then "commit: \(.title)\npull request: \(.pr_title)" else .reason end),

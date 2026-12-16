@@ -530,6 +530,43 @@ class ReworkGate(unittest.TestCase):
         self.assertIn("rework round 1 of 2 pushed", plan["body"])
         self.assertNotIn("Closes", plan["body"])
 
+    def test_unresolved_conflicts_reject_and_name_the_files(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1, unresolved=["a.py", "docs/b.md"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertEqual(plan["reason"], "the merge of the default branch "
+                         "left conflicts in `a.py`, `docs/b.md`")
+        body = hb.rejection_comment(plan["reason"], RUN_URL, "rework")
+        self.assertIn("`a.py`, `docs/b.md`", body)
+        self.assertIn("add `rework` to retry", body)
+
+    def test_resolved_conflicts_pass(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1, unresolved=[])
+        self.assertEqual(plan["action"], "pr")
+
+    def test_failed_think_job_still_names_the_conflicts(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            think_result="failure", rework_round=1,
+                            unresolved=["mise.toml"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertIn("did not succeed (failure)", plan["reason"])
+        self.assertIn("left conflicts in `mise.toml`", plan["reason"])
+
+    def test_workflow_changes_on_the_default_branch_reject(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1,
+                            workflow_changes=[".github/workflows/ci.yml"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertIn("changed workflow files (`.github/workflows/ci.yml`)",
+                      plan["reason"])
+        self.assertIn("a person must merge", plan["reason"])
+
+    def test_no_workflow_changes_pass(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1, workflow_changes=[])
+        self.assertEqual(plan["action"], "pr")
+
     def test_context_includes_the_review(self):
         review = {"number": 53, "body": "b", "reviews": [], "comments": [],
                   "review_comments": [{"path": "a.py", "line": 3, "body": "x"}]}
@@ -899,6 +936,154 @@ class CommitPatch(unittest.TestCase):
                              "bot[bot]|1+bot[bot]@users.noreply.github.com|feat: x")
             self.assertEqual(pathlib.Path(work, "app.py").read_text(),
                              "y = 0\nx = 1\n")
+
+
+class ReworkMerge(unittest.TestCase):
+    """A rework merges the default branch in: the think job before the
+    session, the act job again on the base commit (decision 0027)."""
+
+    BOT = ("bot[bot]", "1+bot[bot]@users.noreply.github.com")
+
+    def git(self, *args, cwd):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                               *args], cwd=cwd, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = tmp.name
+        origin = os.path.join(root, "origin")
+        os.makedirs(origin)
+        self.git("init", "-q", "-b", "main", cwd=origin)
+        pathlib.Path(origin, "index.md").write_text("one\n")
+        pathlib.Path(origin, "app.py").write_text("y = 0\n")
+        self.git("add", "-A", cwd=origin)
+        self.git("commit", "-qm", "base", cwd=origin)
+        self.git("switch", "-qc", "hive/issue-34", cwd=origin)
+        pathlib.Path(origin, "index.md").write_text("one\nbranch\n")
+        self.git("commit", "-qam", "branch", cwd=origin)
+        self.head = self.git("rev-parse", "HEAD", cwd=origin)
+        self.git("switch", "-q", "main", cwd=origin)
+        self.origin = origin
+        self.out = os.path.join(root, "out")
+        os.makedirs(self.out)
+
+    def move_main(self, text):
+        pathlib.Path(self.origin, "index.md").write_text(text)
+        self.git("commit", "-qam", "main moved", cwd=self.origin)
+        return self.git("rev-parse", "HEAD", cwd=self.origin)
+
+    def clone(self, name):
+        work = os.path.join(self.root, name)
+        self.git("clone", "-q", self.origin, work, cwd=self.root)
+        self.git("checkout", "-q", self.head, cwd=work)
+        return work
+
+    def think(self, resolve):
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
+        if resolve:
+            pathlib.Path(work, "index.md").write_text("one\nmain\nbranch\n")
+        pathlib.Path(work, "app.py").write_text("y = 0\nx = 1\n")
+        self.git("add", "-A", cwd=work)
+        base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
+        patch = subprocess.run(["git", "diff", "--cached", "--binary", base],
+                               cwd=work, check=True, capture_output=True,
+                               text=True).stdout
+        pathlib.Path(self.out, "builder.patch").write_text(patch)
+        return conflicts, hb.unresolved(work, conflicts, base), patch
+
+    def act(self):
+        work = self.clone("act")
+        hb.redo_merge(work, self.out)
+        hb.commit_patch(work, os.path.join(self.out, "builder.patch"),
+                        "fix: x", 34, self.BOT)
+        return work
+
+    def test_conflict_resolved_ends_in_a_merge_commit_on_top(self):
+        main = self.move_main("one\nmain\n")
+        conflicts, left, patch = self.think(resolve=True)
+        self.assertEqual(conflicts, ["index.md"])
+        self.assertEqual(left, [])
+        # The patch holds the resolution and the change, not main's commits.
+        self.assertIsNone(hb.check_patch(patch, PROTECTED))
+        work = self.act()
+        self.assertEqual(self.git("log", "-1", "--format=%P", cwd=work),
+                         f"{self.head} {main}")
+        self.assertIn(f"Merges the default branch at {main}",
+                      self.git("log", "-1", "--format=%B", cwd=work))
+        # A fast-forward of the branch: its commits keep their hashes.
+        subprocess.run(["git", "merge-base", "--is-ancestor", self.head, "HEAD"],
+                       cwd=work, check=True)
+        self.assertEqual(pathlib.Path(work, "index.md").read_text(),
+                         "one\nmain\nbranch\n")
+        self.assertEqual(pathlib.Path(work, "app.py").read_text(),
+                         "y = 0\nx = 1\n")
+
+    def test_conflict_left_unresolved_is_listed(self):
+        self.move_main("one\nmain\n")
+        conflicts, left, _ = self.think(resolve=False)
+        self.assertEqual(left, ["index.md"])
+        self.assertEqual(hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                                      rework_round=1,
+                                      unresolved=left)["action"], "reject")
+
+    def test_clean_merge_still_makes_a_merge_commit(self):
+        pathlib.Path(self.origin, "other.md").write_text("new\n")
+        self.git("add", "-A", cwd=self.origin)
+        self.git("commit", "-qm", "main moved", cwd=self.origin)
+        conflicts, left, _ = self.think(resolve=False)
+        self.assertEqual((conflicts, left), ([], []))
+        work = self.act()
+        self.assertEqual(len(self.git("log", "-1", "--format=%P",
+                                      cwd=work).split()), 2)
+        self.assertTrue(pathlib.Path(work, "other.md").exists())
+
+    def test_modify_delete_conflict_left_untouched_is_listed(self):
+        pathlib.Path(self.origin, "index.md").unlink()
+        self.git("commit", "-qam", "main deleted it", cwd=self.origin)
+        conflicts, left, _ = self.think(resolve=False)
+        self.assertEqual((conflicts, left), (["index.md"], ["index.md"]))
+
+    def test_modify_delete_conflict_decided_is_resolved(self):
+        pathlib.Path(self.origin, "index.md").unlink()
+        self.git("commit", "-qam", "main deleted it", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
+        base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
+        pathlib.Path(work, "index.md").unlink()
+        self.assertEqual(hb.unresolved(work, conflicts, base), [])
+
+    def test_workflow_change_on_main_stops_the_merge(self):
+        wf = pathlib.Path(self.origin, ".github", "workflows")
+        wf.mkdir(parents=True)
+        (wf / "ci.yml").write_text("on: push\n")
+        self.git("add", "-A", cwd=self.origin)
+        self.git("commit", "-qm", "ci", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        self.assertEqual(sorted(os.listdir(self.out)), ["workflow-changes"])
+        self.assertEqual(hb.read_lines(os.path.join(self.out,
+                                                    "workflow-changes")),
+                         [".github/workflows/ci.yml"])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=work), self.head)
+
+    def test_up_to_date_branch_is_left_alone(self):
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        self.assertEqual(os.listdir(self.out), [])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=work), self.head)
+        hb.redo_merge(work, self.out)  # nothing recorded, nothing to redo
+
+    def test_act_refuses_a_different_merge_result(self):
+        self.move_main("one\nmain\n")
+        self.think(resolve=True)
+        pathlib.Path(self.out, "merge-tree").write_text("0" * 40 + "\n")
+        with self.assertRaises(SystemExit):
+            hb.redo_merge(self.clone("act"), self.out)
 
 
 if __name__ == "__main__":

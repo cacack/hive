@@ -11,6 +11,10 @@
              pushed (decision 0011). Writes a plan: pr or reject.
   apply      Carry out a plan: push the branch and open the pull request,
              or flag the issue for a human.
+  merge      Rework, think job: merge the default branch into the pull
+             request's branch before the session (decision 0027).
+  unresolved Rework, think job: list the merged files still in conflict.
+  remerge    Rework, act job: repeat that merge on the base commit.
   relay      Decide whether a pull request review starts a rework: a
              maintainer's "Request changes" on a Builder pull request whose
              issue is in review (decision 0025).
@@ -484,15 +488,35 @@ def render_body(clean, number, run_url, dry_run=False, rework_round=None):
     return "\n".join(lines) + "\n"
 
 
+def backticked(paths):
+    return ", ".join(f"`{p}`" for p in paths)
+
+
 def make_plan(patch, fields, number, protected, run_url, think_result="success",
               scanner_result="success", dry_run=False, rework_round=None,
-              error=None, pr_title_rule="any"):
+              error=None, unresolved=(), workflow_changes=(),
+              pr_title_rule="any"):
     """The act job's decision: pr or reject. Pure; no I/O. `error` is the
-    think session's error type, if it reported one. `pr_title_rule` is the
+    think session's error type, if it reported one. `unresolved` lists the
+    files a rework's merge left in conflict; `workflow_changes`, the
+    workflow files that stopped the merge. `pr_title_rule` is the
     policy's `builder.pr_title`: under "plain" a prefixed pull request title
     is rewritten, and `retitled` keeps the title the Builder gave."""
+    if workflow_changes:
+        return {"action": "reject",
+                "reason": "the default branch changed workflow files ("
+                + backticked(workflow_changes) + "), and the Builder App "
+                "can't push a merge that carries them: a person must merge "
+                "the default branch into the pull request's branch"}
+    conflicts = ("the merge of the default branch left conflicts in "
+                 + backticked(unresolved)) if unresolved else None
     if think_result != "success":
-        return hp.think_failure(think_result, error)
+        plan = hp.think_failure(think_result, error)
+        if conflicts:
+            plan["reason"] += f"; {conflicts}"
+        return plan
+    if conflicts:
+        return {"action": "reject", "reason": conflicts}
     if scanner_result != "success":
         return {"action": "reject",
                 "reason": "the secret scanner flagged the patch"}
@@ -554,13 +578,132 @@ def git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True)
 
 
+def git_out(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout
+
+
+# --- the default branch, for a rework (decision 0027) ----------------------
+
+# The think job's local merge commit never leaves the runner.
+LOCAL_IDENTITY = {"GIT_AUTHOR_NAME": "hive", "GIT_AUTHOR_EMAIL": "hive@invalid",
+                  "GIT_COMMITTER_NAME": "hive",
+                  "GIT_COMMITTER_EMAIL": "hive@invalid"}
+CONFLICT_MARKER = re.compile(r"^(<<<<<<<|>>>>>>>)( |$)", re.M)
+# GitHub refuses a push from an App without the workflows permission when
+# it updates a workflow file, a merge commit's included.
+WORKFLOWS = ".github/workflows/"
+
+
+def start_merge(workdir, sha):
+    """Merge `sha` into HEAD without committing, as a merge and never a
+    rebase, and stage the result, conflict markers and all. Returns the
+    conflicted paths and the staged tree."""
+    # Exit 1 means conflicts; MERGE_HEAD tells them from a failed merge.
+    subprocess.run(["git", "merge", "--no-ff", "--no-commit", "--quiet", sha],
+                   cwd=workdir, env={**os.environ, **LOCAL_IDENTITY})
+    if subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                      cwd=workdir, capture_output=True).returncode:
+        raise SystemExit(f"could not merge {sha}")
+    conflicts = sorted(set(filter(None, git_out(
+        "diff", "--name-only", "-z", "--diff-filter=U", cwd=workdir
+    ).split("\0"))))
+    git("add", "-A", cwd=workdir)
+    return conflicts, git_out("write-tree", cwd=workdir).strip()
+
+
+def write_lines(path, lines):
+    with open(path, "w") as f:
+        f.write("".join(f"{line}\n" for line in lines))
+
+
+def read_lines(path):
+    try:
+        with open(path) as f:
+            return [line for line in f.read().splitlines() if line]
+    except FileNotFoundError:
+        return []
+
+
+def merge_default(workdir, ref, out):
+    """Think job: merge the default branch into the pull request's branch
+    and commit it locally, so the session starts from the merge and its
+    patch holds only its own changes. Writes merge-sha, merge-tree,
+    conflicts and patch-base to `out`. Does nothing when the branch already
+    holds the default branch. When the default branch changed a workflow
+    file since the fork, it doesn't merge and writes the files to
+    workflow-changes instead."""
+    sha = git_out("rev-parse", "--verify", f"{ref}^{{commit}}",
+                  cwd=workdir).strip()
+    if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"],
+                      cwd=workdir).returncode == 0:
+        print(f"up to date with {ref}")
+        return
+    workflows = sorted(set(filter(None, git_out(
+        "diff", "--name-only", "-z", f"HEAD...{sha}", "--", WORKFLOWS,
+        cwd=workdir).split("\0"))))
+    if workflows:
+        write_lines(os.path.join(out, "workflow-changes"), workflows)
+        print(f"not merging {ref}: it changed {', '.join(workflows)}")
+        return
+    conflicts, tree = start_merge(workdir, sha)
+    subprocess.run(["git", "commit", "--quiet", "--no-verify", "-m",
+                    f"Merge {sha} (local to the think job)"],
+                   cwd=workdir, check=True, env={**os.environ, **LOCAL_IDENTITY})
+    write_lines(os.path.join(out, "merge-sha"), [sha])
+    write_lines(os.path.join(out, "merge-tree"), [tree])
+    write_lines(os.path.join(out, "conflicts"), conflicts)
+    write_lines(os.path.join(out, "patch-base"),
+                [git_out("rev-parse", "HEAD", cwd=workdir).strip()])
+    print(f"merged {ref} ({sha})" + (
+        f"; conflicts in {len(conflicts)} file(s)" if conflicts else ""))
+
+
+def redo_merge(workdir, out):
+    """Act job: repeat the think job's merge on the base commit, so the
+    patch applies to the same tree and the commit becomes a merge commit."""
+    shas = read_lines(os.path.join(out, "merge-sha"))
+    if not shas:
+        return
+    _, tree = start_merge(workdir, shas[0])
+    expected = read_lines(os.path.join(out, "merge-tree"))
+    if [tree] != expected:
+        raise SystemExit(f"the merge of {shas[0]} gave tree {tree}, not the "
+                         f"think job's {expected}")
+
+
+def unresolved(workdir, paths, base):
+    """The conflicted paths the session left unresolved: those that still
+    hold a conflict marker, and those it never changed from `base`, the
+    merge commit. A modify/delete or binary conflict leaves no marker, so
+    an unchanged file there is git's pick, not the session's."""
+    left = []
+    for path in paths:
+        full = os.path.join(workdir, path)
+        if os.path.isfile(full):
+            with open(full, encoding="utf-8", errors="replace") as f:
+                if CONFLICT_MARKER.search(f.read()):
+                    left.append(path)
+                    continue
+        if subprocess.run(["git", "diff", "--quiet", base, "--", path],
+                          cwd=workdir).returncode == 0:
+            left.append(path)
+    return left
+
+
 def commit_patch(workdir, patch_path, title, number, author):
     """Apply the patch in the base checkout and commit it as the Builder.
-    The patch path may be relative to the caller's directory, not workdir."""
+    The patch path may be relative to the caller's directory, not workdir.
+    With a merge in progress (a rework), the commit is a merge commit."""
     name, email = author
     git("apply", "--index", "--whitespace=nowarn", os.path.abspath(patch_path),
         cwd=workdir)
     message = f"{title}\n\nBuilt by the hive Builder for #{number}.\n"
+    merging = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                             cwd=workdir, capture_output=True, text=True)
+    if merging.returncode == 0:
+        message += (f"Merges the default branch at {merging.stdout.strip()}, "
+                    f"with any conflicts resolved.\n")
     # Git's identity variables beat `-c`, so set them in the subprocess env
     # to make the result independent of the caller's environment.
     env = {**os.environ,
@@ -773,6 +916,12 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--round", type=int, default=None,
                    help="the rework round, for a rework run")
+    p.add_argument("--unresolved", default=None,
+                   help="file listing the files a rework's merge left in "
+                   "conflict")
+    p.add_argument("--workflow-changes", default=None,
+                   help="file listing the workflow files that stopped a "
+                   "rework's merge")
     p.add_argument("--usage-env", default="THINK_USAGE",
                    help="environment variable holding the think job's usage, "
                    "which may name a session error")
@@ -801,6 +950,19 @@ def main(argv=None):
     h.add_argument("--repo", required=True)
     h.add_argument("--issue", type=int, required=True)
     h.add_argument("--stage", required=True)
+    m = sub.add_parser("merge", help="merge the default branch into a "
+                       "rework's checkout, before the session")
+    m.add_argument("--workdir", required=True)
+    m.add_argument("--ref", required=True, help="the default branch's ref")
+    m.add_argument("--out", required=True)
+    u = sub.add_parser("unresolved", help="write the merged files that "
+                       "still hold conflict markers to OUT/unresolved")
+    u.add_argument("--workdir", required=True)
+    u.add_argument("--out", required=True)
+    rm = sub.add_parser("remerge", help="repeat the think job's merge on "
+                        "the base commit")
+    rm.add_argument("--workdir", required=True)
+    rm.add_argument("--out", required=True)
     a = sub.add_parser("apply")
     a.add_argument("--repo", required=True)
     a.add_argument("--issue", type=int, required=True)
@@ -833,6 +995,22 @@ def main(argv=None):
         hp.emit_record("run", args.repo, plan_record(
             {"action": "skip", "reason": halt}, args.issue, args.stage))
         return 3
+
+    if args.command == "merge":
+        merge_default(args.workdir, args.ref, args.out)
+        return 0
+
+    if args.command == "unresolved":
+        conflicts = read_lines(os.path.join(args.out, "conflicts"))
+        left = unresolved(args.workdir, conflicts, read_lines(
+            os.path.join(args.out, "patch-base"))[0]) if conflicts else []
+        write_lines(os.path.join(args.out, "unresolved"), left)
+        print(f"unresolved: {', '.join(left) or 'none'}")
+        return 0
+
+    if args.command == "remerge":
+        redo_merge(args.workdir, args.out)
+        return 0
 
     if args.command == "post":
         if args.kind == "cap":
@@ -882,6 +1060,10 @@ def main(argv=None):
                                args.think_result, args.scanner_result,
                                args.dry_run, args.round,
                                hp.session_error(os.environ.get(args.usage_env)),
+                               read_lines(args.unresolved) if args.unresolved
+                               else (),
+                               read_lines(args.workflow_changes)
+                               if args.workflow_changes else (),
                                args.pr_title)
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)

@@ -284,6 +284,9 @@ To ask for changes on a Builder pull request, review it, then add
 `rework` to the issue. The Builder adds commits to the same branch and
 moves the issue back to `in-review`. After two rounds, a third `rework`
 gets `needs-human` instead ([0012](docs/decisions/0012-rework-is-an-issue-state.md)).
+A rework first merges the default branch into the branch, never a
+rebase, and the Builder resolves any conflict; one it can't resolve gets
+`needs-human` and nothing is pushed ([0027](docs/decisions/0027-rework-merges-the-default-branch.md)).
 
 ### Optional: start a rework from your review
 
