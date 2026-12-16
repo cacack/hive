@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
+import contextlib
 import datetime
 import hashlib
+import io
 import pathlib
 import re
 import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -50,12 +53,24 @@ class EveryPinHasAnUpdatePath(unittest.TestCase):
         for name in hp.NOT_PINS:
             self.assertNotRegex(env[name], r"\d+\.\d+|[0-9a-f]{12}", name)
 
-    def test_no_digest_outside_the_env_pins(self):
+    def test_no_pin_outside_the_env_pins(self):
+        self.assertEqual(hp.unaccounted_pins((ROOT / hp.WORKFLOW).read_text()), [])
+
+    def test_a_pin_hardcoded_in_a_step_is_reported(self):
         text = (ROOT / hp.WORKFLOW).read_text()
-        env = hp.workflow_env(text)
-        digests = re.findall(r"@sha256:[0-9a-f]{64}", text)
-        self.assertEqual(len(digests), sum("@sha256:" in env[n] for n in hp.PINS
-                                           if n in env))
+        anchor = re.search(r"(?m)^( +)uses: jdx/mise-action@.*\n", text)
+        indent = anchor.group(1)
+        extra = [f"{indent}with:", f"{indent}  tool-versions: node 20.11.0",
+                 f"{indent}  ref: {'d' * 40}",
+                 f"{indent}  image: alpine@sha256:{'e' * 64}"]
+        text = text[:anchor.end()] + "\n".join(extra) + "\n" + text[anchor.end():]
+        self.assertEqual([line for _, line in hp.unaccounted_pins(text)], extra[1:])
+
+    def test_a_new_env_pin_is_reported(self):
+        text = (ROOT / hp.WORKFLOW).read_text().replace(
+            "\njobs:", "  NODE_VERSION: 20.11.0\n\njobs:", 1)
+        self.assertEqual([line for _, line in hp.unaccounted_pins(text)],
+                         ["  NODE_VERSION: 20.11.0"])
 
     def test_dockerfile_pins_are_dependabots(self):
         text = (ROOT / "builder/Dockerfile").read_text()
@@ -180,6 +195,29 @@ class Bump(unittest.TestCase):
                          api + "compare/": {"status": "ahead"}})
         self.assertEqual(hp.bump(self.root, "PLUGINS_SHA", NOW, fetch), "c" * 12)
         self.assertEqual((self.root / hp.PLUGINS).read_text(), "c" * 40 + "\n")
+
+    def test_one_failing_pin_does_not_stop_the_rest(self):
+        tried, cmds = [], []
+
+        def open_pr(root, repo, base, now, name, header, url):
+            tried.append(name)
+            if name == "PROXY_IMAGE":
+                raise SystemExit("docker hub is down")
+
+        self.patch("open_pr", open_pr)
+        self.patch("git", lambda *args, root: cmds.append(args))
+        with unittest.mock.patch.dict("os.environ", {"GH_TOKEN": "t"}), \
+                contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaisesRegex(SystemExit, "PROXY_IMAGE"):
+            hp.open_prs(self.root, "o/r", "main", NOW)
+        self.assertEqual(tried, list(hp.PINS))
+        self.assertIn(("checkout", "--quiet", "--", "."), cmds)
+        self.assertIn("PROXY_IMAGE: failed: docker hub is down", err.getvalue())
+
+    def patch(self, name, value):
+        patcher = unittest.mock.patch.object(hp, name, value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_set_env_needs_exactly_one_line(self):
         with self.assertRaises(SystemExit):

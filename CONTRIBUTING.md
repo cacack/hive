@@ -57,9 +57,12 @@ release is proposed only once it is two weeks old.
 | Actions (`uses:`) | every workflow | Dependabot (`github-actions`) |
 
 The pins workflow is `.github/workflows/pins.yml`, running
-`scripts/hive_pins.py` weekly with no AI. A new pin goes into `PINS` or
-`MANUAL` there and into this table; `tests/test_hive_pins.py` fails until
-it does.
+`scripts/hive_pins.py` weekly with no AI. A new pin goes into `builder.yml`'s
+env, into `PINS` or `MANUAL` there and into this table;
+`tests/test_hive_pins.py` fails on a version, commit SHA or digest anywhere
+else in `builder.yml` but a `uses:` line, and until a new pin is listed.
+A pin whose release can't be fetched or checked fails that week's run
+without stopping the other pins.
 
 ### Try a charter locally
 

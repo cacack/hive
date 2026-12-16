@@ -27,7 +27,8 @@ along with its version.
 - **The model is pinned by hand.** A model change is a maintainer
   decision ([flows](../architecture/flows.md#models)).
 - **Every pin has an update path.** `tests/test_hive_pins.py` fails when
-  `builder.yml`'s env or the Dockerfile gains a pin that the script,
+  `builder.yml` (anywhere but a `uses:` line) or the Dockerfile gains a
+  version, commit SHA or digest that the script,
   Dependabot or the manual list doesn't cover, or that CONTRIBUTING.md
   doesn't list.
 

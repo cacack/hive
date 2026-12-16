@@ -9,8 +9,9 @@ carries the checksum of the new version's tarball. No AI: the pins
 workflow runs this weekly and opens one pull request per pin; a person
 merges it. builder/Dockerfile's base image is Dependabot's (dependabot.yml).
 
-Every pinned value in builder.yml's env and the Dockerfile must have an
-update path here or in MANUAL; tests/test_hive_pins.py fails otherwise.
+Every pinned value in builder.yml and the Dockerfile must have an update
+path here, in MANUAL or in Dependabot; tests/test_hive_pins.py fails
+otherwise.
 Stdlib only.
 """
 
@@ -49,6 +50,8 @@ MANUAL = {
 }
 # Values in builder.yml's env that aren't pins.
 NOT_PINS = {"TARGET", "IMAGE"}
+# A version, a commit SHA or a digest: what a pin in builder.yml looks like.
+PIN_LIKE = re.compile(r"\d+\.\d+\.\d+|\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b")
 
 
 def get(url, accept="application/json"):
@@ -165,6 +168,17 @@ def workflow_env(text):
     return dict(re.findall(r"^  ([A-Z0-9_]+): (.*)$", m.group(1), re.M))
 
 
+def unaccounted_pins(text):
+    """Lines of builder.yml holding a pin-like value with no update path,
+    as (line number, line). A `uses:` line is Dependabot's; an env line
+    for a name in PINS or MANUAL is this script's or a person's."""
+    owned = re.compile(rf"^  ({'|'.join(sorted({*PINS, *MANUAL}))}): ")
+    return [(n, line) for n, line in enumerate(text.splitlines(), 1)
+            if PIN_LIKE.search(line)
+            and not re.match(r"\s*(- )?uses: ", line)
+            and not owned.match(line)]
+
+
 def set_env(text, name, value):
     new, n = re.subn(rf"^(  {name}: ).*$", lambda m: m.group(1) + value,
                      text, flags=re.M)
@@ -229,33 +243,51 @@ def open_prs(root, repo, base, now):
     auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     header = f"http.https://github.com/.extraheader=AUTHORIZATION: basic {auth}"
     url = f"https://github.com/{repo}.git"
+    failed = []
     for name in PINS:
         git("checkout", "--quiet", "--detach", base, root=root)
-        old = current(root, name)
-        short = bump(root, name, now)
-        if short is None:
-            print(f"{name}: current ({old})")
-            continue
-        new = current(root, name)
-        branch = f"pins/{name.lower().replace('_', '-')}-{short}"
-        exists = subprocess.run(["git", "-c", header, "ls-remote", "--exit-code",
-                                 url, f"refs/heads/{branch}"], cwd=root,
-                                capture_output=True).returncode == 0
-        if exists:
-            print(f"{name}: {branch} already exists")
+        try:
+            open_pr(root, repo, base, now, name, header, url)
+        except (Exception, SystemExit) as e:
+            # One failing pin must not stop the pins after it. A failed
+            # command's own text would carry the auth header, so not that.
+            if isinstance(e, subprocess.CalledProcessError):
+                e = f"{e.cmd[0]} exited {e.returncode}: {e.stderr or ''}".strip()
+            print(f"{name}: failed: {e}", file=sys.stderr)
             git("checkout", "--quiet", "--", ".", root=root)
-            continue
-        title = f"Bump {name} to {short}"
-        git("-c", "user.name=hive-steward[bot]",
-            "-c", "user.email=hive-steward[bot]@users.noreply.github.com",
-            "commit", "--quiet", "--all", "--message",
-            f"fix(deps): bump {name} to {short}", root=root)
-        git("-c", header, "push", "--quiet", url, f"HEAD:refs/heads/{branch}",
-            root=root)
-        subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", base,
-                        "--head", branch, "--title", title, "--body-file", "-"],
-                       check=True, text=True, input=pr_body(name, old, new))
-        print(f"{name}: opened {branch}")
+            failed.append(name)
+    if failed:
+        raise SystemExit(f"pins that failed: {', '.join(failed)}")
+
+
+def open_pr(root, repo, base, now, name, header, url):
+    """Bump one pin and open its pull request, unless it is current or its
+    branch already exists."""
+    old = current(root, name)
+    short = bump(root, name, now)
+    if short is None:
+        print(f"{name}: current ({old})")
+        return
+    new = current(root, name)
+    branch = f"pins/{name.lower().replace('_', '-')}-{short}"
+    exists = subprocess.run(["git", "-c", header, "ls-remote", "--exit-code",
+                             url, f"refs/heads/{branch}"], cwd=root,
+                            capture_output=True).returncode == 0
+    if exists:
+        print(f"{name}: {branch} already exists")
+        git("checkout", "--quiet", "--", ".", root=root)
+        return
+    title = f"Bump {name} to {short}"
+    git("-c", "user.name=hive-steward[bot]",
+        "-c", "user.email=hive-steward[bot]@users.noreply.github.com",
+        "commit", "--quiet", "--all", "--message",
+        f"fix(deps): bump {name} to {short}", root=root)
+    git("-c", header, "push", "--quiet", url, f"HEAD:refs/heads/{branch}",
+        root=root)
+    subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", base,
+                    "--head", branch, "--title", title, "--body-file", "-"],
+                   check=True, text=True, input=pr_body(name, old, new))
+    print(f"{name}: opened {branch}")
 
 
 def main(argv=None):
