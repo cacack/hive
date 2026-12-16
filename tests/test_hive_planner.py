@@ -121,7 +121,6 @@ class Apply(unittest.TestCase):
         criteria = ["A decision record compares the options.", follow_up + "."]
         result = plan(proposal(labels=[], acceptance_criteria=criteria))
         self.assertEqual(result["action"], "apply", result)
-        self.assertFalse(any("issue is filed" in c.lower() for c in criteria))
         self.assertIn(f"- [ ] {follow_up}.", result["comment"])
 
 
