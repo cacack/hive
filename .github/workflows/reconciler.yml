@@ -1,7 +1,8 @@
 name: Reconciler
 
 # A scheduled sweep that restarts work events missed: it reads every open
-# issue's labels, dispatches the Planner where it is due, and flags stuck or
+# issue's labels, dispatches the Planner where it is due, dispatches the
+# Builder for issues waiting with `ready` under builder.max_in_flight, and flags stuck or
 # invalid issues for a person. One job, no AI. See
 # docs/architecture/reconciler.md.
 
@@ -16,6 +17,15 @@ on:
         description: Adoption date (YYYY-MM-DD). Issues created earlier are left alone.
         type: string
         required: true
+      builder-workflow:
+        description: >-
+          The caller's Builder workflow file, e.g. hive-builder.yml. The
+          sweep dispatches it for issues waiting with `ready`, oldest first,
+          one per slot free under builder.max_in_flight in
+          `.github/hive/hive.toml`; without a limit, every one.
+        type: string
+        required: false
+        default: ""
       max-dispatch:
         description: Planner runs started per sweep, at most.
         type: number
@@ -60,7 +70,7 @@ jobs:
     permissions:
       contents: read
       issues: write # needs-triage, needs-human, flag comments
-      actions: write # dispatch the caller's Planner workflow
+      actions: write # dispatch the caller's Planner and Builder workflows
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -98,9 +108,12 @@ jobs:
           STUCK_HOURS: ${{ inputs.stuck-hours }}
           DRY_RUN: ${{ inputs.dry-run }}
           TRUSTED_APPS: ${{ steps.policy.outputs.trusted-apps }}
+          BUILDER_WORKFLOW: ${{ inputs.builder-workflow }}
+          MAX_IN_FLIGHT: ${{ steps.policy.outputs.max-in-flight }}
         run: |
           args=(sweep --repo "$REPO" --planner-workflow "$PLANNER_WORKFLOW"
                 --since "$SINCE" --max-dispatch "$MAX_DISPATCH"
+                --builder-workflow "$BUILDER_WORKFLOW" --max-in-flight "$MAX_IN_FLIGHT"
                 --grace-minutes "$GRACE_MINUTES" --stuck-hours "$STUCK_HOURS"
                 --trusted-apps "$TRUSTED_APPS" --summary "$GITHUB_STEP_SUMMARY")
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi

@@ -1,4 +1,4 @@
-# 0024: The Product owner ranks the backlog in one comment and never sets `ready`
+# 0030: The Product owner ranks the backlog in one comment and never sets `ready`
 
 Status: accepted, 2026-12-16. Answers cacack/hive#135.
 
@@ -6,7 +6,7 @@ Status: accepted, 2026-12-16. Answers cacack/hive#135.
 
 The overview lists a Product owner that "ranks the backlog and proposes
 what's next", but only as a table row. A maintainer does this by hand with
-the `beekeeper` skill (`.claude/skills/beekeeper/`). The limit on the flow
+the `beekeeper` skill (`plugins/beekeeper/`). The limit on the flow
 is now the maintainer choosing what gets `ready`: on 2026-12-14 ten issues
 were `triaged` and none was `ready`.
 
@@ -83,7 +83,7 @@ Build the ranking and the comment, and nothing else:
   role;
 - an input filter that leaves out the standing issue, `agent-stop`
   issues and `needs-human` issues, and keeps the beekeeper's checks:
-  the in-flight limit, unanswered Planner questions and paths the
+  the build limit ([0028](0028-build-limit.md)), unanswered Planner questions and paths the
   Builder can't push;
 - a way to keep the Planner and reconciler from triaging the standing
   issue;

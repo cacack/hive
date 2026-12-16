@@ -79,12 +79,20 @@ HTML on lines of its own. The Inspector's `question` is one question for
 the maintainer, empty when there is none. It shows as `**Action needed
 (maintainer).**` on any review.
 
+A review of a dependency bump has a second hidden line after the marker,
+naming the head commit it reviewed, so the gate can skip that commit next
+time. Its key points are the upstream changes that touch permissions,
+defaults or tools, each with the file it was read in, then any hold
+hive's checks added. The pins and the files read sit in the collapsed
+section.
+
 | Post | Headline | Action needed |
 | --- | --- | --- |
 | Review: approve | Inspector: approves. | None, unless the Inspector asks a `question`. The Judge rules next on its own. |
 | Review: request changes | Inspector: changes requested. | Action needed (Builder): address the blocking and major findings, which the hive's `rework` starts. |
 | Review: comment only | Inspector: comments. | None, unless the Inspector asks a `question`. |
 | Review of a person's pull request | Inspector: would approve, would request changes, or comments. Advice only: the post is a comment. | Action needed (author): consider the findings, only when there are any. |
+| Review of a dependency bump | Inspector: dependency bump looks safe, or needs a person. A plain comment ([0029](../decisions/0029-dependency-bump-review.md)). | Action needed (maintainer): read the upstream changes, only when it needs a person. |
 | Rejection (the review failed validation) | Inspector: could not review. | Action needed (maintainer): look, then retry. On a Builder pull request, remove `needs-human`. On a person's, dispatch the Inspector again. The reason follows as the summary. |
 | Failed run (the act job failed) | Inspector: failed before posting a review. | Action needed (maintainer): look at the run, then run the Inspector again (after removing `needs-human`, on a Builder pull request). |
 
