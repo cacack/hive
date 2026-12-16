@@ -7,6 +7,11 @@ builder = "cacack-hive-builder"
 inspector = "cacack-hive-inspector"
 judge = "cacack-hive-judge"
 
+[builder]
+# Pull request titles are plain sentences (CONTRIBUTING.md): the Builder's
+# act job strips a conventional-commit prefix from the title it opens with.
+pr_title = "plain"
+
 [merge]
 # 0018: a person merges every pull request here. Changing this needs a
 # new decision record.

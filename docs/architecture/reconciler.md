@@ -21,7 +21,7 @@ For every open issue (pull requests excluded), in order of issue number:
 | No state label, past the grace period | **Queue:** add `needs-triage`, then dispatch the Planner. |
 | `needs-triage`, set less than `stuck-after` ago | **Dispatch** the Planner (again). |
 | `needs-triage`, set `stuck-after` ago or longer | Flag `needs-human`: "waiting for the Planner since ...". Don't dispatch. |
-| `ready`, with `builder-workflow` named and a slot free | **Build:** dispatch the Builder, oldest issue first, one per free slot; without `builder.max_in_flight` every slot is free ([0024](../decisions/0024-build-limit.md)). |
+| `ready`, with `builder-workflow` named and a slot free | **Build:** dispatch the Builder, oldest issue first, one per free slot; without `builder.max_in_flight` every slot is free ([0028](../decisions/0028-build-limit.md)). |
 | `ready`, otherwise | Nothing. With no `builder-workflow`, the summary says so. |
 | Any other state | Nothing. Later roles add rows here. |
 
@@ -96,7 +96,7 @@ No single limit is trusted to hold alone. From outermost in:
 | [Pre-screen](pre-screen.md) | Spends nothing on issues that look abusive | v0.2 |
 | Event-path rate limit | Planner runs per repository per hour from newly opened issues, so a flood queues instead of running | v0.2 |
 | `max-dispatch` | Planner runs the reconciler starts per sweep | v0.2 |
-| `builder.max_in_flight` | Issues between claim and merge; the Builder's gate and claim, and the sweep's Builder dispatch | [0024](../decisions/0024-build-limit.md) |
+| `builder.max_in_flight` | Issues between claim and merge; the Builder's gate and claim, and the sweep's Builder dispatch | [0028](../decisions/0028-build-limit.md) |
 | `stuck-after` | Retries per issue before a person is asked | v0.2 |
 | Concurrency group | One Planner run per issue at a time | v0.1 |
 | Gate | No run on stopped, closed or finished issues | v0.1 |

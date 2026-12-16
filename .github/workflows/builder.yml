@@ -19,6 +19,14 @@ on:
         description: Issue to build. It must hold `ready`.
         type: number
         required: true
+      review-url:
+        description: >-
+          Set by the review relay's dispatch (decision 0025): the maintainer
+          review that moved the issue to `rework`. The gate reads the review
+          back and checks it before that `rework` counts.
+        type: string
+        required: false
+        default: ""
       anthropic-organization-id:
         description: Anthropic organization UUID (an identifier, not a secret).
         type: string
@@ -116,6 +124,7 @@ jobs:
       trusted-reviewer-apps: ${{ steps.policy.outputs.trusted-reviewer-apps }}
       setup-hosts: ${{ steps.policy.outputs.setup-hosts }}
       max-in-flight: ${{ steps.policy.outputs.max-in-flight }}
+      pr-title: ${{ steps.policy.outputs.pr-title }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -152,6 +161,7 @@ jobs:
           OVERRIDE: ${{ inputs.target-repository }}
           TRUSTED: ${{ steps.policy.outputs.trusted-reviewer-apps }}
           LIMIT: ${{ steps.policy.outputs.max-in-flight }}
+          REVIEW_URL: ${{ inputs.review-url }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
@@ -162,6 +172,7 @@ jobs:
           set +e
           python3 .hive/scripts/hive_builder.py gate --repo "$TARGET" --issue "$ISSUE" \
             --trusted-apps "$TRUSTED" --max-in-flight "$LIMIT" \
+            --review-url "$REVIEW_URL" \
             --output "$GITHUB_OUTPUT" "${flags[@]}"
           status=$?
           set -e
@@ -198,7 +209,7 @@ jobs:
 
       # The switch may have been set since the gate read it (0023). A new
       # build also counts the issues in flight again: another gate may have
-      # passed since this one (0024). Either one skips with no label change.
+      # passed since this one (0028). Either one skips with no label change.
       - name: Read the stop switch and count the builds in flight
         id: halt
         env:
@@ -336,6 +347,19 @@ jobs:
           python3 .hive/scripts/hive_builder.py context --repo "$TARGET" --issue "$ISSUE" \
             ${PR:+--pr "$PR"} --out work/.hive-context/context.json
           git -C work rev-parse HEAD > out/base-sha
+          cp out/base-sha out/patch-base
+
+      # A rework starts from the default branch merged in, as a merge and
+      # never a rebase, so the session resolves any conflict (decision
+      # 0027). The merge commit stays local; the act job repeats the merge.
+      - name: Merge the default branch
+        if: needs.gate.outputs.mode == 'rework'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(gh api "repos/$TARGET" --jq .default_branch)
+          python3 .hive/scripts/hive_builder.py merge --workdir work \
+            --ref "origin/$branch" --out out
 
       - name: Install mise (copied into the image)
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
@@ -420,9 +444,13 @@ jobs:
           # A token lives about ten minutes; re-exchange every four.
           refresh() { while sleep 240; do .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"; done; }
           refresh &
-          base=$(cat out/base-sha)
+          base=$(cat out/patch-base)
           task="Run the Builder for issue #$ISSUE."
           [ -n "$ROUND" ] && task="Run the Builder's rework, round $ROUND, for issue #$ISSUE. The review is in the context file's pull_request section."
+          if [ -s out/conflicts ]; then
+            task="$task
+          The default branch is merged into the base commit with conflicts in: $(paste -sd ' ' out/conflicts)"
+          fi
           prompt="$task
           Context file: /work/.hive-context/context.json
           Overlay: /work/.github/hive/builder.md (may not exist)
@@ -455,10 +483,11 @@ jobs:
         id: result
         if: always()
         run: |
-          base=$(cat out/base-sha)
+          base=$(cat out/patch-base)
           git -C work add -A
           git -C work diff --cached --binary "$base" > out/builder.patch
           git -C work diff --cached --stat "$base"
+          python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out
           jq -cR 'fromjson? | select(.type == "result")' "$RUNNER_TEMP/session.jsonl" 2>/dev/null \
             | tail -n 1 > "$RUNNER_TEMP/result.json" || true
           # The error on the last top-level assistant message: the one that
@@ -546,6 +575,7 @@ jobs:
         run: |
           git clone --quiet --no-checkout "https://github.com/$TARGET.git" work
           git -C work checkout --quiet "$(cat out/base-sha)"
+          python3 .hive/scripts/hive_builder.py remerge --workdir work --out out
 
       - name: Scan the patch for secrets
         id: scan
@@ -563,6 +593,7 @@ jobs:
           GH_TOKEN: ${{ github.token }} # reads the stop switch only
           ISSUE: ${{ inputs.issue-number }}
           PROTECTED: ${{ needs.gate.outputs.protected-paths }}
+          PR_TITLE: ${{ needs.gate.outputs.pr-title }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
@@ -571,7 +602,9 @@ jobs:
         run: |
           python3 .hive/scripts/hive_builder.py preflight --repo "$TARGET" --issue "$ISSUE" \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
+            --pr-title "${PR_TITLE:-any}" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" ${ROUND:+--round "$ROUND"} \
+            --unresolved out/unresolved --workflow-changes out/workflow-changes \
             --scanner-result "${SCAN_RESULT:-skipped}" --out "$RUNNER_TEMP/plan.json"
 
       - name: Push and open the pull request, or flag a human
@@ -657,6 +690,7 @@ jobs:
         env:
           ISSUE: ${{ inputs.issue-number }}
           PROTECTED: ${{ needs.gate.outputs.protected-paths }}
+          PR_TITLE: ${{ needs.gate.outputs.pr-title }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
@@ -665,7 +699,9 @@ jobs:
         run: |
           python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" --dry-run ${ROUND:+--round "$ROUND"} \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
+            --pr-title "${PR_TITLE:-any}" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
+            --unresolved out/unresolved --workflow-changes out/workflow-changes \
             --scanner-result "$SCAN_RESULT" --out "$RUNNER_TEMP/plan.json"
           jq -r '.action,
             (if .title then "commit: \(.title)\npull request: \(.pr_title)" else .reason end),

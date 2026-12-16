@@ -289,23 +289,90 @@ To ask for changes on a Builder pull request, review it, then add
 `rework` to the issue. The Builder adds commits to the same branch and
 moves the issue back to `in-review`. After two rounds, a third `rework`
 gets `needs-human` instead ([0012](docs/decisions/0012-rework-is-an-issue-state.md)).
+A rework first merges the default branch into the branch, never a
+rebase, and the Builder resolves any conflict; one it can't resolve gets
+`needs-human` and nothing is pushed ([0027](docs/decisions/0027-rework-merges-the-default-branch.md)).
+
+### Optional: start a rework from your review
+
+With the review relay, a "Request changes" review on a Builder pull
+request is enough: no label by hand
+([0025](docs/decisions/0025-review-relay.md)). The relay moves the issue
+from `in-review` or `inspected` to `rework` and dispatches the Builder's
+caller with the review's URL; the Builder's gate reads that review back
+and checks it before the `rework` counts. Rounds count the same as a
+hand-added `rework`. A review from an account without write access, on
+another branch, or while a round is already open changes nothing.
+
+Give the Builder's caller a `review` dispatch input and pass it on:
+
+```yaml
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to build
+        type: number
+        required: true
+      review:
+        description: Set by the review relay
+        type: string
+        required: false
+# ...
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      review-url: ${{ inputs.review || '' }}
+```
+
+Add the `review` input before the relay's caller: without it, the
+dispatch fails. Then the relay puts the issue back in the state it found
+and its run fails.
+
+`.github/workflows/hive-review-relay.yml`:
+
+```yaml
+name: Hive Review Relay
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  relay:
+    if: github.event.review.state == 'changes_requested' && startsWith(github.event.pull_request.head.ref, 'hive/issue-')
+    uses: cacack/hive/.github/workflows/review-relay.yml@<commit-sha> # vX.Y.Z
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: write
+    with:
+      builder-workflow: hive-builder.yml
+```
+
+The relay holds no Claude token and no App token, so it needs no
+federation event and no environment.
 
 The secrets exist only in the `hive-builder` environment. GitHub gives a
 reusable workflow environment secrets only when the caller passes them by
 name; hive's act job, which names the environment, receives them. Left
 out, they arrive empty, and the act job stops with an error. Add `ready` to a triaged issue to start it.
 A repository states its pull request title rule in its `CLAUDE.md` or
-`CONTRIBUTING.md`, which the Builder reads; there is no policy key. The
-Builder commits with the commit convention and titles the pull request
-by that rule (for example, no conventional-commit prefix). With no rule
-stated, the title equals the commit subject.
+`CONTRIBUTING.md`, which the Builder reads. The Builder commits with the
+commit convention and titles the pull request by that rule (for example,
+no conventional-commit prefix). With no rule stated, the title equals
+the commit subject. A repository that wants plain titles also sets
+`builder.pr_title = "plain"` in [the policy file](#the-policy-file), and
+the act job strips a `type:`, `type(scope):` or `type!:` prefix the
+Builder left in, then capitalizes the first letter.
 To limit how many issues the Builder has in flight at once, set
 `builder.max_in_flight` in [the policy file](#the-policy-file). An issue
 marked `ready` at the limit waits with `ready`; its run skips and says how
 many are in flight. The reconciler starts it when a slot frees, if its
 caller names `builder-workflow` (step 4); without that input it keeps
 `ready` until you add it again
-([0024](docs/decisions/0024-build-limit.md)).
+([0028](docs/decisions/0028-build-limit.md)).
 
 Changes the Builder must never push belong in `builder.protected_paths`
 in [the policy file](#the-policy-file); changes it may push but that need a
@@ -318,7 +385,7 @@ allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
 workflows and never ships in your package, so a scoped exemption fits:
 
 ```yaml
-allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml
+allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml, pkg:githubactions/cacack/hive/.github/workflows/review-relay.yml
 ```
 
 The list names every reusable workflow in `.github/workflows/` that
@@ -524,6 +591,30 @@ state labels they set, since they hold no repository role. `merge.ordinary`
 is your autonomy level for ordinary code: leave it at `"human"` and a merge
 ruling waits for a person.
 
+## The beekeeper skill
+
+The `beekeeper` skill is the maintainer's status check: what is stuck,
+what waits on you, whether a release or pin move is due, and which
+`triaged` issues to mark `ready` next. It ships in hive's marketplace as
+its own plugin, never loaded into a role
+([0024](docs/decisions/0024-maintainer-skills-plugin.md)). Releases after
+v0.5.13 carry it. Install it at the release your workflows pin, from the
+repository's root, with `<tag>` set to that release (later than v0.5.13):
+
+```bash
+claude plugin marketplace add cacack/hive@<tag> --scope project
+claude plugin install beekeeper@hive --scope project
+```
+
+This writes `extraKnownMarketplaces` and `enabledPlugins` to
+`.claude/settings.json`; commit it. When you move the workflow pins, move
+the `ref` there to the same tag.
+
+A plugin can't ship rules, so add the routing rule yourself: copy hive's
+[`.claude/rules/beekeeper.md`](.claude/rules/beekeeper.md) to the same
+path and commit it. It sends "what's next" to the skill instead of a
+general what's-next or todo skill. Then ask "what's next" in a new session.
+
 ## The policy file
 
 `.github/hive/hive.toml` holds the repository's policy: which Apps are the
@@ -542,6 +633,7 @@ judge = "my-hive-judge"
 protected_paths = ["docs/security/"]
 setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
 max_in_flight = 2
+pr_title = "plain"
 
 [review]
 dependency_lockfile = "uv.lock"
@@ -565,7 +657,8 @@ Without a build limit, every `ready` issue starts at once:
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
 | `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
 | `builder.setup_hosts` | list of strings | `[]` | Builder | Hosts the Builder's runner may reach over HTTPS while it sets up the toolchain, beyond hive's fixed ones ([0019](docs/decisions/0019-setup-hosts.md)) |
-| `builder.max_in_flight` | whole number, 1 or more | no limit | Builder, Reconciler | How many issues may be in flight at once: open issues with `in-progress`, `rework`, `in-review` or `inspected`, from claim to merge. A new build waits at the limit with `ready`, and the reconciler starts the oldest waiting issue when a slot frees ([0024](docs/decisions/0024-build-limit.md)) |
+| `builder.max_in_flight` | whole number, 1 or more | no limit | Builder, Reconciler | How many issues may be in flight at once: open issues with `in-progress`, `rework`, `in-review` or `inspected`, from claim to merge. A new build waits at the limit with `ready`, and the reconciler starts the oldest waiting issue when a slot frees ([0028](docs/decisions/0028-build-limit.md)) |
+| `builder.pr_title` | `"any"` or `"plain"` | `"any"` | Builder | Whether the Builder's pull request title is used as given (`"any"`) or has a conventional-commit prefix stripped and its first letter capitalized (`"plain"`). The run's log names each rewrite |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
 | `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |

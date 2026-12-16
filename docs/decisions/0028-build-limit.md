@@ -1,4 +1,4 @@
-# 0024: A repository limits how many builds are in flight
+# 0028: A repository limits how many builds are in flight
 
 Status: accepted, 2026-12-15. Answers cacack/hive#169.
 

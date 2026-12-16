@@ -16,6 +16,7 @@ sequenceDiagram
     actor M as Maintainer
     participant I as Issue and pull request
     participant P as Planner
+    participant R as Review relay
     participant B as Builder
     participant N as Inspector
     participant J as Judge
@@ -36,6 +37,11 @@ sequenceDiagram
     alt blocking or major findings
         N->>I: review: request changes, rework (Inspector App)
         I->>B: issues.labeled: rework (two rounds at most)
+    else a maintainer requests changes
+        M->>I: review: request changes
+        I->>R: pull_request_review
+        R->>I: rework (GITHUB_TOKEN)
+        R->>B: workflow_dispatch: issue, review URL
     else no rework needed
         N->>I: review, inspected (Inspector App)
         I->>J: issues.labeled: inspected
@@ -57,10 +63,15 @@ sequenceDiagram
 | Role | Started by | The event exists because | Also started by |
 |---|---|---|---|
 | Planner | `issues.opened`, or `needs-triage` added | A person opened or relabeled the issue | The reconciler, through `workflow_dispatch` |
-| Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | The reconciler, through `workflow_dispatch`, when a slot frees under `builder.max_in_flight` ([0024](../decisions/0024-build-limit.md)); manual dispatch |
+| Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | The reconciler, through `workflow_dispatch`, when a slot frees under `builder.max_in_flight` ([0028](../decisions/0028-build-limit.md)); manual dispatch; the review relay, through `workflow_dispatch` |
+| Review relay | `pull_request_review` submitted, "Request changes" on a `hive/issue-N` branch | A maintainer reviewed a Builder pull request ([0025](../decisions/0025-review-relay.md)) | — |
 | Inspector | `in-review` added | The Builder App set it. Events an App causes start workflows; events `GITHUB_TOKEN` causes don't ([0006](../decisions/0006-app-identity-for-act-jobs.md)) | Manual dispatch |
 | Judge | `inspected` added | The Inspector App set it | Manual dispatch |
 | Reconciler | A schedule | — | Manual dispatch (a dry run by default) |
+
+The relay's own `rework` is set with `GITHUB_TOKEN`, so it wakes
+nothing; the relay dispatches the Builder itself, and the Builder's gate
+reads the named review back before that `rework` counts.
 
 The reconciler dispatches the Planner, and the Builder for a `ready`
 issue that waited for a build slot. A missed `in-review` or `inspected`
@@ -107,11 +118,11 @@ stateDiagram-v2
     triaged --> ready: maintainer
     ready --> in_progress: Builder claim
     in_progress --> in_review: Builder act
-    in_review --> rework: Inspector, or a maintainer
+    in_review --> rework: Inspector, a maintainer, or the review relay
     in_review --> inspected: Inspector
     rework --> in_progress: Builder claim, rounds 1 and 2
     rework --> needs_human: Builder claim, round 3
-    inspected --> rework: Judge
+    inspected --> rework: Judge, or the review relay
     inspected --> needs_human: Judge
     inspected --> [*]: Judge merges, or a maintainer does
     needs_human --> needs_triage: maintainer, retry
@@ -201,6 +212,7 @@ own App.
 | | think | yes | `GITHUB_TOKEN` | nothing | federation |
 | | act | no | Judge App, `hive-judge` environment | contents (the merge), pull requests, issues | — |
 | Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner and the Builder | — |
+| Review relay | relay | no | `GITHUB_TOKEN` | issues (`rework`), and dispatching the Builder | — |
 
 Each App is separate, so branch rules can tell the roles apart: a review
 the Builder needs can't come from the Builder, and only the Judge App
@@ -222,7 +234,8 @@ and where they run:
 | Signal | Counts when it comes from | Checked by |
 |---|---|---|
 | `ready` | An account with write access that isn't a bot, per the issue timeline | Builder gate |
-| `rework` | An account with write access, or the App the policy file names in `apps.inspector` or `apps.judge` | Builder gate |
+| `rework` | An account with write access, or the App the policy file names in `apps.inspector` or `apps.judge`; or anyone, when the run names a review the gate reads back as a write-access account's "Request changes" on this issue's open `hive/issue-N` pull request ([0025](../decisions/0025-review-relay.md)) | Builder gate |
+| A review that starts a rework | A `User` account with write access, "Request changes", on an open same-repository `hive/issue-N` pull request whose issue is in `in-review` or `inspected` | Review relay |
 | Any state label | An account with triage access or above, `github-actions[bot]`, or an App the policy file names under `[apps]`. Otherwise the issue is flagged `needs-human` | Reconciler |
 | `needs-triage` as a retry | A person with triage access; that run skips the pre-screen | Planner gate |
 | The review the Judge weighs | The App the policy file names in `apps.inspector` | Judge gate |
@@ -257,6 +270,18 @@ is a hive release and reaches a repository only when it moves its pin.
 The Claude Code version is pinned the same way. If the Builder's model
 changes, check that the Inspector's and the Judge's still differ from it
 and from each other.
+
+## The Builder's pins
+
+The Claude Code version, mise, the egress proxy's image, gitleaks and the
+plugins commit are bumped by the pins workflow (`pins.yml`), and the
+container's base image by Dependabot. The pins workflow runs weekly on a
+schedule or by `workflow_dispatch`, uses no AI, and opens one pull request
+per pin as hive-steward, with `contents`, `pull-requests` and `workflows`
+write (a bump to `builder.yml` changes a workflow). It never merges; a
+person does. The model is not among them
+([0026](../decisions/0026-builder-pins-update-path.md),
+[CONTRIBUTING](../../CONTRIBUTING.md#the-builders-pins)).
 
 ## What the Planner reads
 
@@ -322,7 +347,7 @@ that, per kind of action, in its policy file, `.github/hive/hive.toml`
 | `merge.ordinary` (Judge, default `"human"`) | Whether a merge ruling on ordinary code merges, or waits for a person |
 | `merge.human_merge_paths` (Inspector) | Paths whose changes only a person merges, whatever the Judge rules ([0014](../decisions/0014-human-merge-paths.md)) |
 | `builder.protected_paths` (Builder) | Paths the Builder may never push at all |
-| `builder.max_in_flight` (Builder, Reconciler) | How many issues may be between claim and merge at once ([0024](../decisions/0024-build-limit.md)) |
+| `builder.max_in_flight` (Builder, Reconciler) | How many issues may be between claim and merge at once ([0028](../decisions/0028-build-limit.md)) |
 
 The file is read from the default branch only, so a pull request can't
 change the rules it is judged by.

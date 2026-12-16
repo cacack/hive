@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
-"""The build limit, builder.max_in_flight (#169, 0024): the gate, the claim
+"""The build limit, builder.max_in_flight (#169, 0028): the gate, the claim
 job's second count, and the reconciler's dispatch when a slot frees."""
 import argparse
 import datetime as dt

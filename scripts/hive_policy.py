@@ -24,6 +24,7 @@ import hive_builder as hb
 
 POLICY_PATH = ".github/hive/hive.toml"
 MERGE_MODES = ("human", "auto")
+PR_TITLE_RULES = ("any", "plain")
 APP_SLUG = re.compile(r"[A-Za-z0-9-]*")
 # A lowercase DNS name: two labels or more, the last one letters only.
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -41,7 +42,8 @@ SCHEMA = {
     "apps": {"builder": (str, ""), "inspector": (str, ""), "judge": (str, "")},
     "builder": {"protected_paths": (list, ()),  # beyond hb.PROTECTED_FLOOR
                 "setup_hosts": (list, ()),  # egress the setup step also gets
-                "max_in_flight": (int, 0)},  # issues claimed and not merged
+                "max_in_flight": (int, 0),  # issues claimed and not merged
+                "pr_title": (PR_TITLE_RULES, "any")},  # "plain": no type prefix
     "review": {"dependency_lockfile": (str, ""),
                "human_prs": (bool, False)},  # review non-Builder pull requests
     "merge": {"ordinary": (MERGE_MODES, "human"),
@@ -207,6 +209,7 @@ ROLES = {
             s for s in (p["apps"]["inspector"], p["apps"]["judge"]) if s),
         "setup-hosts": lambda p: endpoints(p["builder"]["setup_hosts"]),
         "max-in-flight": lambda p: str(p["builder"]["max_in_flight"]),
+        "pr-title": lambda p: p["builder"]["pr_title"],
     },
     "inspector": {
         "human-merge-paths": lambda p: join(p["merge"]["human_merge_paths"]),
@@ -231,7 +234,8 @@ ROLES = {
 
 # Outputs that never had a caller input. `--input` refuses them, and without
 # a file each one is its schema default.
-POLICY_ONLY = frozenset({"human-prs", "setup-hosts", "max-in-flight"})
+POLICY_ONLY = frozenset({"human-prs", "setup-hosts", "max-in-flight",
+                         "pr-title"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated
 # (cacack/hive#39). When the inputs are removed from the workflows, delete
