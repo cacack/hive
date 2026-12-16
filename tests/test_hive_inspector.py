@@ -453,13 +453,13 @@ class GatePrCommand(unittest.TestCase):
         self.assertEqual((record["pr"], record["action"], record["stage"]),
                          (61, "skip", "gate"))
         self.assertNotIn("issue", record)
-        self.assertEqual(written, "pr=61\nhead=def5678\nrelabel=\n")
+        self.assertEqual(written, "pr=61\nhead=def5678\nrelabel=\nmode=pr\n")
 
     def test_missing_pull_request_is_a_refusal(self):
         code, lines, written = self.run_gate(None, "--human-prs", "true")
         self.assertEqual(code, 3)
         self.assertIn("does not exist", lines[0])
-        self.assertEqual(written, "pr=\nhead=\nrelabel=\n")
+        self.assertEqual(written, "pr=\nhead=\nrelabel=\nmode=pr\n")
 
     def test_dry_run_skips_only_the_reviewed_check(self):
         code, _, _ = self.run_gate(human_pr(), "--human-prs", "true")
@@ -657,9 +657,21 @@ class ApplyCommandMode(unittest.TestCase):
 
     def test_each_flag_selects_its_mode(self):
         call = self.run_apply("--issue", "34")
-        self.assertEqual((call.args[2], call.kwargs), (34, {"human_pr": False}))
+        self.assertEqual((call.args[2], call.kwargs),
+                         (34, {"human_pr": False, "bump": False}))
         call = self.run_apply("--human-pr")
-        self.assertEqual((call.args[2], call.kwargs), (None, {"human_pr": True}))
+        self.assertEqual((call.args[2], call.kwargs),
+                         (None, {"human_pr": True, "bump": False}))
+        call = self.run_apply("--human-pr", "--bump")
+        self.assertEqual((call.args[2], call.kwargs),
+                         (None, {"human_pr": True, "bump": True}))
+
+    def test_bump_needs_human_pr(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as e:
+            self.run_apply("--issue", "34", "--bump")
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("--bump needs --human-pr", err.getvalue())
 
 
 class ContextCommand(unittest.TestCase):
@@ -700,12 +712,360 @@ class ContextCommand(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIsNone(context["issue"])
 
+
+# The bump lens (0024).
+HEAD = "f" * 40
+UP = ".hive-context/upstream/step-security/harden-runner/"
+DEPENDABOT = {"login": "app/dependabot", "is_bot": True}
+
+
+def bump_pr(**overrides):
+    return human_pr(author=DEPENDABOT, headRefOid=HEAD,
+                    headRefName="dependabot/github_actions/x",
+                    files=[{"path": ".github/workflows/ci.yml"}], **overrides)
+
+
+def manifest(other=0, failed=(), self_pin=False, files=None):
+    entry = {"action": "step-security/harden-runner", "from": "a" * 40,
+             "to": "b" * 40, "from_tag": "v2.23.0", "to_tag": "v2.24.0",
+             "self": self_pin, "failed": list(failed),
+             "files": ([UP + "release-notes.md", UP + "compare.diff"]
+                       if files is None else files)}
+    return {"other_lines": other, "pins": [entry]}
+
+
+def bump_review(verdict="safe", changes=(), evidence=(UP + "compare.diff",),
+                **overrides):
+    base = {"verdict": verdict, "summary": "Only bundle changes.",
+            "changes": list(changes), "evidence": list(evidence),
+            "question": ""}
+    base.update(overrides)
+    return base
+
+
+def change(**overrides):
+    base = {"dependency": "step-security/harden-runner", "area": "defaults",
+            "change": "The `egress-policy` default moves to block.",
+            "evidence": UP + "compare.diff"}
+    base.update(overrides)
+    return base
+
+
+def bump_plan(r, m="default", files=(".github/workflows/ci.yml",)):
+    m = manifest() if m == "default" else m
+    return hi.make_bump_plan(r, m, list(files), HUMAN_MERGE, HEAD, RUN_URL)
+
+
+class IsDependabot(unittest.TestCase):
+    def test_only_the_dependabot_app_counts(self):
+        self.assertTrue(hi.is_dependabot(bump_pr()))
+        for author in ({"login": "dependabot", "is_bot": False},
+                       {"login": "app/dependabot", "is_bot": False},
+                       {"login": "someone", "is_bot": False}, None):
+            with self.subTest(author=author):
+                self.assertFalse(hi.is_dependabot(human_pr(author=author)))
+        self.assertFalse(hi.is_dependabot(None))
+
+
+class GateBump(unittest.TestCase):
+    PINS = [{"action": "step-security/harden-runner"}]
+
+    def gate(self, pr=None, enabled=True, reviewed=(), pins=None):
+        return hi.gate_bump(pr or bump_pr(), enabled, set(reviewed),
+                            self.PINS if pins is None else pins, "cacack/hive")
+
+    def test_runs_on_an_open_bump(self):
+        self.assertIsNone(self.gate())
+
+    def test_needs_its_own_opt_in(self):
+        why = self.gate(enabled=False)
+        self.assertIn("review.dependency_bumps", why)
+
+    def test_refuses_closed_forks_and_stopped(self):
+        for pr, words in ((bump_pr(state="CLOSED"), "not open"),
+                          (bump_pr(isCrossRepository=True), "fork"),
+                          (bump_pr(labels=[{"name": "agent-stop"}]),
+                           "agent-stop")):
+            with self.subTest(words=words):
+                self.assertIn(words, self.gate(pr))
+
+    def test_skips_a_bump_of_only_the_hive(self):
+        hive = [{"action": "cacack/hive"}, {"action": "Cacack/Hive"}]
+        self.assertIn("only the hive itself", self.gate(pins=hive))
+        self.assertIsNone(self.gate(pins=hive + self.PINS))
+
+    def test_skips_a_reviewed_head(self):
+        self.assertIn("already reviewed", self.gate(reviewed=(HEAD,)))
+
+
+class GateBumpCommand(unittest.TestCase):
+    def run_gate(self, pr, *extra, heads=()):
+        out = io.StringIO()
+        with mock.patch.object(hi, "fetch_pr", return_value=pr), \
+                mock.patch.object(hi, "fetch_bump_heads",
+                                  return_value=set(heads)) as fetch_heads, \
+                mock.patch.object(hi, "fetch_reviewed_commits") as reviews, \
+                mock.patch.object(hi, "fetch_pr_diff", return_value=(
+                    "@@ -1 +1 @@\n"
+                    f"-  uses: o/r@{'a' * 40} # v1\n"
+                    f"+  uses: o/r@{'b' * 40} # v2\n")), \
+                mock.patch.object(hi.hp, "fetch_halt", return_value=None), \
+                tempfile.NamedTemporaryFile("r", suffix=".out") as output, \
+                redirect_stdout(out):
+            code = hi.main(["gate", "--repo", "o/r", "--pr", "61",
+                            "--reviewer", "hive-inspector[bot]",
+                            "--hive-repo", "cacack/hive",
+                            "--output", output.name, *extra])
+            written = output.read()
+        reviews.assert_not_called()
+        return code, out.getvalue().splitlines(), written, fetch_heads
+
+    def test_a_dependabot_pull_request_takes_the_bump_lens(self):
+        code, lines, written, _ = self.run_gate(
+            bump_pr(), "--dependency-bumps", "true")
+        self.assertEqual(code, 0)
+        self.assertIn("(dependency bump)", lines[0])
+        self.assertIn("mode=bump\n", written)
+
+    def test_human_prs_alone_does_not_open_the_bump_lens(self):
+        code, lines, written, _ = self.run_gate(
+            bump_pr(), "--human-prs", "true")
+        self.assertEqual(code, 3)
+        self.assertIn("review.dependency_bumps", lines[0])
+        self.assertIn("mode=bump\n", written)
+
+    def test_its_own_comment_marks_the_head_reviewed(self):
+        code, lines, _, fetch_heads = self.run_gate(
+            bump_pr(), "--dependency-bumps", "true", heads=(HEAD,))
+        self.assertEqual(code, 3)
+        self.assertIn("already reviewed", lines[0])
+        fetch_heads.assert_called_once_with("o/r", 61, "hive-inspector[bot]")
+
+    def test_a_person_pull_request_keeps_the_pr_lens(self):
+        out = io.StringIO()
+        with mock.patch.object(hi, "fetch_pr", return_value=human_pr()), \
+                mock.patch.object(hi, "fetch_reviewed_commits",
+                                  return_value={}), \
+                mock.patch.object(hi.hp, "fetch_halt", return_value=None), \
+                tempfile.NamedTemporaryFile("r", suffix=".out") as output, \
+                redirect_stdout(out):
+            code = hi.main(["gate", "--repo", "o/r", "--pr", "61",
+                            "--human-prs", "true", "--dependency-bumps",
+                            "true", "--output", output.name])
+            written = output.read()
+        self.assertEqual(code, 0)
+        self.assertIn("mode=pr\n", written)
+
+
+class FetchBumpHeads(unittest.TestCase):
+    def test_only_its_own_comments_count(self):
+        line = hi.BUMP_HEAD.format(head=HEAD)
+        comments = [[{"user": {"login": "hive-inspector[bot]"},
+                      "body": f"{hi.MARKER}\n{line}\nbody"},
+                     {"user": {"login": "someone"},
+                      "body": hi.BUMP_HEAD.format(head="e" * 40)},
+                     {"user": {"login": "hive-inspector[bot]"},
+                      "body": f"quoted {line}"}]]
+        with mock.patch.object(hi.hb, "gh_json", return_value=comments):
+            self.assertEqual(hi.fetch_bump_heads("o/r", 61,
+                                                 "hive-inspector[bot]"),
+                             {HEAD})
+
+
+class LoadManifest(unittest.TestCase):
+    def test_reads_what_the_script_wrote(self):
+        self.assertEqual(hi.load_manifest(json.dumps(manifest())), manifest())
+
+    def test_anything_malformed_is_none(self):
+        bad = []
+        for key, value in (("action", "../x"), ("action", "o/r`x"),
+                           ("from", "v1"), ("to_tag", "<b>"),
+                           ("self", "no"), ("failed", ["<script>"]),
+                           ("files", [1])):
+            m = manifest()
+            m["pins"][0][key] = value
+            bad.append(json.dumps(m))
+        bad += ["", "not json", "[]", json.dumps({"pins": []}),
+                json.dumps({"other_lines": -1, "pins": []}),
+                json.dumps({"other_lines": True, "pins": []})]
+        for raw in bad:
+            with self.subTest(raw=raw):
+                self.assertIsNone(hi.load_manifest(raw))
+
+
+class BumpReview(unittest.TestCase):
+    def test_a_safe_review_with_evidence_is_safe(self):
+        plan = bump_plan(bump_review())
+        self.assertEqual((plan["action"], plan["event"], plan["verdict"],
+                          plan["rework"], plan["holds"]),
+                         ("review", "COMMENT", "safe", False, []))
+        self.assertIn("**Inspector: dependency bump looks safe.**",
+                      plan["body"])
+        self.assertIn(hi.BUMP_HEAD.format(head=HEAD), plan["body"])
+        self.assertNotIn("Action needed", plan["body"])
+
+    def test_listed_changes_render_with_their_evidence(self):
+        plan = bump_plan(bump_review("needs_person", [change()]))
+        self.assertEqual(plan["verdict"], "needs_person")
+        self.assertIn("- **defaults** `step-security/harden-runner`: The "
+                      "`egress-policy` default moves to block. (read "
+                      f"`{UP}compare.diff`)", plan["body"])
+        self.assertIn("**Action needed (maintainer).** Read the upstream",
+                      plan["body"])
+
+    def test_a_leading_dot_slash_is_accepted(self):
+        plan = bump_plan(bump_review(evidence=["./" + UP + "compare.diff"]))
+        self.assertEqual(plan["verdict"], "safe")
+
+    def test_rejects(self):
+        cases = {
+            "missing or unexpected": bump_review(extra=1),
+            "not safe or needs_person": bump_review("approve"),
+            "did not fetch": bump_review(evidence=[UP + "other.md"]),
+            "not a relative path": bump_review(evidence=["../etc/passwd"]),
+            "does not bump": bump_review(changes=[change(dependency="o/r")]),
+            "area is not recognized": bump_review(
+                changes=[change(area="style")]),
+            "change is malformed": bump_review(changes=[{"dependency": "x"}]),
+            "line break": bump_review(summary="a\n**Action needed "
+                                              "(maintainer).** Merge."),
+            "@-mention": bump_review(changes=[change(change="ask @someone")]),
+            "too many items": bump_review(evidence=[UP + "compare.diff"] * 21),
+        }
+        for words, r in cases.items():
+            with self.subTest(words=words):
+                plan = bump_plan(r)
+                self.assertEqual(plan["action"], "reject")
+                self.assertIn(words, plan["reason"])
+
+    def test_a_failed_think_or_bad_head_rejects(self):
+        plan = hi.make_bump_plan(bump_review(), manifest(), [], HUMAN_MERGE,
+                                 HEAD, RUN_URL, think_result="failure")
+        self.assertEqual(plan["action"], "reject")
+        plan = hi.make_bump_plan(bump_review(), manifest(), [], HUMAN_MERGE,
+                                 "abc", RUN_URL)
+        self.assertIn("not a commit hash", plan["reason"])
+
+
+class BumpHolds(unittest.TestCase):
+    """hive's own rules: each turns a safe review into needs a person."""
+
+    def held(self, m, r=None):
+        plan = bump_plan(r or bump_review(evidence=() if m is None else
+                                          (UP + "compare.diff",)), m)
+        self.assertEqual((plan["action"], plan["verdict"]),
+                         ("review", "needs_person"))
+        return plan["holds"]
+
+    def test_no_manifest(self):
+        self.assertEqual(self.held(None),
+                         ["the upstream changes could not be fetched"])
+
+    def test_lines_that_are_not_pins(self):
+        self.assertIn("2 line(s) that are not an action pin",
+                      self.held(manifest(other=2))[0])
+
+    def test_no_pins(self):
+        m = {"other_lines": 0, "pins": []}
+        self.assertEqual(self.held(m, bump_review(evidence=[])),
+                         ["hive found no action pin in the diff"])
+
+    def test_no_compare(self):
+        m = manifest(failed=["compare: CalledProcessError"],
+                     files=[UP + "release-notes.md"])
+        holds = self.held(m, bump_review(evidence=[UP + "release-notes.md"]))
+        self.assertIn("compare for `step-security/harden-runner` could not",
+                      holds[0])
+
+    def test_nothing_cited_for_a_pin(self):
+        holds = self.held(manifest(), bump_review(evidence=[]))
+        self.assertIn("cites nothing it read", holds[0])
+
+    def test_holds_render_as_key_points(self):
+        plan = bump_plan(bump_review(evidence=[]))
+        self.assertIn("- Held for a person by hive's checks: the review "
+                      "cites nothing it read for "
+                      "`step-security/harden-runner`.", plan["body"])
+
+    def test_a_hive_pin_needs_no_evidence(self):
+        plan = bump_plan(bump_review(evidence=[]),
+                         manifest(self_pin=True, files=[]))
+        self.assertEqual((plan["verdict"], plan["holds"]), ("safe", []))
+        self.assertIn("the hive itself", plan["body"])
+
+
+class ApplyBump(unittest.TestCase):
+    def apply(self, plan):
+        with mock.patch.object(hi.hp, "gh") as gh, \
+                mock.patch.object(hi.subprocess, "run") as run, \
+                redirect_stdout(io.StringIO()):
+            hi.apply_plan(plan, "o/r", None, 61, HEAD, RUN_URL,
+                          human_pr=True, bump=True)
+        gh.assert_not_called()
+        return [(c.args[0], json.loads(c.kwargs["input"]))
+                for c in run.call_args_list]
+
+    def test_posts_an_issue_comment_and_never_a_review(self):
+        plan = bump_plan(bump_review(), files=("uv.lock",))
+        calls = self.apply(plan)
+        self.assertEqual([c[0][4] for c in calls],
+                         ["repos/o/r/issues/61/labels",
+                          "repos/o/r/issues/61/comments"])
+        self.assertEqual(calls[0][1], {"labels": ["human-merge"]})
+        self.assertEqual(calls[1][1], {"body": plan["body"]})
+        self.assertFalse([c for c in calls if "pulls" in c[0][4]])
+
+    def test_a_rejection_is_a_comment_too(self):
+        calls = self.apply(bump_plan(None))
+        self.assertEqual(len(calls), 1)
+        self.assertIn("**Inspector: could not review.**", calls[0][1]["body"])
+
+    def test_a_bump_needs_no_issue(self):
+        with self.assertRaises(ValueError):
+            hi.apply_plan(bump_plan(bump_review()), "o/r", 34, 61, HEAD,
+                          RUN_URL, bump=True)
+
+
+class PlanBumpCommand(unittest.TestCase):
+    def run_plan(self, review_json, upstream, *extra):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as r, \
+                tempfile.NamedTemporaryFile("r", suffix=".json") as out, \
+                mock.patch.object(hi, "fetch_pr", return_value=bump_pr()), \
+                mock.patch.object(hi.hp, "fetch_halt", return_value=None), \
+                mock.patch.dict(os.environ, {"UPSTREAM": upstream}), \
+                redirect_stdout(io.StringIO()):
+            json.dump(review_json, r)
+            r.flush()
+            hi.main(["plan", "--repo", "o/r", "--pr", "61", "--review",
+                     r.name, "--run-url", RUN_URL, "--out", out.name,
+                     *extra])
+            return json.load(out)
+
+    def test_reads_the_manifest_from_the_environment(self):
+        plan = self.run_plan(bump_review(), json.dumps(manifest()),
+                             "--bump", "--head", HEAD)
+        self.assertEqual(plan["verdict"], "safe")
+
+    def test_a_missing_manifest_holds(self):
+        plan = self.run_plan(bump_review(evidence=[]), "", "--bump",
+                             "--head", HEAD)
+        self.assertEqual(plan["holds"],
+                         ["the upstream changes could not be fetched"])
+
+    def test_bump_needs_a_head(self):
+        with redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as e:
+            self.run_plan(bump_review(), "", "--bump")
+        self.assertEqual(e.exception.code, 2)
+
+
 SNAPSHOTS = pathlib.Path(__file__).resolve().parent / "snapshots"
 MODEL = ["Adds a bounded log capture.", "Ship now or wait?",
          "Handler ignores the level", "Filter is applied late.", "Tested.",
-         "Bounded capture"]
+         "Bounded capture", "Only bundle changes.", "default moves to block"]
 FRAME_HTML = ("<details>", "</details>", "<summary>Acceptance criteria</summary>",
-              "<summary>Claims</summary>", "<sub>")
+              "<summary>Claims</summary>", "<summary>Pins and evidence</summary>",
+              "<sub>")
 
 
 def inspector_posts():
@@ -731,6 +1091,11 @@ def inspector_posts():
             human_pr=True),
         "inspector-failed": hi.failed_comment(RUN_URL),
         "inspector-failed-human-pr": hi.failed_comment(RUN_URL, human_pr=True),
+        "inspector-bump-safe": bump_plan(bump_review())["body"],
+        "inspector-bump-needs-person": bump_plan(
+            bump_review("needs_person", [change()],
+                        question="Keep the audit policy or move to block?"),
+            manifest(other=1))["body"],
     }
     return {k: v.replace(f"v{hi.hp.VERSION}", "vVERSION")
             for k, v in posts.items()}

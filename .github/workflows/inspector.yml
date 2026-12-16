@@ -11,7 +11,11 @@ name: Inspector
 # Two modes, one per run. `issue-number` reviews the Builder's pull request
 # for that issue. `pr-number` reviews a pull request a person opened, which
 # has no issue: the repository opts in with `review.human_prs`, and the
-# review is always a comment.
+# review is always a comment. When that pull request is Dependabot's, the
+# gate picks the bump lens (decision 0024): the repository opts in with
+# `review.dependency_bumps`, a script fetches what changed upstream, and the
+# act job posts a plain comment with an App token that can't approve or
+# merge.
 #
 # The AI never holds a write token and never runs code. See docs/decisions.
 
@@ -28,8 +32,9 @@ on:
       pr-number:
         description: >-
           A pull request a person opened, to review on request. It needs
-          `review.human_prs = true` in `.github/hive/hive.toml`. Set this or
-          `issue-number`, not both.
+          `review.human_prs = true` in `.github/hive/hive.toml`, or, for a
+          Dependabot pull request, `review.dependency_bumps = true`. Set this
+          or `issue-number`, not both.
         type: number
         required: false
         default: 0
@@ -134,8 +139,9 @@ jobs:
       # Set when a review is already on the head commit but its label move
       # failed: the act job only moves the label, with no session (#82).
       relabel: ${{ steps.gate.outputs.relabel }}
-      # The run's mode, chosen once in the gate step: `pr` or `issue`, and
-      # the flag and number every later hive_inspector.py call passes.
+      # The run's mode, chosen once by the gate script: `issue`, `pr`, or
+      # `bump` (a Dependabot pull request), and the flag and number every
+      # later hive_inspector.py call passes.
       mode: ${{ steps.gate.outputs.mode }}
       subject-flag: ${{ steps.gate.outputs.subject-flag }}
       subject-number: ${{ steps.gate.outputs.subject-number }}
@@ -184,6 +190,8 @@ jobs:
           OVERRIDE: ${{ inputs.target-repository }}
           REVIEWER: ${{ steps.policy.outputs.reviewer-login }}
           HUMAN_PRS: ${{ steps.policy.outputs.human-prs }}
+          BUMPS: ${{ steps.policy.outputs.dependency-bumps }}
+          HIVE_REPO: ${{ job.workflow_repository }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
@@ -197,16 +205,18 @@ jobs:
             echo "::error::Neither issue-number nor pr-number is set. Set exactly one: issue-number for a Builder pull request, pr-number for a pull request a person opened."
             exit 1
           fi
-          # The one place the mode is chosen; later steps read these outputs.
+          # The subject is chosen here. The gate script writes the mode, since
+          # only it reads who opened the pull request; later steps read
+          # these outputs.
           if [ "$PR_NUMBER" != 0 ]; then
-            mode=pr subject_flag=--pr subject_number=$PR_NUMBER
-            flags=(--human-prs "$HUMAN_PRS" --summary "$GITHUB_STEP_SUMMARY")
+            subject_flag=--pr subject_number=$PR_NUMBER
+            flags=(--human-prs "$HUMAN_PRS" --dependency-bumps "$BUMPS"
+                   --hive-repo "$HIVE_REPO" --summary "$GITHUB_STEP_SUMMARY")
           else
-            mode=issue subject_flag=--issue subject_number=$ISSUE
+            subject_flag=--issue subject_number=$ISSUE
             flags=()
           fi
           {
-            echo "mode=$mode"
             echo "subject-flag=$subject_flag"
             echo "subject-number=$subject_number"
           } >> "$GITHUB_OUTPUT"
@@ -235,6 +245,9 @@ jobs:
     outputs:
       review: ${{ steps.claude.outputs.structured_output }}
       usage: ${{ steps.usage.outputs.json }}
+      # Bump lens: what the upstream fetch found, written by a script
+      # before the model starts. Empty when the fetch failed.
+      upstream: ${{ steps.upstream.outputs.manifest }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -279,7 +292,7 @@ jobs:
           # job when the head has moved. A Builder pull request is held still
           # by its issue's state, so that path stays as it was.
           flags=()
-          [ "$MODE" = pr ] && flags+=(--head "$HEAD")
+          [ "$MODE" != issue ] && flags+=(--head "$HEAD")
           gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
           python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --out .hive-context/context.json "${flags[@]}"
@@ -301,7 +314,7 @@ jobs:
       # default branch. The diff file still shows what the pull request
       # changed there.
       - name: Remove the head's guidance and take the overlay from the default branch
-        if: needs.gate.outputs.mode == 'pr'
+        if: needs.gate.outputs.mode != 'issue'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -351,9 +364,25 @@ jobs:
             -o -iname .mcp.json -o -iname .claude \) \
             -prune -exec rm -rf {} +
 
+      # Bump lens (0024): the release notes and the compare between the old
+      # and new pin of each action the diff moves, written as text files for
+      # the model to read. Read-only API calls; nothing upstream runs.
+      - name: Fetch upstream changes
+        id: upstream
+        if: needs.gate.outputs.mode == 'bump'
+        continue-on-error: true # the act job holds the bump for a person without it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HIVE_REPO: ${{ job.workflow_repository }}
+        run: |
+          python3 .hive/scripts/hive_bump.py fetch --diff .hive-context/pr.diff \
+            --hive-repo "$HIVE_REPO" --out .hive-context/upstream --output "$GITHUB_OUTPUT"
+
       - name: Load output schema
         id: schema
-        run: echo "json=$(jq -c . .hive/schemas/inspector.schema.json)" >> "$GITHUB_OUTPUT"
+        env:
+          SCHEMA: ${{ needs.gate.outputs.mode == 'bump' && 'inspector-bump' || 'inspector' }}
+        run: echo "json=$(jq -c . ".hive/schemas/$SCHEMA.schema.json")" >> "$GITHUB_OUTPUT"
 
       - name: Think
         id: claude
@@ -370,9 +399,10 @@ jobs:
           # refuses bot actors it isn't told about. Only that one App.
           allowed_bots: ${{ needs.gate.outputs.builder-login }}
           prompt: |
-            Run the Inspector for ${{ needs.gate.outputs.mode == 'pr' && format('pull request #{0}, which has no issue', needs.gate.outputs.pr) || format('issue #{0}, pull request #{1}', needs.gate.outputs.subject-number, needs.gate.outputs.pr) }}.
+            Run the Inspector for ${{ needs.gate.outputs.mode == 'bump' && format('pull request #{0}, a Dependabot dependency bump with no issue (the bump lens)', needs.gate.outputs.pr) || needs.gate.outputs.mode == 'pr' && format('pull request #{0}, which has no issue', needs.gate.outputs.pr) || format('issue #{0}, pull request #{1}', needs.gate.outputs.subject-number, needs.gate.outputs.pr) }}.
             Context file: .hive-context/context.json
             Diff file: .hive-context/pr.diff
+            ${{ needs.gate.outputs.mode == 'bump' && 'Upstream changes (read-only, may not exist): .hive-context/upstream/' || '' }}
             Dependency source (read-only, may not exist): .hive-context/deps/
             Overlay: .github/hive/inspector.md (may not exist)
             Return the structured output.
@@ -444,15 +474,20 @@ jobs:
           app-id: ${{ secrets.INSPECTOR_APP_ID }}
           private-key: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
-          permission-pull-requests: write
+          # A bump review (0024) can't approve or merge: pull requests stay
+          # read-only, and its comment and label go through the issues API.
+          permission-pull-requests: ${{ needs.gate.outputs.mode == 'bump' && 'read' || 'write' }}
           permission-issues: write
 
       - name: Validate the review and apply the path rule
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          MODE: ${{ needs.gate.outputs.mode }}
           SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
           SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
+          HEAD: ${{ needs.gate.outputs.head }}
           REVIEW: ${{ needs.think.outputs.review }}
+          UPSTREAM: ${{ needs.think.outputs.upstream }}
           HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
           RELABEL: ${{ needs.gate.outputs.relabel }}
           THINK_RESULT: ${{ needs.think.result }}
@@ -466,6 +501,7 @@ jobs:
             printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
             flags=(--review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE"
                    --think-result "$THINK_RESULT")
+            [ "$MODE" = bump ] && flags+=(--bump --head "$HEAD")
           fi
           python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             "${flags[@]}" --run-url "$RUN_URL" --out "$RUNNER_TEMP/plan.json"
@@ -485,7 +521,8 @@ jobs:
           # --pr is the pull request to post on. In pull-request mode the
           # subject is that same pull request, and --human-pr says so.
           flags=()
-          [ "$MODE" = pr ] && flags+=(--human-pr)
+          [ "$MODE" != issue ] && flags+=(--human-pr)
+          [ "$MODE" = bump ] && flags+=(--bump)
           python3 .hive/scripts/hive_inspector.py apply --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --pr "$PR" "${flags[@]}" --head "$HEAD" --plan "$RUNNER_TEMP/plan.json" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT"
@@ -506,17 +543,19 @@ jobs:
           python3 .hive/scripts/hive_builder.py record --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --role inspector --reason "the act job failed before it could report" \
             --think-result "$THINK_RESULT" || true
-          if [ "$MODE" = pr ]; then
-            # No issue, so no label: only a comment on the pull request. This
-            # job's own token can't write to a pull request, so the comment
-            # needs the App token. The job has already failed either way.
+          if [ "$MODE" != issue ]; then
+            # No issue, so no label: only a comment on the pull request,
+            # posted with the App token through the issues API, which a bump
+            # review's token also reaches. The job has already failed either
+            # way.
             if [ -z "$APP_TOKEN" ]; then
               echo "No App token was minted, so no comment is posted on the pull request."
               exit 0
             fi
             python3 .hive/scripts/hive_inspector.py post --kind failed --human-pr --run-url "$RUN_URL" \
-              --think-result "$THINK_RESULT" \
-              | GH_TOKEN="$APP_TOKEN" gh pr comment "$SUBJECT_NUMBER" --repo "$TARGET" --body-file - || true
+              --think-result "$THINK_RESULT" | jq -Rs '{body: .}' \
+              | GH_TOKEN="$APP_TOKEN" gh api --method POST "repos/$TARGET/issues/$SUBJECT_NUMBER/comments" --input - \
+              > /dev/null || true
             exit 0
           fi
           gh issue edit "$SUBJECT_NUMBER" --repo "$TARGET" --add-label needs-human
@@ -551,15 +590,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
           SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
+          MODE: ${{ needs.gate.outputs.mode }}
+          HEAD: ${{ needs.gate.outputs.head }}
           REVIEW: ${{ needs.think.outputs.review }}
+          UPSTREAM: ${{ needs.think.outputs.upstream }}
           HUMAN_MERGE: ${{ needs.gate.outputs.human-merge-paths }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
+          flags=()
+          [ "$MODE" = bump ] && flags+=(--bump --head "$HEAD")
           python3 .hive/scripts/hive_inspector.py plan --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
-            --review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE" \
+            --review "$RUNNER_TEMP/review.json" --human-merge "$HUMAN_MERGE" "${flags[@]}" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
           echo "usage: $THINK_USAGE"
           jq -r '.action, (.event // .reason), "rework: \(.rework // false)", "human-merge: \(.matches)", "", (.body // "")' "$RUNNER_TEMP/plan.json"

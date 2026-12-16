@@ -447,6 +447,48 @@ The gate refuses, and the run ends with nothing posted, when:
 The gate job's log gives the reason
 ([runbook](docs/operations/runbook.md#a-requested-review-posted-nothing)).
 
+### Review a dependency bump
+
+The same request on a Dependabot pull request gets a different review:
+the Inspector reads what changed upstream between the old and new pin of
+each action, and judges it against how your workflows use that action
+([0024](docs/decisions/0024-dependency-bump-review.md)). It is off until
+the repository opts in, separately from `human_prs`.
+
+1. Move every hive pin to a release that knows the key, and give the
+   Inspector's caller the `pr` input, as above.
+2. Opt in, in [the policy file](#the-policy-file):
+
+   ```toml
+   [review]
+   dependency_bumps = true
+   ```
+
+3. Ask for a review of the bump:
+
+   ```bash
+   gh workflow run hive-inspector.yml --repo OWNER/REPO -f pr=N
+   ```
+
+hive knows the pull request is a bump because GitHub reports Dependabot
+as its author. Before the model starts, a script fetches each bumped
+action's release notes and the compare between the two pinned commits.
+The model reads them, and the workflows that use the action, and lists
+each upstream change that touches permissions, defaults or tools, with
+the file it read it in. The comment's first line says the bump looks
+safe or needs a person.
+
+hive's own checks hold the bump for a person, whatever the model says,
+when the upstream changes couldn't be fetched, the diff changes a line
+that isn't an action pin, or the review cites nothing it read for a
+bumped action. Only GitHub Actions pins are read today, so any other
+bump is always held for a person.
+
+The comment is posted with an Inspector App token that has
+`pull-requests: read` and `issues: write`, so it can't approve, request
+changes or merge. You merge the bump. A bump of only hive's own pins is
+skipped: hive's changelog and reviews cover a hive release.
+
 ## 9. Optional: add the Judge
 
 The Judge rules on each pull request the Inspector reviewed: merge, rework,
@@ -532,6 +574,7 @@ setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
 [review]
 dependency_lockfile = "uv.lock"
 human_prs = false
+dependency_bumps = false
 
 [merge]
 ordinary = "human"
@@ -552,6 +595,7 @@ list defaults to empty too, which opens no host beyond hive's fixed ones:
 | `builder.setup_hosts` | list of strings | `[]` | Builder | Hosts the Builder's runner may reach over HTTPS while it sets up the toolchain, beyond hive's fixed ones ([0019](docs/decisions/0019-setup-hosts.md)) |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
 | `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
+| `review.dependency_bumps` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-dependency-bump), a Dependabot pull request against the repository's controls ([0024](docs/decisions/0024-dependency-bump-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |
 | `merge.human_merge_paths` | list of strings | `[]` | Inspector | Paths whose changes only a person merges ([0014](docs/decisions/0014-human-merge-paths.md)) |
 

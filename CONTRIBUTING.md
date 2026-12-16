@@ -10,6 +10,7 @@ scripts/
   hive_screen.py           The pre-screen
   hive_reconcile.py        The reconciler
   hive_deps.py             Dependency source for the reviewers to read
+  hive_bump.py             Upstream changes of a dependency bump, to read
   hive_memory.py           The reviewers' memory files, from the default branch
 builder/                   The Builder's container: Dockerfile, egress proxy,
                            federation token exchange and key helper

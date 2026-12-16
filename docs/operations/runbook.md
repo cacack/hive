@@ -275,6 +275,11 @@ refused. The run's summary page says why (`Inspector skipped pull request
 - **"has not opted in to reviews of human pull requests"**: set
   `review.human_prs = true` in the policy file, after moving every hive
   pin.
+- **"has not opted in to reviews of dependency bumps"**: the pull request
+  is Dependabot's. Set `review.dependency_bumps = true` in the policy
+  file, after moving every hive pin.
+- **"bumps only the hive itself"**: a bump of hive's own pins gets no
+  bump review; hive's changelog and reviews cover the release.
 - **"the pull request does not exist"**: check the number. An issue
   number goes in the `issue` input.
 - **"the pull request is not open"**: reopen it, then dispatch again.

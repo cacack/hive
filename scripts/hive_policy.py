@@ -41,7 +41,8 @@ SCHEMA = {
     "builder": {"protected_paths": (list, ()),  # beyond hb.PROTECTED_FLOOR
                 "setup_hosts": (list, ())},  # egress the setup step also gets
     "review": {"dependency_lockfile": (str, ""),
-               "human_prs": (bool, False)},  # review non-Builder pull requests
+               "human_prs": (bool, False),  # review non-Builder pull requests
+               "dependency_bumps": (bool, False)},  # review Dependabot bumps
     "merge": {"ordinary": (MERGE_MODES, "human"),
               "human_merge_paths": (list, ())},
 }
@@ -205,6 +206,7 @@ ROLES = {
         # claude-code-action refuses bot actors not in its allowed_bots.
         "builder-login": lambda p: bot_login(p["apps"]["builder"]),
         "human-prs": lambda p: flag(p["review"]["human_prs"]),
+        "dependency-bumps": lambda p: flag(p["review"]["dependency_bumps"]),
     },
     "judge": {
         "inspector-login": lambda p: bot_login(p["apps"]["inspector"]),
@@ -219,7 +221,7 @@ ROLES = {
 
 # Outputs that never had a caller input. `--input` refuses them, and without
 # a file each one is its schema default.
-POLICY_ONLY = frozenset({"human-prs", "setup-hosts"})
+POLICY_ONLY = frozenset({"human-prs", "dependency-bumps", "setup-hosts"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated
 # (cacack/hive#39). When the inputs are removed from the workflows, delete
