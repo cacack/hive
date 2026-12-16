@@ -32,6 +32,10 @@ Check these in order, most stuck first:
    - prefer high value and low effort (the `value:` and `effort:`
      labels).
 
+When a spike's decision record merges, file its follow-up issue yourself
+from the section the record gives for it. The Builder can't file issues,
+so a spike's criteria ask only for that section.
+
 The `beekeeper` skill gathers all of this in a Claude Code session and
 proposes what to mark `ready` next. hive's own repository loads it; any
 other installs it from hive's marketplace
