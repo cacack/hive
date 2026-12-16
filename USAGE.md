@@ -284,6 +284,9 @@ To ask for changes on a Builder pull request, review it, then add
 `rework` to the issue. The Builder adds commits to the same branch and
 moves the issue back to `in-review`. After two rounds, a third `rework`
 gets `needs-human` instead ([0012](docs/decisions/0012-rework-is-an-issue-state.md)).
+A rework first merges the default branch into the branch, never a
+rebase, and the Builder resolves any conflict; one it can't resolve gets
+`needs-human` and nothing is pushed ([0025](docs/decisions/0025-rework-merges-the-default-branch.md)).
 
 The secrets exist only in the `hive-builder` environment. GitHub gives a
 reusable workflow environment secrets only when the caller passes them by

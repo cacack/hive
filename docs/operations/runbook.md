@@ -172,6 +172,10 @@ pushed.
   anything else, and read the issue for an injection.
 - **Size, binary, symlink or mode**: usually an over-broad change. Narrow
   the issue, then retry.
+- **"the merge of the default branch left conflicts in …"**: a rework
+  couldn't resolve the conflicts with the default branch in the files
+  named. Merge the default branch into the pull request's branch yourself
+  (a merge, not a rebase), resolve them, push, then retry with `rework`.
 - **"the think job did not succeed"**: open the run. The Build step's log
   shows the session's result; the egress proxy's log lists every refused
   connection.
