@@ -41,12 +41,13 @@ an issue you name.
 To watch the flow without asking, run the board in a terminal pane:
 `mise run board`, or `uv run tools/board.py --repo OWNER/REPO` for
 another repository. It shows To Do (`ready`), In Progress
-(`in-progress`, `rework`), Verify (`in-review`, `inspected`) and Done
-(completed in the last day), refreshed every minute. Red cards are
+(`in-progress`, `rework`), Verify (`in-review`, `inspected`, or built by a
+merged pull request that said `Refs #N`, with evidence still to post) and
+Done (completed in the last day), refreshed every minute. Red cards are
 stopped (`agent-stop`, or a `hive-stop` label covering the role that
 moves them next) or blocked (an open issue GitHub lists under "blocked
 by", or one the body names as "Blocked by #N"); yellow ones wait on you (`needs-human`, or a
-`human-merge` pull request the Judge has reached). Enter shows a card's
+`human-merge` pull request the Judge has reached, or evidence due). Enter shows a card's
 latest comment and `o` opens it in a browser. `v` switches to the
 product owner's view of the work before `ready`: New (not yet triaged),
 Questions (the Planner asked and no person has replied) and Groomed
