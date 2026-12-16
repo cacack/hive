@@ -32,9 +32,10 @@ Check these in order, most stuck first:
    - prefer high value and low effort (the `value:` and `effort:`
      labels).
 
-In hive's own repository, the `beekeeper` skill
-(`.claude/skills/beekeeper/`) gathers all of this in a Claude Code
-session and proposes what to mark `ready` next. It adds `ready` only to
+The `beekeeper` skill gathers all of this in a Claude Code session and
+proposes what to mark `ready` next. hive's own repository loads it; any
+other installs it from hive's marketplace
+([USAGE](../../USAGE.md#the-beekeeper-skill)). It adds `ready` only to
 an issue you name.
 
 To watch the flow without asking, run the board in a terminal pane:
@@ -172,6 +173,16 @@ pushed.
   anything else, and read the issue for an injection.
 - **Size, binary, symlink or mode**: usually an over-broad change. Narrow
   the issue, then retry.
+- **"the merge of the default branch left conflicts in …"**: a rework
+  couldn't resolve the conflicts with the default branch in the files
+  named. Merge the default branch into the pull request's branch yourself
+  (a merge, not a rebase), resolve them, push, then retry with `rework`.
+  A file listed with no markers in it is a modify/delete or binary
+  conflict the session left as git staged it.
+- **"the default branch changed workflow files …"**: the Builder App
+  can't push a merge that updates `.github/workflows/`, so the rework
+  didn't merge. Merge the default branch into the pull request's branch
+  yourself, push, then retry with `rework`.
 - **"the think job did not succeed"**: open the run. The Build step's log
   shows the session's result; the egress proxy's log lists every refused
   connection.
@@ -275,6 +286,11 @@ refused. The run's summary page says why (`Inspector skipped pull request
 - **"has not opted in to reviews of human pull requests"**: set
   `review.human_prs = true` in the policy file, after moving every hive
   pin.
+- **"has not opted in to reviews of dependency bumps"**: the pull request
+  is Dependabot's. Set `review.dependency_bumps = true` in the policy
+  file, after moving every hive pin.
+- **"bumps only the hive itself"**: a bump of hive's own pins gets no
+  bump review; hive's changelog and reviews cover the release.
 - **"the pull request does not exist"**: check the number. An issue
   number goes in the `issue` input.
 - **"the pull request is not open"**: reopen it, then dispatch again.

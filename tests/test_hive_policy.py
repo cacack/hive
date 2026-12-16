@@ -27,10 +27,13 @@ judge = "hive-judge"
 [builder]
 protected_paths = ["infra/", "Makefile"]
 setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
+max_in_flight = 2
+pr_title = "plain"
 
 [review]
 dependency_lockfile = "uv.lock"
 human_prs = true
+dependency_bumps = true
 
 [merge]
 ordinary = "auto"
@@ -96,16 +99,20 @@ class Parse(unittest.TestCase):
                      "judge": "hive-judge"},
             "builder": {"protected_paths": ("infra/", "Makefile"),
                         "setup_hosts": ("dl.google.com", "proxy.golang.org",
-                                        "sum.golang.org")},
-            "review": {"dependency_lockfile": "uv.lock", "human_prs": True},
+                                        "sum.golang.org"),
+                        "max_in_flight": 2, "pr_title": "plain"},
+            "review": {"dependency_lockfile": "uv.lock", "human_prs": True,
+                       "dependency_bumps": True},
             "merge": {"ordinary": "auto", "human_merge_paths": (
                 "pyproject.toml", "src/pkg/commands*.py")}})
 
     def test_an_empty_file_is_all_defaults(self):
         self.assertEqual(hpol.parse(""), {
             "apps": {"builder": "", "inspector": "", "judge": ""},
-            "builder": {"protected_paths": (), "setup_hosts": ()},
-            "review": {"dependency_lockfile": "", "human_prs": False},
+            "builder": {"protected_paths": (), "setup_hosts": (),
+                        "max_in_flight": 0, "pr_title": "any"},
+            "review": {"dependency_lockfile": "", "human_prs": False,
+                       "dependency_bumps": False},
             "merge": {"ordinary": "human", "human_merge_paths": ()}})
 
     def test_a_partial_table_keeps_the_other_defaults(self):
@@ -158,6 +165,23 @@ class Parse(unittest.TestCase):
             with self.subTest(value=value):
                 self.assert_invalid(f"[review]\nhuman_prs = {value}\n",
                                     "review.human_prs is not true or false")
+
+    def test_reads_a_build_limit(self):
+        for value in (1, 2, 10):
+            with self.subTest(value=value):
+                policy = hpol.parse(f"[builder]\nmax_in_flight = {value}\n")
+                self.assertEqual(policy["builder"]["max_in_flight"], value)
+
+    def test_a_build_limit_defaults_to_no_limit(self):
+        self.assertEqual(hpol.parse("[builder]\n")["builder"]["max_in_flight"],
+                         0)
+
+    def test_rejects_a_build_limit_that_is_not_a_whole_number_of_1_or_more(self):
+        for value in ("0", "-1", '"2"', "true", "1.5", "[2]"):
+            with self.subTest(value=value):
+                self.assert_invalid(
+                    f"[builder]\nmax_in_flight = {value}\n",
+                    "builder.max_in_flight is not a whole number of 1 or more")
 
     def test_rejects_a_list_with_a_non_string_item(self):
         self.assert_invalid('[merge]\nhuman_merge_paths = ["a", 1]\n',
@@ -251,6 +275,18 @@ class Parse(unittest.TestCase):
                             "an item of builder.setup_hosts is empty")
         self.assert_invalid('[builder]\nsetup_hosts = [1]\n',
                             "an item of builder.setup_hosts is not a string")
+
+    def test_reads_the_pr_title_rule(self):
+        for value in ("any", "plain"):
+            with self.subTest(value=value):
+                policy = hpol.parse(f'[builder]\npr_title = "{value}"\n')
+                self.assertEqual(policy["builder"]["pr_title"], value)
+
+    def test_rejects_an_unknown_pr_title_rule(self):
+        for value in ('"conventional"', '"Plain"', '""', "true"):
+            with self.subTest(value=value):
+                with self.assertRaises(hpol.PolicyError):
+                    hpol.parse(f"[builder]\npr_title = {value}\n")
 
     def test_rejects_setup_hosts_that_are_not_a_list(self):
         for value in ('"dl.google.com"', "true", "443"):
@@ -368,6 +404,14 @@ class ResolveWithoutAFile(unittest.TestCase):
             settings, _ = hpol.resolve("builder", None, inputs)
             self.assertEqual(settings["setup-hosts"], "")
 
+    def test_pr_title_is_any_without_a_file(self):
+        settings, _ = hpol.resolve("builder", None, LEGACY["builder"])
+        self.assertEqual(settings["pr-title"], "any")
+
+    def test_pr_title_has_no_input(self):
+        with self.assertRaises(ValueError):
+            hpol.resolve("builder", None, {"pr-title": "plain"})
+
     def test_setup_hosts_have_no_input(self):
         for policy in (None, hpol.parse(FULL)):
             with self.subTest(policy=policy):
@@ -381,7 +425,8 @@ class ResolveWithoutAFile(unittest.TestCase):
             "dependency-lockfile": ""}, []))
         self.assertEqual(hpol.resolve("builder", None, {}), (
             {"protected-paths": "", "trusted-reviewer-apps": "",
-             "setup-hosts": ""}, []))
+             "setup-hosts": "", "max-in-flight": "0", "pr-title": "any"},
+            []))
 
     def test_every_role_resolves_the_legacy_input_names(self):
         self.assertEqual(
@@ -399,7 +444,8 @@ class ResolveWithAFile(unittest.TestCase):
             "protected-paths": "infra/,Makefile",
             "trusted-reviewer-apps": "hive-inspector,hive-judge",
             "setup-hosts": "dl.google.com:443 proxy.golang.org:443 "
-                           "sum.golang.org:443"}, []))
+                           "sum.golang.org:443", "max-in-flight": "2",
+            "pr-title": "plain"}, []))
 
     def test_setup_hosts_are_empty_unless_the_file_lists_them(self):
         for text, value in (
@@ -418,7 +464,29 @@ class ResolveWithAFile(unittest.TestCase):
             "human-merge-paths": "pyproject.toml,src/pkg/commands*.py",
             "dependency-lockfile": "uv.lock",
             "reviewer-login": "hive-inspector[bot]",
-            "builder-login": "hive-builder[bot]", "human-prs": "true"}, []))
+            "builder-login": "hive-builder[bot]", "human-prs": "true",
+            "dependency-bumps": "true"}, []))
+
+    def test_dependency_bumps_are_off_unless_the_file_sets_them(self):
+        for text, value in (("", "false"),
+                            ("[review]\ndependency_bumps = false\n", "false"),
+                            ("[review]\ndependency_bumps = true\n", "true")):
+            with self.subTest(text=text):
+                settings, warnings = hpol.resolve(
+                    "inspector", hpol.parse(text), {})
+                self.assertEqual(settings["dependency-bumps"], value)
+                self.assertEqual(warnings, [])
+
+    def test_dependency_bumps_have_no_input(self):
+        for policy in (None, hpol.parse(FULL)):
+            with self.subTest(policy=policy), self.assertRaises(ValueError):
+                hpol.resolve("inspector", policy, {"dependency-bumps": "true"})
+
+    def test_dependency_bumps_must_be_a_boolean(self):
+        with self.assertRaises(hpol.PolicyError) as caught:
+            hpol.parse('[review]\ndependency_bumps = "true"\n')
+        self.assertIn("review.dependency_bumps is not true or false",
+                      str(caught.exception))
 
     def test_human_prs_is_off_unless_the_file_sets_it(self):
         for text, value in (("", "false"),
@@ -438,19 +506,28 @@ class ResolveWithAFile(unittest.TestCase):
 
     def test_reconciler(self):
         self.assertEqual(hpol.resolve("reconciler", hpol.parse(FULL), {}), (
-            {"trusted-apps": "hive-builder,hive-inspector,hive-judge"}, []))
+            {"trusted-apps": "hive-builder,hive-inspector,hive-judge",
+             "max-in-flight": "2"}, []))
+
+    def test_the_build_limit_has_no_input(self):
+        for role in ("builder", "reconciler"):
+            for policy in (None, hpol.parse(FULL)):
+                with self.subTest(role=role, policy=policy):
+                    with self.assertRaises(ValueError):
+                        hpol.resolve(role, policy, {"max-in-flight": "1"})
 
     def test_defaults_are_no_looser_than_today(self):
         policy = hpol.parse("")
         expected = {
             "builder": {"protected-paths": "", "trusted-reviewer-apps": "",
-                        "setup-hosts": ""},
+                        "setup-hosts": "", "max-in-flight": "0",
+                        "pr-title": "any"},
             "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
                           "reviewer-login": "", "builder-login": "",
-                          "human-prs": "false"},
+                          "human-prs": "false", "dependency-bumps": "false"},
             "judge": {"inspector-login": "", "judge-login": "",
                       "auto-merge": "false", "dependency-lockfile": ""},
-            "reconciler": {"trusted-apps": ""},
+            "reconciler": {"trusted-apps": "", "max-in-flight": "0"},
         }
         for role, settings in expected.items():
             with self.subTest(role=role):

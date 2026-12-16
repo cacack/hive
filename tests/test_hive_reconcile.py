@@ -196,7 +196,7 @@ class RecordTest(unittest.TestCase):
     def test_sweep_record_keeps_every_decision(self):
         args = hr.argparse.Namespace(since="2026-12-07", max_dispatch=5,
                                      grace_minutes=30, stuck_hours=6,
-                                     dry_run=True)
+                                     max_in_flight=0, dry_run=True)
         rows = [(3, hr.Decision(hr.SKIP, "has triaged; nothing due")),
                 (4, hr.Decision(hr.QUEUE, "no state label"))]
         record = hr.sweep_record(rows, [(5, "could not read the issue (1)")],

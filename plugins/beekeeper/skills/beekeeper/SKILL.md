@@ -6,13 +6,13 @@ description: The maintainer's status check on the hive running in this repositor
 # Beekeeper
 
 A maintainer's clipboard for the loop in
-[the runbook](../../../docs/operations/runbook.md#keep-work-moving). It
-reads, reports and proposes. It is the hand-run stand-in for the planned
+[the runbook](https://github.com/cacack/hive/blob/main/docs/operations/runbook.md#keep-work-moving).
+It reads, reports and proposes. It is the hand-run stand-in for the planned
 Product owner role (cacack/hive#135).
 
 This skill acts on the repository and waits for a person, so it stays with
 the maintainer and is never given to a role
-([0020](../../../docs/decisions/0020-shared-skills.md)).
+([0020](https://github.com/cacack/hive/blob/main/docs/decisions/0020-shared-skills.md)).
 
 ## Rules
 
@@ -23,8 +23,9 @@ the maintainer and is never given to a role
   carrying the maintainer's answer to a question, shown to them word for
   word before posting. Never merge, close, remove a label or add any
   other.
-- `ready` set here counts as the maintainer's own (flows.md, "Whose word
-  counts"), so never set it on an issue that wasn't named.
+- `ready` set here counts as the maintainer's own
+  ([flows.md](https://github.com/cacack/hive/blob/main/docs/architecture/flows.md),
+  "Whose word counts"), so never set it on an issue that wasn't named.
 
 ## Gather
 
@@ -33,7 +34,7 @@ Run these together:
 ```bash
 gh issue list --state open --limit 100 --json number,title,labels,updatedAt
 gh pr list --state open --json number,title,labels,author,headRefName,isDraft
-gh release list --limit 1 --json tagName,publishedAt
+gh release list -R cacack/hive --limit 1 --json tagName,publishedAt
 grep -h "uses: cacack/hive/" .github/workflows/hive-*.yml
 gh label list --search hive-stop --json name
 ```
@@ -64,7 +65,7 @@ Report in this order, skipping empty sections:
    hive App with no ruling yet. Each with its issue.
 3. **Shipping:** an open release pull request (label
    `autorelease: pending`), and whether the pins' version comment is
-   behind the latest release.
+   behind cacack/hive's latest release.
 4. **In flight:** issues with `ready`, `in-progress`, `in-review`,
    `rework` or `inspected`, and their count against a limit of two.
 5. **Next:** up to three `triaged` issues to mark `ready`, ranked:

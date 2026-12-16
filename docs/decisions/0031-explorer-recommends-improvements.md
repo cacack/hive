@@ -1,6 +1,6 @@
-# 0024: The Explorer recommends improvements to its own repository
+# 0031: The Explorer recommends improvements to its own repository
 
-Status: proposed, 2026-12-16. Answers cacack/hive#134.
+Status: accepted, 2026-12-16. Answers cacack/hive#134.
 
 ## Context
 
@@ -102,8 +102,8 @@ An issue's text is model output, so it is untrusted data under
 
 ## First slice to build
 
-The follow-up issue is: build the Explorer with test improvements only. It
-adds the charter, a scheduled workflow with a gate, think and act job, the
+The follow-up issue, cacack/hive#181, builds the Explorer with test
+improvements only. It adds the charter, a scheduled workflow with a gate, think and act job, the
 issue template, the cap of 3 new issues per run and the duplicate check, and the
 `source:explorer` label. It also includes:
 

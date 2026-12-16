@@ -6,23 +6,30 @@
 Two modes, chosen per run. Issue mode (`--issue N`) reviews the Builder's
 pull request for an issue in `in-review`. Pull-request mode (`--pr N`)
 reviews, on request, a pull request with no hive issue behind it: one a
-person or a local AI session opened.
+person or a local AI session opened. A Dependabot pull request takes the
+bump lens instead (decision 0029): the Inspector reads what changed
+upstream and judges it against the repository's controls, and the post is
+a plain comment, written with a token that can't approve or merge.
 
   gate     Decide whether to review. Issue mode: an open issue in
            `in-review`, no stop or human label, an open Builder pull request
            whose head commit the Inspector hasn't reviewed yet. Pull-request
            mode: the repository opted in, and the pull request is open, from
            this repository, not the Builder's, without the stop label, and
-           not yet reviewed at its head commit.
+           not yet reviewed at its head commit. A Dependabot pull request
+           needs its own opt-in, and one that bumps only the hive itself
+           is skipped. The gate writes the run's mode: issue, pr or bump.
   context  Write the issue (none in pull-request mode) and the pull request
            into the file the Inspector reads. Fails when the pull request's
            head is no longer the commit the gate fixed.
   plan     Validate the review, apply the human-merge path rule
-           (decision 0014), and render the pull request review.
+           (decision 0014), and render the pull request review. A bump
+           review also meets hive's holds, which can only turn "safe" into
+           "needs a person".
   apply    Post the review and label the pull request. Issue mode also asks
            for a rework when the review has blocking or major findings.
            Pull-request mode always posts a comment review and never edits
-           an issue.
+           an issue. A bump review is an issue comment, never a review.
 
 Each run prints one record line. Everything the think job produced is
 untrusted. Stdlib only.
@@ -31,19 +38,32 @@ untrusted. Stdlib only.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
 import hive_builder as hb
+import hive_bump as hbump
 import hive_planner as hp
 
 MARKER = f"<!-- hive:inspector v{hp.VERSION} -->"
 HUMAN_MERGE_LABEL = "human-merge"
-INSPECTED_LABEL = "inspected"  # reviewed; the Judge rules next (0015)
+INSPECTED_LABEL = hb.INSPECTED_LABEL
 SEVERITIES = ("blocking", "major", "minor")
 MAX_LEN = {"summary": 600, "criterion": 300, "note": 300, "path": 200,
-           "title": 120, "detail": 400, "question": 400}
-MAX_ITEMS = {"criteria": 10, "findings": 15}
+           "title": 120, "detail": 400, "question": 400, "dependency": 100,
+           "change": 400, "evidence": 200}
+MAX_ITEMS = {"criteria": 10, "findings": 15, "changes": 15, "evidence": 20}
+# The bump lens (0029). GitHub sets a pull request's author; text can't.
+DEPENDABOT = "app/dependabot"
+BUMP_AREAS = ("permissions", "defaults", "tools")
+BUMP_VERDICTS = ("safe", "needs_person")
+# A bump review is a plain comment, so its head commit rides in it.
+BUMP_HEAD = "<!-- hive:inspector-bump head={head} -->"
+BUMP_HEAD_LINE = re.compile(
+    r"^<!-- hive:inspector-bump head=([0-9a-f]{40}) -->$", re.M)
+SHA = re.compile(r"[0-9a-f]{40}")
+FAILED_TEXT = re.compile(r"[A-Za-z0-9 :._+()-]{1,120}")
 
 
 def fetch_builder_pr(repo, number):
@@ -59,7 +79,7 @@ def fetch_pr(repo, number):
     failure (auth, network) raises: it is not a reason to skip quietly."""
     try:
         return hb.gh_json("pr", "view", str(number), "--repo", repo, "--json",
-                          "number,state,headRefOid,headRefName,"
+                          "number,state,headRefOid,headRefName,author,"
                           "isCrossRepository,labels,title,body,files")
     except subprocess.CalledProcessError as e:
         if "Could not resolve to a PullRequest" in (e.stderr or ""):
@@ -77,6 +97,28 @@ def fetch_reviewed_commits(repo, pr, reviewer_login):
         reviews[0], list) else reviews
     return {r.get("commit_id"): r.get("state") for r in flat
             if r.get("user", {}).get("login") == reviewer_login}
+
+
+def fetch_pr_diff(repo, number):
+    return subprocess.run(["gh", "pr", "diff", str(number), "--repo", repo],
+                          check=True, capture_output=True, text=True).stdout
+
+
+def fetch_bump_heads(repo, pr, reviewer_login):
+    """The head commits the Inspector posted a bump review for, read from
+    the hidden line in its own comments."""
+    pages = hb.gh_json("api", "--paginate", "--slurp",
+                       f"repos/{repo}/issues/{pr}/comments?per_page=100")
+    flat = [c for page in pages for c in page] if pages and isinstance(
+        pages[0], list) else pages
+    return {m[1] for c in flat
+            if c.get("user", {}).get("login") == reviewer_login
+            for m in BUMP_HEAD_LINE.finditer(c.get("body") or "")}
+
+
+def is_dependabot(pr):
+    author = (pr or {}).get("author") or {}
+    return author.get("login") == DEPENDABOT and author.get("is_bot") is True
 
 
 ALREADY_REVIEWED = "the Inspector already reviewed this commit"
@@ -137,6 +179,27 @@ def gate_pr(pr, enabled, reviewed_commits):
     if hp.STOP_LABEL in hp.label_names(pr):
         return f"pull request has {hp.STOP_LABEL}"
     if pr["headRefOid"] in reviewed_commits:
+        return ALREADY_REVIEWED
+    return None
+
+
+def gate_bump(pr, enabled, reviewed_heads, pins, hive_repo):
+    """Return why the Inspector should not review a Dependabot pull request,
+    or None. `pins` are the action pins its diff moves. Pure; no I/O."""
+    if not enabled:
+        return ("this repository has not opted in to reviews of dependency "
+                "bumps (set review.dependency_bumps to true in its policy "
+                "file)")
+    if pr.get("state") != "OPEN":
+        return "the pull request is not open"
+    if pr.get("isCrossRepository"):
+        return "the pull request comes from a fork"
+    if hp.STOP_LABEL in hp.label_names(pr):
+        return f"pull request has {hp.STOP_LABEL}"
+    if pins and all(hbump.is_self(p, hive_repo) for p in pins):
+        return ("the pull request bumps only the hive itself, which hive's "
+                "changelog and reviews cover")
+    if pr["headRefOid"] in reviewed_heads:
         return ALREADY_REVIEWED
     return None
 
@@ -228,6 +291,198 @@ def check_review(review):
                                      MAX_LEN["summary"]),
             "criteria": criteria, "findings": findings,
             "question": question}
+
+
+def load_manifest(raw):
+    """The upstream manifest hive_bump.py wrote in the think job, or None
+    when it is missing or malformed. It arrives through a job output, so
+    every value that can reach the post is checked again here."""
+    try:
+        manifest = json.loads(raw or "")
+        other, pins = manifest["other_lines"], manifest["pins"]
+        if not isinstance(other, int) or isinstance(other, bool) or other < 0:
+            return None
+        clean = []
+        for p in pins:
+            if not (isinstance(p["action"], str)
+                    and re.fullmatch(hbump.REPO, p["action"])
+                    and hbump.safe_repo(p["action"])
+                    and all(isinstance(p[k], str) and SHA.fullmatch(p[k])
+                            for k in ("from", "to"))
+                    and all(p[k] == "" or (isinstance(p[k], str)
+                                           and hbump.TAG.fullmatch(p[k]))
+                            for k in ("from_tag", "to_tag"))
+                    and isinstance(p["self"], bool)
+                    and all(isinstance(f, str) for f in p["files"])
+                    and all(isinstance(f, str) and FAILED_TEXT.fullmatch(f)
+                            for f in p["failed"])):
+                return None
+            clean.append({k: p[k] for k in ("action", "from", "to",
+                                            "from_tag", "to_tag", "self",
+                                            "files", "failed")})
+    except (ValueError, KeyError, TypeError):
+        return None
+    return {"other_lines": other, "pins": clean}
+
+
+def change_line(c):
+    return (f"- **{c['area']}** `{c['dependency']}`: {c['change']} "
+            f"(read `{c['evidence']}`)")
+
+
+def check_bump(review, manifest):
+    """Return a clean bump review, or raise hp.Rejected. With a manifest,
+    every file cited must be one hive fetched, and every dependency named
+    one the pull request bumps."""
+    if not isinstance(review, dict) or set(review) != {
+            "verdict", "summary", "changes", "evidence", "question"}:
+        raise hp.Rejected("the review has missing or unexpected fields")
+    if review["verdict"] not in BUMP_VERDICTS:
+        raise hp.Rejected("the verdict is not safe or needs_person")
+    files = actions = None
+    if manifest is not None:
+        files = {f for p in manifest["pins"] for f in p["files"]}
+        actions = {p["action"] for p in manifest["pins"]}
+
+    def items(key):
+        value = review[key]
+        if not isinstance(value, list):
+            raise hp.Rejected(f"{key} is not a list")
+        if len(value) > MAX_ITEMS[key]:
+            raise hp.Rejected(f"{key} has too many items")
+        return value
+
+    def evidence(value):
+        path = hp.check_text("evidence", value, MAX_LEN["evidence"])
+        path = path.removeprefix("./")
+        if ".." in path.split("/") or path.startswith("/") or "`" in path:
+            raise hp.Rejected("an evidence path is not a relative path")
+        if files is not None and path not in files:
+            raise hp.Rejected("the review cites a file hive did not fetch")
+        return path
+
+    # The manifest is hive's own index, not upstream text: drop a citation
+    # of it rather than reject the review.
+    read = list(dict.fromkeys(
+        evidence(e) for e in items("evidence")
+        if not (isinstance(e, str) and e.rsplit("/", 1)[-1] == hbump.MANIFEST)))
+    changes = []
+    for c in items("changes"):
+        if not isinstance(c, dict) or set(c) != {"dependency", "area",
+                                                 "change", "evidence"}:
+            raise hp.Rejected("a change is malformed")
+        if c["area"] not in BUMP_AREAS:
+            raise hp.Rejected("a change area is not recognized")
+        dependency = hp.check_text("dependency", c["dependency"],
+                                   MAX_LEN["dependency"])
+        if "`" in dependency or (actions is not None
+                                 and dependency not in actions):
+            raise hp.Rejected("a change names a dependency the pull request "
+                              "does not bump")
+        changes.append({
+            "dependency": dependency, "area": c["area"],
+            "change": hp.check_text("change", c["change"], MAX_LEN["change"],
+                                    code_spans=True),
+            "evidence": evidence(c["evidence"])})
+        hb.check_line(change_line(changes[-1]))
+    return {"verdict": review["verdict"],
+            "summary": hp.check_text("summary", review["summary"],
+                                     MAX_LEN["summary"]),
+            "changes": changes, "evidence": read,
+            "question": hp.check_text("question", review["question"],
+                                      MAX_LEN["question"])}
+
+
+def bump_holds(clean, manifest):
+    """Why hive's checks send a bump to a person whatever the review says.
+    The rules are code, so nothing the model read can change them, and they
+    can only turn "safe" into "needs a person"."""
+    if manifest is None:
+        return ["the upstream changes could not be fetched"]
+    holds = []
+    if not manifest["pins"]:
+        holds.append("hive found no action pin in the diff")
+    if manifest["other_lines"]:
+        holds.append(f"the diff changes {manifest['other_lines']} line(s) "
+                     f"that are not an action pin")
+    cited = set(clean["evidence"]) | {c["evidence"] for c in clean["changes"]}
+    for p in manifest["pins"]:
+        if p["self"]:
+            continue
+        if not any(f.endswith("/" + hbump.COMPARE) for f in p["files"]):
+            holds.append(f"the compare for `{p['action']}` could not be "
+                         f"fetched")
+        elif not cited & set(p["files"]):
+            holds.append(f"the review cites nothing it read for "
+                         f"`{p['action']}`")
+    return holds
+
+
+def pin_line(p):
+    line = (f"- `{p['action']}` `{p['from_tag'] or p['from'][:7]}` to "
+            f"`{p['to_tag'] or p['to'][:7]}`")
+    if p["self"]:
+        return line + ": the hive itself, covered by its own changelog"
+    if p["failed"]:
+        return line + ": not fetched: " + "; ".join(p["failed"])
+    return line
+
+
+def render_bump(clean, holds, manifest, head, matches, run_url):
+    """A bump review in the post shape of 0021. Returns (body, verdict); the
+    verdict is "needs_person" when the review or any hold says so."""
+    verdict = ("needs_person" if holds or clean["verdict"] == "needs_person"
+               else "safe")
+    words = {"safe": "looks safe", "needs_person": "needs a person"}[verdict]
+    lines = [MARKER, BUMP_HEAD.format(head=head),
+             f"**Inspector: dependency bump {words}.**"]
+    if verdict == "needs_person":
+        lines += ["", "**Action needed (maintainer).** Read the upstream "
+                  "changes below before you merge this bump. This is advice; "
+                  "it neither approves nor blocks."]
+    if clean["question"]:
+        lines += ["", f"**Action needed (maintainer).** {clean['question']}"]
+    lines += ["", f"**Summary.** {clean['summary']}"]
+    points = [change_line(c) for c in clean["changes"]] or [
+        "- The Inspector found no upstream change that touches permissions, "
+        "defaults or tools."]
+    points += [f"- Held for a person by hive's checks: {h}." for h in holds]
+    if matches:
+        listed = ", ".join(f"`{p}`" for p in matches)
+        points.append(f"- Only a person merges this: it touches {listed} "
+                      f"(`{HUMAN_MERGE_LABEL}`).")
+    lines += ["", "**Key points**"] + points
+    details = [pin_line(p) for p in (manifest or {"pins": []})["pins"]]
+    if clean["evidence"]:
+        details.append("- Read: " + ", ".join(f"`{e}`"
+                                              for e in clean["evidence"]))
+    if details:
+        lines += ["", "<details>", "<summary>Pins and evidence</summary>", ""]
+        lines += details + ["", "</details>"]
+    lines += ["", f"<sub>[Workflow run]({run_url})</sub>"]
+    return "\n".join(lines) + "\n", verdict
+
+
+def make_bump_plan(review, manifest, pr_files, human_merge, head, run_url,
+                   think_result="success", error=None):
+    """The act job's decision on a bump review. Pure; no I/O. The post is
+    always a comment. `verdict` is safe or needs_person after the holds."""
+    matches = human_merge_matches(pr_files, human_merge)
+    if think_result != "success":
+        return {**hp.think_failure(think_result, error), "matches": matches}
+    if not SHA.fullmatch(head or ""):
+        return {"action": "reject", "matches": matches,
+                "reason": "the head commit is not a commit hash"}
+    try:
+        clean = check_bump(review, manifest)
+    except hp.Rejected as err:
+        return {"action": "reject", "matches": matches, "reason": str(err)}
+    holds = bump_holds(clean, manifest)
+    body, verdict = render_bump(clean, holds, manifest, head, matches,
+                                run_url)
+    return {"action": "review", "event": "COMMENT", "verdict": verdict,
+            "rework": False, "matches": matches, "holds": holds,
+            "body": body}
 
 
 def review_event(clean):
@@ -342,13 +597,43 @@ def failed_comment(run_url, human_pr=False, session_error=None):
             f"{action}\n\n<sub>[Workflow run]({run_url})</sub>\n")
 
 
-def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False):
+def post_json(path, payload):
+    subprocess.run(["gh", "api", "--method", "POST", path, "--input", "-"],
+                   check=True, text=True, input=json.dumps(payload),
+                   capture_output=True)
+
+
+def apply_bump(plan, repo, pr, run_url):
+    """A bump review touches only the pull request, through the issues API:
+    a label and a comment. Its token can't write a review (0029)."""
+    if plan.get("matches"):
+        post_json(f"repos/{repo}/issues/{pr}/labels",
+                  {"labels": [HUMAN_MERGE_LABEL]})
+    if plan["action"] == "reject":
+        post_json(f"repos/{repo}/issues/{pr}/comments",
+                  {"body": rejection_comment(
+                      plan["reason"], run_url, human_pr=True,
+                      session_error=plan.get("session_error"))})
+        print("reject: done")
+        return
+    post_json(f"repos/{repo}/issues/{pr}/comments", {"body": plan["body"]})
+    print(f"review: {plan['verdict']}")
+
+
+def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False,
+               bump=False):
     """Post the review and labels with GH_TOKEN (the Inspector App's).
     `number` is the issue. Pull-request mode (`human_pr`) has none: it
-    touches only the pull request and always posts a comment review."""
+    touches only the pull request and always posts a comment review. A
+    bump review (`bump`, with `human_pr`) is a plain comment."""
     if plan["action"] == "skip":
         # The stop switch: write nothing, not even a label (0023).
         print(f"skip: {plan['reason']}")
+        return
+    if bump:
+        if not human_pr:
+            raise ValueError("a bump review has no issue")
+        apply_bump(plan, repo, pr, run_url)
         return
     if plan["action"] == "relabel":
         # The review is already on the head commit; only its label move
@@ -439,6 +724,13 @@ def main(argv=None):
     add_subject(g)
     g.add_argument("--human-prs", choices=("true", "false"), default="false",
                    help="with --pr: the repository's review.human_prs policy")
+    g.add_argument("--dependency-bumps", choices=("true", "false"),
+                   default="false",
+                   help="with --pr: the repository's review.dependency_bumps "
+                        "policy, for a Dependabot pull request")
+    g.add_argument("--hive-repo", default="",
+                   help="the hive's own repository: a bump of only it is "
+                        "skipped")
     g.add_argument("--reviewer", default="",
                    help="the Inspector App's login, to skip reviewed commits")
     g.add_argument("--dry-run", action="store_true")
@@ -466,6 +758,13 @@ def main(argv=None):
     p.add_argument("--usage-env", default="THINK_USAGE",
                    help="environment variable holding the think job's usage, "
                    "which may name a session error")
+    p.add_argument("--bump", action="store_true",
+                   help="with --pr: the gate chose the bump lens")
+    p.add_argument("--head", default=None,
+                   help="with --bump: the head commit the gate fixed")
+    p.add_argument("--upstream-env", default="UPSTREAM",
+                   help="with --bump: environment variable holding the "
+                        "think job's upstream manifest")
     p.add_argument("--out", required=True)
     o = sub.add_parser("post", help="print a post the workflow writes itself")
     o.add_argument("--kind", required=True, choices=("failed",))
@@ -483,6 +782,8 @@ def main(argv=None):
                    help="issue mode: the issue the Builder worked on")
     a.add_argument("--human-pr", action="store_true",
                    help="pull-request mode: --pr has no issue")
+    a.add_argument("--bump", action="store_true",
+                   help="with --human-pr: post the bump review as a comment")
     a.add_argument("--pr", type=int, required=True)
     a.add_argument("--head", required=True)
     a.add_argument("--plan", required=True)
@@ -510,6 +811,10 @@ def main(argv=None):
     if args.command == "plan" and args.relabel and human_pr:
         p.error("--relabel needs --issue: a pull request with no issue has "
                 "no label to move")
+    if args.command == "plan" and args.bump and not (human_pr and args.head):
+        p.error("--bump needs --pr and --head")
+    if args.command == "apply" and args.bump and not human_pr:
+        a.error("--bump needs --human-pr")
 
     # The stop switch first, in the gate and again before the act job writes.
     halt = (hp.fetch_halt(args.repo, "inspector")
@@ -517,10 +822,20 @@ def main(argv=None):
 
     if args.command == "gate":
         relabel = None
+        mode = "pr" if human_pr else "issue"
         if halt:
             why, pr = halt, None
+        elif human_pr and is_dependabot(pr := fetch_pr(args.repo, args.pr)):
+            # GitHub sets the author, so this is the one place the bump
+            # lens is chosen (0029).
+            mode = "bump"
+            enabled = args.dependency_bumps == "true"
+            reviewed = (fetch_bump_heads(args.repo, args.pr, args.reviewer)
+                        if args.reviewer and not args.dry_run else set())
+            pins = (hbump.parse_pins(fetch_pr_diff(args.repo, args.pr))[0]
+                    if enabled else [])
+            why = gate_bump(pr, enabled, reviewed, pins, args.hive_repo)
         elif human_pr:
-            pr = fetch_pr(args.repo, args.pr)
             reviewed = (fetch_reviewed_commits(args.repo, args.pr,
                                                args.reviewer)
                         if pr and args.reviewer and not args.dry_run
@@ -543,7 +858,8 @@ def main(argv=None):
             with open(args.output, "a") as f:
                 f.write(f"pr={pr['number'] if pr else ''}\n"
                         f"head={pr['headRefOid'] if pr else ''}\n"
-                        f"relabel={relabel or ''}\n")
+                        f"relabel={relabel or ''}\n"
+                        f"mode={mode}\n")
         if why:
             print(f"skip: {why}")
             if human_pr and args.summary:
@@ -558,7 +874,9 @@ def main(argv=None):
             print(f"relabel: the review on {pr['headRefOid'][:7]} is posted; "
                   f"move the issue to {relabel}")
         else:
-            print(f"review PR #{pr['number']} at {pr['headRefOid'][:7]}")
+            lens = " (dependency bump)" if mode == "bump" else ""
+            print(f"review PR #{pr['number']} at {pr['headRefOid'][:7]}"
+                  f"{lens}")
         return 0
 
     if args.command == "context":
@@ -602,10 +920,16 @@ def main(argv=None):
                 review = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             review = None
-        result = make_plan(review, files, hb.read_list(args.human_merge),
-                           args.run_url, args.think_result, human_pr=human_pr,
-                           error=hp.session_error(
-                               os.environ.get(args.usage_env)))
+        error = hp.session_error(os.environ.get(args.usage_env))
+        if args.bump:
+            result = make_bump_plan(
+                review, load_manifest(os.environ.get(args.upstream_env)),
+                files, hb.read_list(args.human_merge), args.head,
+                args.run_url, args.think_result, error)
+        else:
+            result = make_plan(review, files, hb.read_list(args.human_merge),
+                               args.run_url, args.think_result,
+                               human_pr=human_pr, error=error)
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
         print(f"{result['action']}: {result.get('event', result.get('reason'))}"
@@ -616,7 +940,7 @@ def main(argv=None):
     with open(args.plan) as f:
         plan = json.load(f)
     apply_plan(plan, args.repo, args.issue, args.pr, args.head, args.run_url,
-               human_pr=human_pr)
+               human_pr=human_pr, bump=args.bump)
     hp.emit_record("run", args.repo, plan_record(
         plan, number, "act", args.think_result,
         hp.parse_usage(os.environ.get(args.usage_env)), subject=subject))

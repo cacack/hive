@@ -18,7 +18,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 Three more roles are designed and not built. An **Explorer** (acting)
 scouts on a schedule. First it recommends test and documentation
 improvements to its own repository as issues labeled `source:explorer`, at
-most 3 per run ([0024](../decisions/0024-explorer-recommends-improvements.md)).
+most 3 per run ([0031](../decisions/0031-explorer-recommends-improvements.md)).
 Later it scouts for upstream changes and ideas, and hands survey issues to
 the Planner. An **Oracle** (deciding) answers whether a proposal
 serves the maintainer's stated goals; it never adds to them. A
@@ -36,7 +36,7 @@ credential and model used at each step.
 | `triaged` | Planner proposal posted | Planner act job |
 | `ready` | Approved for building | A maintainer only |
 | `in-progress`, `in-review` | Building, and pull request open | Builder claim and act jobs |
-| `rework` | The Builder should address its pull request's review | A maintainer, or a trusted reviewer App |
+| `rework` | The Builder should address its pull request's review | A maintainer, a trusted reviewer App, or the review relay |
 | `inspected` | Reviewed; the Judge rules next | Inspector act job |
 | `released` | Reserved for a later role | A later act job |
 | `needs-human` | A run was held, rejected or failed | Any act job, or the reconciler |
@@ -53,6 +53,7 @@ credential and model used at each step.
 | `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready`; it removes `triaged` too, so one state label remains | v0.3 |
 | `in-progress` | `in-review` | Builder act job, when it opens or updates a pull request | v0.3 |
 | `in-review` | `rework` | A maintainer, or the Inspector act job on blocking or major findings ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
+| `in-review` or `inspected` | `rework` | The review relay, on a maintainer's "Request changes" review ([0025](../decisions/0025-review-relay.md)) | the next release |
 | `rework` | `in-progress` | Builder claim job, within two rounds; it removes any `triaged` left from before | v0.4 |
 | `rework` | `needs-human` | Builder claim job, on a third round | v0.4 |
 | `in-review` | `inspected` | Inspector act job, when it doesn't ask for a rework | v0.5 |
