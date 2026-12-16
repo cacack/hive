@@ -7,6 +7,13 @@ builder = "cacack-hive-builder"
 inspector = "cacack-hive-inspector"
 judge = "cacack-hive-judge"
 
+[builder]
+# Pull request titles are plain sentences (CONTRIBUTING.md): the Builder's
+# act job strips a conventional-commit prefix from the title it opens with.
+pr_title = "plain"
+# 0028: at most two issues in flight; the reconciler starts the next.
+max_in_flight = 2
+
 [merge]
 # 0018: a person merges every pull request here. Changing this needs a
 # new decision record.
@@ -30,3 +37,6 @@ human_merge_paths = [
 # 0017: the Inspector reviews a pull request with no hive issue when a
 # maintainer asks (`gh workflow run hive-inspector.yml -f pr=N`).
 human_prs = true
+# 0029: the Inspector reviews a Dependabot bump against hive's controls
+# when a maintainer asks (`gh workflow run hive-inspector.yml -f pr=N`).
+dependency_bumps = true
