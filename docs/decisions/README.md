@@ -33,6 +33,7 @@ record that names the one it supersedes.
 | [0026](0026-builder-pins-update-path.md) | The Builder's pins are bumped by a script, and a person merges each bump |
 | [0027](0027-rework-merges-the-default-branch.md) | A rework merges the default branch first; the Builder resolves conflicts |
 | [0028](0028-build-limit.md) | A repository limits how many builds are in flight |
-| [0029](0029-dependency-bump-review.md) | The Inspector reviews a dependency bump against the repository's controls, as a comment |
+| [0029](0029-dependency-bump-review.md) | The Inspector reviews a dependency bump against the repository's controls (its post: 0032) |
 | [0030](0030-product-owner.md) | The Product owner ranks the backlog in one comment and never sets `ready` |
 | [0031](0031-explorer-recommends-improvements.md) | The Explorer recommends improvements to its own repository |
+| [0032](0032-bump-verdict-check-run.md) | A dependency bump review posts its verdict as a check run, with a token that can't write a pull request |

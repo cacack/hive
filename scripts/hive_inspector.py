@@ -8,8 +8,9 @@ pull request for an issue in `in-review`. Pull-request mode (`--pr N`)
 reviews, on request, a pull request with no hive issue behind it: one a
 person or a local AI session opened. A Dependabot pull request takes the
 bump lens instead (decision 0029): the Inspector reads what changed
-upstream and judges it against the repository's controls, and the post is
-a plain comment, written with a token that can't approve or merge.
+upstream and judges it against the repository's controls, and the verdict
+is a check run on the head commit, written with a token that can't write a
+pull request, so it can't approve or merge.
 
   gate     Decide whether to review. Issue mode: an open issue in
            `in-review`, no stop or human label, an open Builder pull request
@@ -18,7 +19,8 @@ a plain comment, written with a token that can't approve or merge.
            this repository, not the Builder's, without the stop label, and
            not yet reviewed at its head commit. A Dependabot pull request
            needs its own opt-in, and one that bumps only the hive itself
-           is skipped. The gate writes the run's mode: issue, pr or bump.
+           is skipped; each request reviews it again. The gate writes the
+           run's mode: issue, pr or bump.
   context  Write the issue (none in pull-request mode) and the pull request
            into the file the Inspector reads. Fails when the pull request's
            head is no longer the commit the gate fixed.
@@ -29,7 +31,8 @@ a plain comment, written with a token that can't approve or merge.
   apply    Post the review and label the pull request. Issue mode also asks
            for a rework when the review has blocking or major findings.
            Pull-request mode always posts a comment review and never edits
-           an issue. A bump review is an issue comment, never a review.
+           an issue. A bump review is a check run, never a review or a
+           comment.
 
 Each run prints one record line. Everything the think job produced is
 untrusted. Stdlib only.
@@ -58,10 +61,15 @@ MAX_ITEMS = {"criteria": 10, "findings": 15, "changes": 15, "evidence": 20}
 DEPENDABOT = "app/dependabot"
 BUMP_AREAS = ("permissions", "defaults", "tools")
 BUMP_VERDICTS = ("safe", "needs_person")
-# A bump review is a plain comment, so its head commit rides in it.
-BUMP_HEAD = "<!-- hive:inspector-bump head={head} -->"
-BUMP_HEAD_LINE = re.compile(
-    r"^<!-- hive:inspector-bump head=([0-9a-f]{40}) -->$", re.M)
+# A bump review is a check run on the head commit (#192): a comment on a
+# pull request needs pull requests write, which would let the token approve.
+BUMP_CHECK = "Hive Inspector: dependency bump"
+BUMP_CONCLUSIONS = {"safe": "success", "needs_person": "action_required"}
+BUMP_TITLES = {"safe": "The dependency bump looks safe",
+               "needs_person": "The dependency bump needs a person",
+               "reject": "The Inspector could not review this bump",
+               "failed": "The Inspector failed before posting a review"}
+CHECK_SUMMARY_MAX = 65535
 SHA = re.compile(r"[0-9a-f]{40}")
 FAILED_TEXT = re.compile(r"[A-Za-z0-9 :._+()-]{1,120}")
 
@@ -102,18 +110,6 @@ def fetch_reviewed_commits(repo, pr, reviewer_login):
 def fetch_pr_diff(repo, number):
     return subprocess.run(["gh", "pr", "diff", str(number), "--repo", repo],
                           check=True, capture_output=True, text=True).stdout
-
-
-def fetch_bump_heads(repo, pr, reviewer_login):
-    """The head commits the Inspector posted a bump review for, read from
-    the hidden line in its own comments."""
-    pages = hb.gh_json("api", "--paginate", "--slurp",
-                       f"repos/{repo}/issues/{pr}/comments?per_page=100")
-    flat = [c for page in pages for c in page] if pages and isinstance(
-        pages[0], list) else pages
-    return {m[1] for c in flat
-            if c.get("user", {}).get("login") == reviewer_login
-            for m in BUMP_HEAD_LINE.finditer(c.get("body") or "")}
 
 
 def is_dependabot(pr):
@@ -183,9 +179,11 @@ def gate_pr(pr, enabled, reviewed_commits):
     return None
 
 
-def gate_bump(pr, enabled, reviewed_heads, pins, hive_repo):
+def gate_bump(pr, enabled, pins, hive_repo):
     """Return why the Inspector should not review a Dependabot pull request,
-    or None. `pins` are the action pins its diff moves. Pure; no I/O."""
+    or None. `pins` are the action pins its diff moves. A commit reviewed
+    before is reviewed again: the lens runs only when a maintainer asks, and
+    the latest check run is the verdict. Pure; no I/O."""
     if not enabled:
         return ("this repository has not opted in to reviews of dependency "
                 "bumps (set review.dependency_bumps to true in its policy "
@@ -199,8 +197,6 @@ def gate_bump(pr, enabled, reviewed_heads, pins, hive_repo):
     if pins and all(hbump.is_self(p, hive_repo) for p in pins):
         return ("the pull request bumps only the hive itself, which hive's "
                 "changelog and reviews cover")
-    if pr["headRefOid"] in reviewed_heads:
-        return ALREADY_REVIEWED
     return None
 
 
@@ -428,14 +424,13 @@ def pin_line(p):
     return line
 
 
-def render_bump(clean, holds, manifest, head, matches, run_url):
+def render_bump(clean, holds, manifest, matches, run_url):
     """A bump review in the post shape of 0021. Returns (body, verdict); the
     verdict is "needs_person" when the review or any hold says so."""
     verdict = ("needs_person" if holds or clean["verdict"] == "needs_person"
                else "safe")
     words = {"safe": "looks safe", "needs_person": "needs a person"}[verdict]
-    lines = [MARKER, BUMP_HEAD.format(head=head),
-             f"**Inspector: dependency bump {words}.**"]
+    lines = [MARKER, f"**Inspector: dependency bump {words}.**"]
     if verdict == "needs_person":
         lines += ["", "**Action needed (maintainer).** Read the upstream "
                   "changes below before you merge this bump. This is advice; "
@@ -478,7 +473,7 @@ def make_bump_plan(review, manifest, pr_files, human_merge, head, run_url,
     except hp.Rejected as err:
         return {"action": "reject", "matches": matches, "reason": str(err)}
     holds = bump_holds(clean, manifest)
-    body, verdict = render_bump(clean, holds, manifest, head, matches,
+    body, verdict = render_bump(clean, holds, manifest, matches,
                                 run_url)
     return {"action": "review", "event": "COMMENT", "verdict": verdict,
             "rework": False, "matches": matches, "holds": holds,
@@ -603,21 +598,42 @@ def post_json(path, payload):
                    capture_output=True)
 
 
-def apply_bump(plan, repo, pr, run_url):
-    """A bump review touches only the pull request, through the issues API:
-    a label and a comment. Its token can't write a review (0029)."""
-    if plan.get("matches"):
-        post_json(f"repos/{repo}/issues/{pr}/labels",
-                  {"labels": [HUMAN_MERGE_LABEL]})
+def bump_check(head, run_url, kind, summary):
+    """The check run a bump review posts on the head commit. `kind` is a
+    verdict, "reject" or "failed"; anything but "safe" asks for a person."""
+    if not SHA.fullmatch(head or ""):
+        raise ValueError("a bump check needs the head commit's hash")
+    return {"name": BUMP_CHECK, "head_sha": head, "status": "completed",
+            "conclusion": BUMP_CONCLUSIONS.get(kind, "action_required"),
+            "details_url": run_url,
+            "output": {"title": BUMP_TITLES[kind],
+                       "summary": summary[:CHECK_SUMMARY_MAX]}}
+
+
+def apply_bump(plan, repo, pr, head, run_url):
+    """A bump review writes a check run on the head commit, then the
+    human-merge label through the issues API. Its token can't write a
+    pull request, so it can't comment, approve or merge (0029, 0032). A
+    failed label only warns: failing the job would post a later "failed"
+    check run over the verdict, which already names the human-merge paths."""
     if plan["action"] == "reject":
-        post_json(f"repos/{repo}/issues/{pr}/comments",
-                  {"body": rejection_comment(
-                      plan["reason"], run_url, human_pr=True,
-                      session_error=plan.get("session_error"))})
-        print("reject: done")
-        return
-    post_json(f"repos/{repo}/issues/{pr}/comments", {"body": plan["body"]})
-    print(f"review: {plan['verdict']}")
+        post_json(f"repos/{repo}/check-runs", bump_check(
+            head, run_url, "reject", rejection_comment(
+                plan["reason"], run_url, human_pr=True,
+                session_error=plan.get("session_error"))))
+    else:
+        post_json(f"repos/{repo}/check-runs", bump_check(
+            head, run_url, plan["verdict"], plan["body"]))
+    if plan.get("matches"):
+        try:
+            post_json(f"repos/{repo}/issues/{pr}/labels",
+                      {"labels": [HUMAN_MERGE_LABEL]})
+        except subprocess.CalledProcessError as e:
+            print(f"::warning::the verdict is posted, but adding "
+                  f"{HUMAN_MERGE_LABEL} failed: "
+                  f"{(e.stderr or '').strip() or e.returncode}")
+    print("reject: done" if plan["action"] == "reject"
+          else f"review: {plan['verdict']}")
 
 
 def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False,
@@ -625,7 +641,7 @@ def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False,
     """Post the review and labels with GH_TOKEN (the Inspector App's).
     `number` is the issue. Pull-request mode (`human_pr`) has none: it
     touches only the pull request and always posts a comment review. A
-    bump review (`bump`, with `human_pr`) is a plain comment."""
+    bump review (`bump`, with `human_pr`) is a check run."""
     if plan["action"] == "skip":
         # The stop switch: write nothing, not even a label (0023).
         print(f"skip: {plan['reason']}")
@@ -633,7 +649,7 @@ def apply_plan(plan, repo, number, pr, head, run_url, human_pr=False,
     if bump:
         if not human_pr:
             raise ValueError("a bump review has no issue")
-        apply_bump(plan, repo, pr, run_url)
+        apply_bump(plan, repo, pr, head, run_url)
         return
     if plan["action"] == "relabel":
         # The review is already on the head commit; only its label move
@@ -770,6 +786,9 @@ def main(argv=None):
     o.add_argument("--kind", required=True, choices=("failed",))
     o.add_argument("--human-pr", action="store_true",
                    help="the run was on a pull request with no issue")
+    o.add_argument("--check-head", default=None,
+                   help="a bump review: print the check run for this head "
+                        "commit as JSON instead of a comment")
     o.add_argument("--run-url", required=True)
     o.add_argument("--think-result", default=None,
                    help="a session error is named only if this isn't success")
@@ -783,7 +802,8 @@ def main(argv=None):
     a.add_argument("--human-pr", action="store_true",
                    help="pull-request mode: --pr has no issue")
     a.add_argument("--bump", action="store_true",
-                   help="with --human-pr: post the bump review as a comment")
+                   help="with --human-pr: post the bump review as a check "
+                        "run")
     a.add_argument("--pr", type=int, required=True)
     a.add_argument("--head", required=True)
     a.add_argument("--plan", required=True)
@@ -792,10 +812,14 @@ def main(argv=None):
     a.add_argument("--usage-env", default="THINK_USAGE")
     args = parser.parse_args(argv)
     if args.command == "post":
-        sys.stdout.write(failed_comment(
+        body = failed_comment(
             args.run_url, args.human_pr,
             hp.post_session_error(args.think_result,
-                                  os.environ.get(args.usage_env))))
+                                  os.environ.get(args.usage_env)))
+        if args.check_head is not None:
+            body = json.dumps(bump_check(args.check_head, args.run_url,
+                                         "failed", body))
+        sys.stdout.write(body)
         return 0
     if args.command == "apply":
         if (args.issue is None) != args.human_pr:
@@ -830,11 +854,9 @@ def main(argv=None):
             # lens is chosen (0029).
             mode = "bump"
             enabled = args.dependency_bumps == "true"
-            reviewed = (fetch_bump_heads(args.repo, args.pr, args.reviewer)
-                        if args.reviewer and not args.dry_run else set())
             pins = (hbump.parse_pins(fetch_pr_diff(args.repo, args.pr))[0]
                     if enabled else [])
-            why = gate_bump(pr, enabled, reviewed, pins, args.hive_repo)
+            why = gate_bump(pr, enabled, pins, args.hive_repo)
         elif human_pr:
             reviewed = (fetch_reviewed_commits(args.repo, args.pr,
                                                args.reviewer)

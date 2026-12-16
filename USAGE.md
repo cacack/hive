@@ -522,7 +522,8 @@ The gate refuses, and the run ends with nothing posted, when:
 - the pull request comes from a fork;
 - it is a Builder pull request (dispatch with `-f issue=N` instead);
 - it is closed, doesn't exist, or has `agent-stop`;
-- the Inspector already reviewed its head commit.
+- the Inspector already reviewed its head commit (a dependency bump is
+  reviewed again each time you ask).
 
 The gate job's log gives the reason
 ([runbook](docs/operations/runbook.md#a-requested-review-posted-nothing)).
@@ -536,7 +537,9 @@ each action, and judges it against how your workflows use that action
 the repository opts in, separately from `human_prs`.
 
 1. Move every hive pin to a release that knows the key, and give the
-   Inspector's caller the `pr` input, as above.
+   Inspector's caller the `pr` input, as above. Grant the Inspector App
+   the **Checks** (write) repository permission: the verdict is a check
+   run.
 2. Opt in, in [the policy file](#the-policy-file):
 
    ```toml
@@ -555,8 +558,10 @@ as its author. Before the model starts, a script fetches each bumped
 action's release notes and the compare between the two pinned commits.
 The model reads them, and the workflows that use the action, and lists
 each upstream change that touches permissions, defaults or tools, with
-the file it read it in. The comment's first line says the bump looks
-safe or needs a person.
+the file it read it in. The verdict is a check run named `Hive
+Inspector: dependency bump` on the pull request's head commit: it passes
+when the bump looks safe and asks for action when it needs a person. Its
+details hold the upstream changes and what was read.
 
 hive's own checks hold the bump for a person, whatever the model says,
 when the upstream changes couldn't be fetched, the diff changes a line
@@ -564,10 +569,13 @@ that isn't an action pin, or the review cites nothing it read for a
 bumped action. Only GitHub Actions pins are read today, so any other
 bump is always held for a person.
 
-The comment is posted with an Inspector App token that has
-`pull-requests: read` and `issues: write`, so it can't approve, request
-changes or merge. You merge the bump. A bump of only hive's own pins is
-skipped: hive's changelog and reviews cover a hive release.
+The check run is written with an Inspector App token that has
+`checks: write`, `pull-requests: read` and `issues: write`, so it can't
+comment, approve, request changes or merge
+([0032](docs/decisions/0032-bump-verdict-check-run.md)). You merge the
+bump. Asking again reviews the same commit again; the latest check run
+is the verdict. A bump of only hive's own pins is skipped: hive's
+changelog and reviews cover a hive release.
 
 ## 9. Optional: add the Judge
 

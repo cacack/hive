@@ -1,5 +1,4 @@
 <!-- hive:inspector vVERSION -->
-<!-- hive:inspector-bump head=ffffffffffffffffffffffffffffffffffffffff -->
 **Inspector: dependency bump needs a person.**
 
 **Action needed (maintainer).** Read the upstream changes below before you merge this bump. This is advice; it neither approves nor blocks.

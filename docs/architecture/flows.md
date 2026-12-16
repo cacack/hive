@@ -124,10 +124,11 @@ sequenceDiagram
     participant N as Inspector
 
     M->>N: workflow_dispatch: pr
-    Note over N: gate: author is Dependabot, opted in, open, same repository, not only a hive bump, head not yet reviewed
+    Note over N: gate: author is Dependabot, opted in, open, same repository, not only a hive bump
     Note over N: think: a script fetches release notes and the compare between pins; the model reads them
-    N->>PR: comment: looks safe or needs a person, human-merge if the paths match (Inspector App, issues API)
-    Note over N,PR: The App token has pull-requests: read, so it can't approve or merge. A person merges.
+    N->>PR: check run on the head commit: success (looks safe) or action required (needs a person) (Inspector App)
+    N->>PR: human-merge if the paths match (Inspector App, issues API)
+    Note over N,PR: The App token has checks: write and pull-requests: read, so it can't comment, approve or merge (0032). A person merges.
 ```
 
 Scripted holds in the act job turn "safe" into "needs a person" when the
