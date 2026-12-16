@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.5.14](https://github.com/cacack/hive/compare/v0.5.13...v0.5.14) (2026-12-16)
+
+
+### Features
+
+* add the Explorer's charter, schema and act script ([6d9bddf](https://github.com/cacack/hive/commit/6d9bddfb99dde84fb8532ee7149e4d7521494029))
+* add the Product owner's ranking scripts, charter and schema ([5b34831](https://github.com/cacack/hive/commit/5b34831923af102e908dad41a879b7c3e2e40eda))
+* limit how many Builder runs are in flight ([5f37d52](https://github.com/cacack/hive/commit/5f37d528c245dc22649655488ebdcf10eeb2ddf4))
+* merge the default branch into a rework before the session ([844378c](https://github.com/cacack/hive/commit/844378cf89cf13bda83250475b24fae1f5254171))
+* review Dependabot bumps against hive's controls ([26ee2fe](https://github.com/cacack/hive/commit/26ee2fe3ca24db3a6fae63c045baac4a0a9d81fd))
+* rewrite conventional Builder PR titles under builder.pr_title = "plain" ([763cd1a](https://github.com/cacack/hive/commit/763cd1a073ad1df410470355cff982809e9c1f92))
+* ship the beekeeper skill as its own plugin in a hive marketplace ([2d3b70b](https://github.com/cacack/hive/commit/2d3b70b9ec8c621ee15b473b794d06ba8c0818b3))
+* start a rework from a maintainer's "Request changes" review ([9592fac](https://github.com/cacack/hive/commit/9592faca2fc5502499270255a3cf7c14bc19c921))
+
+
+### Bug Fixes
+
+* drop builder.pr_title until the pins reach a release that knows it ([121d772](https://github.com/cacack/hive/commit/121d7726e09a7114d5eb29fee5455c50a4a2716a))
+* list every triaged issue and keep known blockers in the ranking ([9263848](https://github.com/cacack/hive/commit/9263848e136b6eb435e67ccd3975a78b0938f640))
+* reject Explorer output the pre-screen would hold ([832acaf](https://github.com/cacack/hive/commit/832acafaa3bc20bbb3dabd05c1a17e8902680a29))
+* restore the issue's state when the review relay can't start the Builder ([62a1522](https://github.com/cacack/hive/commit/62a15228c22f811a3eb476601bfc976a74d656fa))
+* scan all of builder.yml for pins and keep going past a failing pin ([a339fee](https://github.com/cacack/hive/commit/a339feedc6669f422bec19c75280311c3ba2aac0))
+* start waiting ready issues when no build limit is set ([435a2c3](https://github.com/cacack/hive/commit/435a2c35262bc8a92940ff68f1f0d2f320027d7e))
+* stop a rework's merge on workflow changes and catch marker-less conflicts ([b2422a5](https://github.com/cacack/hive/commit/b2422a58720c2b133248fa21613df17086f20ee7))
+
+
+### Documentation
+
+* accept the Explorer record as 0031 and link cacack/hive[#181](https://github.com/cacack/hive/issues/181) ([0f67882](https://github.com/cacack/hive/commit/0f67882a033fb41d5d3142ded2dedb48dcfaac50))
+* decide how the Product owner ranks the backlog ([602c6f9](https://github.com/cacack/hive/commit/602c6f96a52310639a9a2cc9b0ca159600a1e316))
+* fix 0024 off-switch and first slice per review ([da8b67b](https://github.com/cacack/hive/commit/da8b67b3f38cbff62336ef33dd7c63e29bd7462b))
+* keep spike criteria to what the Builder can deliver ([ca0453c](https://github.com/cacack/hive/commit/ca0453c9d64649fb39223d64d1bd21f5ccb0e361))
+* list every reusable workflow in the license exemption ([5dc11a4](https://github.com/cacack/hive/commit/5dc11a4422b65cfc4b8a7d756d22cd187eade84c))
+* point 0024's first slice at the runbook and cacack/hive[#180](https://github.com/cacack/hive/issues/180) ([7405c48](https://github.com/cacack/hive/commit/7405c48097ffe98edcca2247588c6ab9bf502f5a))
+* record the Explorer as the role that recommends improvements ([f6d00c2](https://github.com/cacack/hive/commit/f6d00c2a180a9be9e800773438264e8073c06c1c))
+* renumber the Product owner record to 0030 after merging main ([4e60c70](https://github.com/cacack/hive/commit/4e60c70ac6f55d4908fe50a56d329f43175a20c9))
+* say how a repository installs the beekeeper plugin ([d0ca310](https://github.com/cacack/hive/commit/d0ca310dc305aec83c382ec59169694c5b227ea0))
+* use a tag placeholder in the beekeeper install example ([485e7de](https://github.com/cacack/hive/commit/485e7de82045a28e754d097f99346bd1817586f7))
+
 ## [0.5.13](https://github.com/cacack/hive/compare/v0.5.12...v0.5.13) (2026-12-15)
 
 
