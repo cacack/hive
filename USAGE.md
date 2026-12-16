@@ -152,6 +152,11 @@ summary lists what it would do. The schedule runs for real. To backfill
 older issues, dispatch it with an earlier `since`; `max-dispatch`
 (default 5) still caps each sweep.
 
+With the Builder (step 7) and a build limit, `builder.max_in_flight` in
+[the policy file](#the-policy-file), add `builder-workflow:
+hive-builder.yml`. The sweep then starts the oldest issue waiting with
+`ready` when a slot frees.
+
 The Planner drafts acceptance criteria to the maintainer's issue standard
 (the `issue-standards` skill in `cacack/claude-code-plugins`), read as a
 file at the commit in hive's `.github/plugins.sha`. The Builder's review
@@ -294,6 +299,13 @@ A repository states its pull request title rule in its `CLAUDE.md` or
 Builder commits with the commit convention and titles the pull request
 by that rule (for example, no conventional-commit prefix). With no rule
 stated, the title equals the commit subject.
+To limit how many issues the Builder has in flight at once, set
+`builder.max_in_flight` in [the policy file](#the-policy-file). An issue
+marked `ready` at the limit waits with `ready`; its run skips and says how
+many are in flight. The reconciler starts it when a slot frees, if its
+caller names `builder-workflow` (step 4)
+([0024](docs/decisions/0024-build-limit.md)).
+
 Changes the Builder must never push belong in `builder.protected_paths`
 in [the policy file](#the-policy-file); changes it may push but that need a
 human before merging belong in `merge.human_merge_paths` (step 8). Name the
@@ -528,6 +540,7 @@ judge = "my-hive-judge"
 [builder]
 protected_paths = ["docs/security/"]
 setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
+max_in_flight = 2
 
 [review]
 dependency_lockfile = "uv.lock"
@@ -541,7 +554,8 @@ human_merge_paths = ["pyproject.toml", "uv.lock"]
 Every key is optional. A missing key grants nothing: no App is trusted
 and merges wait for a person. The two path lists default to empty, which
 adds no paths beyond the floor, so list every path you rely on. The host
-list defaults to empty too, which opens no host beyond hive's fixed ones:
+list defaults to empty too, which opens no host beyond hive's fixed ones.
+Without a build limit, every `ready` issue starts at once:
 
 | Key | Type | Default | Read by | What it sets |
 |---|---|---|---|---|
@@ -550,6 +564,7 @@ list defaults to empty too, which opens no host beyond hive's fixed ones:
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
 | `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
 | `builder.setup_hosts` | list of strings | `[]` | Builder | Hosts the Builder's runner may reach over HTTPS while it sets up the toolchain, beyond hive's fixed ones ([0019](docs/decisions/0019-setup-hosts.md)) |
+| `builder.max_in_flight` | whole number, 1 or more | no limit | Builder, Reconciler | How many issues may be in flight at once: open issues with `in-progress`, `rework`, `in-review` or `inspected`, from claim to merge. A new build waits at the limit with `ready`, and the reconciler starts the oldest waiting issue when a slot frees ([0024](docs/decisions/0024-build-limit.md)) |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
 | `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |

@@ -115,6 +115,7 @@ jobs:
       protected-paths: ${{ steps.policy.outputs.protected-paths }}
       trusted-reviewer-apps: ${{ steps.policy.outputs.trusted-reviewer-apps }}
       setup-hosts: ${{ steps.policy.outputs.setup-hosts }}
+      max-in-flight: ${{ steps.policy.outputs.max-in-flight }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -150,6 +151,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
           OVERRIDE: ${{ inputs.target-repository }}
           TRUSTED: ${{ steps.policy.outputs.trusted-reviewer-apps }}
+          LIMIT: ${{ steps.policy.outputs.max-in-flight }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
@@ -159,7 +161,8 @@ jobs:
           [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           set +e
           python3 .hive/scripts/hive_builder.py gate --repo "$TARGET" --issue "$ISSUE" \
-            --trusted-apps "$TRUSTED" --output "$GITHUB_OUTPUT" "${flags[@]}"
+            --trusted-apps "$TRUSTED" --max-in-flight "$LIMIT" \
+            --output "$GITHUB_OUTPUT" "${flags[@]}"
           status=$?
           set -e
           case "$status" in
@@ -193,15 +196,19 @@ jobs:
           path: .hive
           persist-credentials: false
 
-      # The switch may have been set since the gate read it (0023).
-      - name: Read the stop switch
+      # The switch may have been set since the gate read it (0023). A new
+      # build also counts the issues in flight again: another gate may have
+      # passed since this one (0024). Either one skips with no label change.
+      - name: Read the stop switch and count the builds in flight
         id: halt
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
+          LIMIT: ${{ needs.gate.outputs.mode == 'build' && needs.gate.outputs.max-in-flight || '0' }}
         run: |
           set +e
-          python3 .hive/scripts/hive_builder.py halt --repo "$TARGET" --issue "$ISSUE" --stage claim
+          python3 .hive/scripts/hive_builder.py halt --repo "$TARGET" --issue "$ISSUE" --stage claim \
+            --max-in-flight "$LIMIT"
           status=$?
           set -e
           case "$status" in

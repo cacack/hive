@@ -27,6 +27,7 @@ judge = "hive-judge"
 [builder]
 protected_paths = ["infra/", "Makefile"]
 setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
+max_in_flight = 2
 
 [review]
 dependency_lockfile = "uv.lock"
@@ -96,7 +97,8 @@ class Parse(unittest.TestCase):
                      "judge": "hive-judge"},
             "builder": {"protected_paths": ("infra/", "Makefile"),
                         "setup_hosts": ("dl.google.com", "proxy.golang.org",
-                                        "sum.golang.org")},
+                                        "sum.golang.org"),
+                        "max_in_flight": 2},
             "review": {"dependency_lockfile": "uv.lock", "human_prs": True},
             "merge": {"ordinary": "auto", "human_merge_paths": (
                 "pyproject.toml", "src/pkg/commands*.py")}})
@@ -104,7 +106,8 @@ class Parse(unittest.TestCase):
     def test_an_empty_file_is_all_defaults(self):
         self.assertEqual(hpol.parse(""), {
             "apps": {"builder": "", "inspector": "", "judge": ""},
-            "builder": {"protected_paths": (), "setup_hosts": ()},
+            "builder": {"protected_paths": (), "setup_hosts": (),
+                        "max_in_flight": 0},
             "review": {"dependency_lockfile": "", "human_prs": False},
             "merge": {"ordinary": "human", "human_merge_paths": ()}})
 
@@ -158,6 +161,23 @@ class Parse(unittest.TestCase):
             with self.subTest(value=value):
                 self.assert_invalid(f"[review]\nhuman_prs = {value}\n",
                                     "review.human_prs is not true or false")
+
+    def test_reads_a_build_limit(self):
+        for value in (1, 2, 10):
+            with self.subTest(value=value):
+                policy = hpol.parse(f"[builder]\nmax_in_flight = {value}\n")
+                self.assertEqual(policy["builder"]["max_in_flight"], value)
+
+    def test_a_build_limit_defaults_to_no_limit(self):
+        self.assertEqual(hpol.parse("[builder]\n")["builder"]["max_in_flight"],
+                         0)
+
+    def test_rejects_a_build_limit_that_is_not_a_whole_number_of_1_or_more(self):
+        for value in ("0", "-1", '"2"', "true", "1.5", "[2]"):
+            with self.subTest(value=value):
+                self.assert_invalid(
+                    f"[builder]\nmax_in_flight = {value}\n",
+                    "builder.max_in_flight is not a whole number of 1 or more")
 
     def test_rejects_a_list_with_a_non_string_item(self):
         self.assert_invalid('[merge]\nhuman_merge_paths = ["a", 1]\n',
@@ -381,7 +401,7 @@ class ResolveWithoutAFile(unittest.TestCase):
             "dependency-lockfile": ""}, []))
         self.assertEqual(hpol.resolve("builder", None, {}), (
             {"protected-paths": "", "trusted-reviewer-apps": "",
-             "setup-hosts": ""}, []))
+             "setup-hosts": "", "max-in-flight": "0"}, []))
 
     def test_every_role_resolves_the_legacy_input_names(self):
         self.assertEqual(
@@ -399,7 +419,7 @@ class ResolveWithAFile(unittest.TestCase):
             "protected-paths": "infra/,Makefile",
             "trusted-reviewer-apps": "hive-inspector,hive-judge",
             "setup-hosts": "dl.google.com:443 proxy.golang.org:443 "
-                           "sum.golang.org:443"}, []))
+                           "sum.golang.org:443", "max-in-flight": "2"}, []))
 
     def test_setup_hosts_are_empty_unless_the_file_lists_them(self):
         for text, value in (
@@ -438,19 +458,27 @@ class ResolveWithAFile(unittest.TestCase):
 
     def test_reconciler(self):
         self.assertEqual(hpol.resolve("reconciler", hpol.parse(FULL), {}), (
-            {"trusted-apps": "hive-builder,hive-inspector,hive-judge"}, []))
+            {"trusted-apps": "hive-builder,hive-inspector,hive-judge",
+             "max-in-flight": "2"}, []))
+
+    def test_the_build_limit_has_no_input(self):
+        for role in ("builder", "reconciler"):
+            for policy in (None, hpol.parse(FULL)):
+                with self.subTest(role=role, policy=policy):
+                    with self.assertRaises(ValueError):
+                        hpol.resolve(role, policy, {"max-in-flight": "1"})
 
     def test_defaults_are_no_looser_than_today(self):
         policy = hpol.parse("")
         expected = {
             "builder": {"protected-paths": "", "trusted-reviewer-apps": "",
-                        "setup-hosts": ""},
+                        "setup-hosts": "", "max-in-flight": "0"},
             "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
                           "reviewer-login": "", "builder-login": "",
                           "human-prs": "false"},
             "judge": {"inspector-login": "", "judge-login": "",
                       "auto-merge": "false", "dependency-lockfile": ""},
-            "reconciler": {"trusted-apps": ""},
+            "reconciler": {"trusted-apps": "", "max-in-flight": "0"},
         }
         for role, settings in expected.items():
             with self.subTest(role=role):

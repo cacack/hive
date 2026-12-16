@@ -57,13 +57,14 @@ sequenceDiagram
 | Role | Started by | The event exists because | Also started by |
 |---|---|---|---|
 | Planner | `issues.opened`, or `needs-triage` added | A person opened or relabeled the issue | The reconciler, through `workflow_dispatch` |
-| Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | Manual dispatch |
+| Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | The reconciler, through `workflow_dispatch`, when a slot frees under `builder.max_in_flight` ([0024](../decisions/0024-build-limit.md)); manual dispatch |
 | Inspector | `in-review` added | The Builder App set it. Events an App causes start workflows; events `GITHUB_TOKEN` causes don't ([0006](../decisions/0006-app-identity-for-act-jobs.md)) | Manual dispatch |
 | Judge | `inspected` added | The Inspector App set it | Manual dispatch |
 | Reconciler | A schedule | — | Manual dispatch (a dry run by default) |
 
-The reconciler dispatches only the Planner today. A missed `in-review` or
-`inspected` event is recovered by dispatching that role's caller by hand.
+The reconciler dispatches the Planner, and the Builder for a `ready`
+issue that waited for a build slot. A missed `in-review` or `inspected`
+event is recovered by dispatching that role's caller by hand.
 
 Every gate re-reads the issue before going on, so a duplicate or late
 event does nothing ([0005](../decisions/0005-level-triggered.md)).
@@ -199,7 +200,7 @@ own App.
 | Judge | gate | no | `GITHUB_TOKEN`, with `checks: read` | nothing | — |
 | | think | yes | `GITHUB_TOKEN` | nothing | federation |
 | | act | no | Judge App, `hive-judge` environment | contents (the merge), pull requests, issues | — |
-| Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner | — |
+| Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner and the Builder | — |
 
 Each App is separate, so branch rules can tell the roles apart: a review
 the Builder needs can't come from the Builder, and only the Judge App
@@ -321,6 +322,7 @@ that, per kind of action, in its policy file, `.github/hive/hive.toml`
 | `merge.ordinary` (Judge, default `"human"`) | Whether a merge ruling on ordinary code merges, or waits for a person |
 | `merge.human_merge_paths` (Inspector) | Paths whose changes only a person merges, whatever the Judge rules ([0014](../decisions/0014-human-merge-paths.md)) |
 | `builder.protected_paths` (Builder) | Paths the Builder may never push at all |
+| `builder.max_in_flight` (Builder, Reconciler) | How many issues may be between claim and merge at once ([0024](../decisions/0024-build-limit.md)) |
 
 The file is read from the default branch only, so a pull request can't
 change the rules it is judged by.
