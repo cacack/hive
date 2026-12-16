@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.15](https://github.com/cacack/hive/compare/v0.5.14...v0.5.15) (2026-12-16)
+
+
+### Bug Fixes
+
+* post a dependency bump review's verdict as a check run ([db429f6](https://github.com/cacack/hive/commit/db429f6d0bbe2177e6636add422faecc3b923bf8))
+
 ## [0.5.14](https://github.com/cacack/hive/compare/v0.5.13...v0.5.14) (2026-12-16)
 
 
