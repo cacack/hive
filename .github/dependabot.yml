@@ -13,3 +13,11 @@ updates:
       hive:
         patterns:
           - "cacack/hive/*"
+  # The Builder's base image digest (builder/Dockerfile). Its other pins
+  # are bumped by the pins workflow (scripts/hive_pins.py).
+  - package-ecosystem: docker
+    directory: /builder
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

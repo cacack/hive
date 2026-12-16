@@ -11,6 +11,7 @@ scripts/
   hive_reconcile.py        The reconciler
   hive_deps.py             Dependency source for the reviewers to read
   hive_memory.py           The reviewers' memory files, from the default branch
+  hive_pins.py             Bumps for the Builder's pins that Dependabot can't update
 builder/                   The Builder's container: Dockerfile, egress proxy,
                            federation token exchange and key helper
 tests/                     Unit tests for the scripts (stdlib unittest)
@@ -18,6 +19,7 @@ tests/                     Unit tests for the scripts (stdlib unittest)
   <role>.yml               Reusable workflows: gate, think, act
   reconciler.yml           Reusable workflow: the scheduled sweep
   ci.yml                   Tests, JSON checks, actionlint
+  pins.yml                 Weekly pull requests for the Builder's pins
 docs/                      Architecture, brand, decisions, guides, operations
 ```
 
@@ -35,6 +37,29 @@ Validator changes need tests for both the accept and the reject path.
 Anything that touches what the AI can see or do needs a decision record in
 `docs/decisions/`. A change to a trigger, a token's permissions, a trust
 check or a model also updates [docs/architecture/flows.md](docs/architecture/flows.md).
+
+### The Builder's pins
+
+Everything the Builder runs is pinned, and every pin has an update path.
+Updates are pull requests a person merges; none merges itself. A new
+release is proposed only once it is two weeks old.
+
+| Pin | Where | Updated by |
+|---|---|---|
+| `builder/Dockerfile` base image digest | `FROM` | Dependabot (`docker`, `/builder`) |
+| `CLAUDE_CODE_VERSION` | `builder.yml` env | pins workflow, from npm |
+| `MISE_VERSION` | `builder.yml` env | pins workflow, from jdx/mise releases |
+| `PROXY_IMAGE` digest | `builder.yml` env | pins workflow, from Docker Hub |
+| `GITLEAKS_VERSION` | `builder.yml` env | pins workflow, from gitleaks releases |
+| `GITLEAKS_SHA256` | `builder.yml` env | pins workflow, with `GITLEAKS_VERSION`: the tarball's hash, checked against the release's checksums file |
+| `PLUGINS_SHA` | `.github/plugins.sha` | pins workflow, from cacack/claude-code-plugins |
+| `CLAUDE_MODEL` | `builder.yml` env | by hand: a model change is a maintainer decision ([flows](docs/architecture/flows.md#models)) |
+| Actions (`uses:`) | every workflow | Dependabot (`github-actions`) |
+
+The pins workflow is `.github/workflows/pins.yml`, running
+`scripts/hive_pins.py` weekly with no AI. A new pin goes into `PINS` or
+`MANUAL` there and into this table; `tests/test_hive_pins.py` fails until
+it does.
 
 ### Try a charter locally
 
