@@ -139,8 +139,10 @@ these replace the task and the output above:
   (`owner/repo`); `area` is one of the three above; `change` says what
   changed and which control it touches; `evidence` is the path of the
   file you read it in, exactly as `MANIFEST.json` lists it. `evidence`
-  (the list): every upstream file you read, as listed there. `question`:
-  as above.
+  (the list): every `release-notes.md` and `compare.diff` you read,
+  exactly as `MANIFEST.json` lists them under `files`; never
+  `MANIFEST.json` itself or a file from the repository. `question`: as
+  above.
 
 ## Writing
 

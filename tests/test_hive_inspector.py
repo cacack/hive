@@ -713,7 +713,7 @@ class ContextCommand(unittest.TestCase):
         self.assertIsNone(context["issue"])
 
 
-# The bump lens (0024).
+# The bump lens (0028).
 HEAD = "f" * 40
 UP = ".hive-context/upstream/step-security/harden-runner/"
 DEPENDABOT = {"login": "app/dependabot", "is_bot": True}
@@ -917,11 +917,19 @@ class BumpReview(unittest.TestCase):
         plan = bump_plan(bump_review(evidence=["./" + UP + "compare.diff"]))
         self.assertEqual(plan["verdict"], "safe")
 
+    def test_a_manifest_citation_is_dropped(self):
+        plan = bump_plan(bump_review(evidence=[
+            ".hive-context/upstream/MANIFEST.json", UP + "compare.diff"]))
+        self.assertEqual((plan["action"], plan["verdict"]), ("review", "safe"))
+        self.assertNotIn("MANIFEST.json", plan["body"])
+
     def test_rejects(self):
         cases = {
             "missing or unexpected": bump_review(extra=1),
             "not safe or needs_person": bump_review("approve"),
             "did not fetch": bump_review(evidence=[UP + "other.md"]),
+            "hive did not fetch": bump_review(changes=[change(
+                evidence=".hive-context/upstream/MANIFEST.json")]),
             "not a relative path": bump_review(evidence=["../etc/passwd"]),
             "does not bump": bump_review(changes=[change(dependency="o/r")]),
             "area is not recognized": bump_review(

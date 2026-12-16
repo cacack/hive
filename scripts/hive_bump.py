@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
-"""What a dependency bump changed upstream, fetched as data (decision 0024).
+"""What a dependency bump changed upstream, fetched as data (decision 0028).
 
 The Inspector reviews a Dependabot pull request against the repository's
 controls. It can only read files, so this script fetches what it reads
@@ -37,6 +37,7 @@ MAX_NOTES_BYTES = 200_000
 MAX_COMPARE_BYTES = 1_000_000
 MAX_PATCH_BYTES = 100_000
 NOTES, COMPARE = "release-notes.md", "compare.diff"
+MANIFEST = "MANIFEST.json"
 
 
 def safe_repo(name):
@@ -190,7 +191,7 @@ def main(argv=None, gh_json=hp.gh_json):
     manifest = {"other_lines": other,
                 "pins": fetch_upstream(pins, args.out, args.hive_repo,
                                        gh_json)}
-    with open(os.path.join(args.out, "MANIFEST.json"), "w") as fh:
+    with open(os.path.join(args.out, MANIFEST), "w") as fh:
         json.dump(manifest, fh, indent=2)
     if args.output:
         with open(args.output, "a") as fh:

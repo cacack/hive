@@ -7,7 +7,7 @@ Two modes, chosen per run. Issue mode (`--issue N`) reviews the Builder's
 pull request for an issue in `in-review`. Pull-request mode (`--pr N`)
 reviews, on request, a pull request with no hive issue behind it: one a
 person or a local AI session opened. A Dependabot pull request takes the
-bump lens instead (decision 0024): the Inspector reads what changed
+bump lens instead (decision 0028): the Inspector reads what changed
 upstream and judges it against the repository's controls, and the post is
 a plain comment, written with a token that can't approve or merge.
 
@@ -48,13 +48,13 @@ import hive_planner as hp
 
 MARKER = f"<!-- hive:inspector v{hp.VERSION} -->"
 HUMAN_MERGE_LABEL = "human-merge"
-INSPECTED_LABEL = "inspected"  # reviewed; the Judge rules next (0015)
+INSPECTED_LABEL = hb.INSPECTED_LABEL
 SEVERITIES = ("blocking", "major", "minor")
 MAX_LEN = {"summary": 600, "criterion": 300, "note": 300, "path": 200,
            "title": 120, "detail": 400, "question": 400, "dependency": 100,
            "change": 400, "evidence": 200}
 MAX_ITEMS = {"criteria": 10, "findings": 15, "changes": 15, "evidence": 20}
-# The bump lens (0024). GitHub sets a pull request's author; text can't.
+# The bump lens (0028). GitHub sets a pull request's author; text can't.
 DEPENDABOT = "app/dependabot"
 BUMP_AREAS = ("permissions", "defaults", "tools")
 BUMP_VERDICTS = ("safe", "needs_person")
@@ -361,7 +361,11 @@ def check_bump(review, manifest):
             raise hp.Rejected("the review cites a file hive did not fetch")
         return path
 
-    read = list(dict.fromkeys(evidence(e) for e in items("evidence")))
+    # The manifest is hive's own index, not upstream text: drop a citation
+    # of it rather than reject the review.
+    read = list(dict.fromkeys(
+        evidence(e) for e in items("evidence")
+        if not (isinstance(e, str) and e.rsplit("/", 1)[-1] == hbump.MANIFEST)))
     changes = []
     for c in items("changes"):
         if not isinstance(c, dict) or set(c) != {"dependency", "area",
@@ -601,7 +605,7 @@ def post_json(path, payload):
 
 def apply_bump(plan, repo, pr, run_url):
     """A bump review touches only the pull request, through the issues API:
-    a label and a comment. Its token can't write a review (0024)."""
+    a label and a comment. Its token can't write a review (0028)."""
     if plan.get("matches"):
         post_json(f"repos/{repo}/issues/{pr}/labels",
                   {"labels": [HUMAN_MERGE_LABEL]})
@@ -823,7 +827,7 @@ def main(argv=None):
             why, pr = halt, None
         elif human_pr and is_dependabot(pr := fetch_pr(args.repo, args.pr)):
             # GitHub sets the author, so this is the one place the bump
-            # lens is chosen (0024).
+            # lens is chosen (0028).
             mode = "bump"
             enabled = args.dependency_bumps == "true"
             reviewed = (fetch_bump_heads(args.repo, args.pr, args.reviewer)

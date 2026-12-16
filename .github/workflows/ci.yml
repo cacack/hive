@@ -35,7 +35,7 @@ jobs:
         run: mise run test
 
       - name: Validate JSON
-        run: for f in schemas/*.json plugin/.claude-plugin/plugin.json; do jq -e . "$f" > /dev/null; done
+        run: for f in schemas/*.json plugin/.claude-plugin/plugin.json plugins/*/.claude-plugin/plugin.json .claude-plugin/marketplace.json; do jq -e . "$f" > /dev/null; done
 
       # go run verifies the module against the Go checksum database.
       - name: actionlint

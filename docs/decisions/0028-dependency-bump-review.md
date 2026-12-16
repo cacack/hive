@@ -1,4 +1,4 @@
-# 0024: The Inspector reviews a dependency bump against the repository's controls
+# 0028: The Inspector reviews a dependency bump against the repository's controls
 
 Status: accepted, 2026-12-15. Answers cacack/hive#46. Adds a lens to the
 Inspector's pull-request mode ([0017](0017-human-pr-review.md)). Refers
@@ -115,11 +115,18 @@ gate skips a head the Inspector App already commented on.
 
 #26 makes the bump pull requests exist, with no AI: Dependabot for the
 Builder's base image, and a scripted job for the pins in workflow env
-values. This lens reviews any Dependabot pull request, including the
-ones #26 adds. Today it reads action pins only; a Docker digest bump, or
-a bump from #26's scripted job, has no fetcher yet, so its lines are not
-pins and the review is held for a person. Supporting them needs a
-fetcher and an update to this record.
+values ([0026](0026-builder-pins-update-path.md)). This lens reviews any
+Dependabot pull request, including the Docker bumps #26 adds; it reads
+action pins only, so a Docker digest bump has no fetcher yet, its lines
+are not pins, and the review is held for a person.
+
+The scripted job's pull requests are not routed to this lens yet. They
+are opened by hive-steward on `pins/` branches, not by Dependabot, so
+the gate treats them as a person's pull request: the 0017 review, or a
+refusal when `review.human_prs` is off. No hold applies to them.
+Routing them needs the gate to trust the steward's login (a new trust
+check, with its own policy key) and a fetcher for env-pin bumps; both
+are later work and need an update to this record.
 
 ## Consequences
 
