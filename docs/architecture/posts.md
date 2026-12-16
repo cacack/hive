@@ -155,6 +155,22 @@ when they match. A rejection posts nothing: the run fails instead.
 | --- | --- | --- |
 | Ranking | Product owner: N triaged issues, ranked. | Always. Action needed (maintainer): add `ready` to the issues to build, from the top. It names the build limit when it is reached. |
 
+## Explorer issues
+
+The Explorer's post is an issue its act script opens
+([0031](../decisions/0031-explorer-recommends-improvements.md)), labeled
+`source:explorer` and nothing else. It has no marker and no HTML at all,
+because the pre-screen holds any body with an HTML comment and the
+Explorer's issues get no exemption. The summary sits after a fixed
+`**Summary.**` label. The key points are the kind, the file and the test
+to add, each after a fixed label; the script parses the kind and the file
+back for its duplicate check. A fixed closing line says the Planner
+triages it and a maintainer decides.
+
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Issue (one recommendation) | Explorer: recommends a test. | None. The Planner triages it next, like any issue. |
+
 ## Gallery
 
 [`tests/snapshots/`](../../tests/snapshots/) holds one rendered sample of

@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["recommendations"],
+  "properties": {
+    "recommendations": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "kind", "file", "summary", "test"],
+        "properties": {
+          "title": { "type": "string", "maxLength": 100 },
+          "kind": { "type": "string", "enum": ["untested-code", "unchecked-behavior"] },
+          "file": { "type": "string", "maxLength": 200 },
+          "summary": { "type": "string", "maxLength": 600 },
+          "test": { "type": "string", "maxLength": 400 }
+        }
+      }
+    }
+  }
+}

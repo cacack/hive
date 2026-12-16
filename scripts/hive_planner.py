@@ -36,7 +36,7 @@ STOP_LABEL = "agent-stop"
 # label. HALT_LABEL stops every role; HALT_LABEL + ":" + a role stops that one.
 HALT_LABEL = "hive-stop"
 ROLES = frozenset({"planner", "builder", "inspector", "judge", "reconciler",
-                   "product-owner"})
+                   "product-owner", "explorer"})
 DONE_LABEL = "triaged"
 INTAKE_LABEL = "needs-triage"
 HUMAN_LABEL = "needs-human"

@@ -32,6 +32,10 @@ Check these in order, most stuck first:
    - prefer high value and low effort (the `value:` and `effort:`
      labels).
 
+When a spike's decision record merges, file its follow-up issue yourself
+from the section the record gives for it. The Builder can't file issues,
+so a spike's criteria ask only for that section.
+
 The `beekeeper` skill gathers all of this in a Claude Code session and
 proposes what to mark `ready` next. hive's own repository loads it; any
 other installs it from hive's marketplace
@@ -76,9 +80,9 @@ is already running finishes but writes nothing; cancel it with
 `gh run cancel` if you need it to stop sooner.
 
 To stop one role only, create `hive-stop:ROLE` instead, where ROLE is
-`planner`, `builder`, `inspector`, `judge`, `reconciler` or
-`product-owner`. Any other
-name after the colon stops every role. Case doesn't matter.
+`planner`, `builder`, `inspector`, `judge`, `reconciler`, `product-owner`
+or `explorer`. Any other name after the colon stops every role. Case
+doesn't matter.
 
 Check whether it is on:
 
