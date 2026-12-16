@@ -1,0 +1,83 @@
+name: Review relay
+
+# Turns a maintainer's "Request changes" review on a Builder pull request
+# into its issue's `rework` state, and starts the Builder (decision 0024).
+# One job, no AI, GITHUB_TOKEN only.
+#
+# A label GITHUB_TOKEN sets starts no workflow, so the job dispatches the
+# Builder's caller itself, with the review's URL. The Builder's gate reads
+# that review back and checks it; the dispatch alone proves nothing.
+
+on:
+  workflow_call:
+    inputs:
+      builder-workflow:
+        description: The caller's Builder workflow file, e.g. hive-builder.yml.
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: hive-review-relay-${{ github.repository }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    if: github.event_name == 'pull_request_review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # the hive checkout
+      issues: write # rework, in place of in-review or inspected
+      pull-requests: read
+      actions: write # dispatch the caller's Builder workflow
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      # The event's payload only says where to look: the script reads the
+      # review, the pull request, the reviewer's access and the issue back
+      # from GitHub, and reads the stop switch.
+      - name: Check the review
+        id: relay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REVIEW_URL: ${{ github.event.review.html_url }}
+        run: |
+          set +e
+          python3 .hive/scripts/hive_builder.py relay --repo "$REPO" \
+            --review-url "$REVIEW_URL" --output "$GITHUB_OUTPUT"
+          status=$?
+          set -e
+          case "$status" in
+            0|3) ;;
+            *) exit "$status" ;;
+          esac
+
+      # GITHUB_TOKEN's label events start no workflows, so this can't loop.
+      # Removing a label the issue doesn't have is a no-op.
+      - name: Move the issue to rework and start the Builder
+        if: steps.relay.outputs.issue != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ steps.relay.outputs.issue }}
+          BUILDER_WORKFLOW: ${{ inputs.builder-workflow }}
+          REVIEW_URL: ${{ github.event.review.html_url }}
+        run: |
+          gh issue edit "$ISSUE" --repo "$REPO" --add-label rework \
+            --remove-label in-review --remove-label inspected
+          gh workflow run "$BUILDER_WORKFLOW" --repo "$REPO" \
+            -f issue="$ISSUE" -f review="$REVIEW_URL"

@@ -17,6 +17,7 @@ tests/                     Unit tests for the scripts (stdlib unittest)
 .github/workflows/
   <role>.yml               Reusable workflows: gate, think, act
   reconciler.yml           Reusable workflow: the scheduled sweep
+  review-relay.yml         Reusable workflow: a maintainer's review to rework
   ci.yml                   Tests, JSON checks, actionlint
 docs/                      Architecture, brand, decisions, guides, operations
 ```

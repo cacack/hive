@@ -16,6 +16,7 @@ sequenceDiagram
     actor M as Maintainer
     participant I as Issue and pull request
     participant P as Planner
+    participant R as Review relay
     participant B as Builder
     participant N as Inspector
     participant J as Judge
@@ -36,6 +37,11 @@ sequenceDiagram
     alt blocking or major findings
         N->>I: review: request changes, rework (Inspector App)
         I->>B: issues.labeled: rework (two rounds at most)
+    else a maintainer requests changes
+        M->>I: review: request changes
+        I->>R: pull_request_review
+        R->>I: rework (GITHUB_TOKEN)
+        R->>B: workflow_dispatch: issue, review URL
     else no rework needed
         N->>I: review, inspected (Inspector App)
         I->>J: issues.labeled: inspected
@@ -57,10 +63,15 @@ sequenceDiagram
 | Role | Started by | The event exists because | Also started by |
 |---|---|---|---|
 | Planner | `issues.opened`, or `needs-triage` added | A person opened or relabeled the issue | The reconciler, through `workflow_dispatch` |
-| Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | Manual dispatch |
+| Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | Manual dispatch; the review relay, through `workflow_dispatch` |
+| Review relay | `pull_request_review` submitted, "Request changes" on a `hive/issue-N` branch | A maintainer reviewed a Builder pull request ([0024](../decisions/0024-review-relay.md)) | — |
 | Inspector | `in-review` added | The Builder App set it. Events an App causes start workflows; events `GITHUB_TOKEN` causes don't ([0006](../decisions/0006-app-identity-for-act-jobs.md)) | Manual dispatch |
 | Judge | `inspected` added | The Inspector App set it | Manual dispatch |
 | Reconciler | A schedule | — | Manual dispatch (a dry run by default) |
+
+The relay's own `rework` is set with `GITHUB_TOKEN`, so it wakes
+nothing; the relay dispatches the Builder itself, and the Builder's gate
+reads the named review back before that `rework` counts.
 
 The reconciler dispatches only the Planner today. A missed `in-review` or
 `inspected` event is recovered by dispatching that role's caller by hand.
@@ -106,11 +117,11 @@ stateDiagram-v2
     triaged --> ready: maintainer
     ready --> in_progress: Builder claim
     in_progress --> in_review: Builder act
-    in_review --> rework: Inspector, or a maintainer
+    in_review --> rework: Inspector, a maintainer, or the review relay
     in_review --> inspected: Inspector
     rework --> in_progress: Builder claim, rounds 1 and 2
     rework --> needs_human: Builder claim, round 3
-    inspected --> rework: Judge
+    inspected --> rework: Judge, or the review relay
     inspected --> needs_human: Judge
     inspected --> [*]: Judge merges, or a maintainer does
     needs_human --> needs_triage: maintainer, retry
@@ -200,6 +211,7 @@ own App.
 | | think | yes | `GITHUB_TOKEN` | nothing | federation |
 | | act | no | Judge App, `hive-judge` environment | contents (the merge), pull requests, issues | — |
 | Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner | — |
+| Review relay | relay | no | `GITHUB_TOKEN` | issues (`rework`), and dispatching the Builder | — |
 
 Each App is separate, so branch rules can tell the roles apart: a review
 the Builder needs can't come from the Builder, and only the Judge App
@@ -221,7 +233,8 @@ and where they run:
 | Signal | Counts when it comes from | Checked by |
 |---|---|---|
 | `ready` | An account with write access that isn't a bot, per the issue timeline | Builder gate |
-| `rework` | An account with write access, or the App the policy file names in `apps.inspector` or `apps.judge` | Builder gate |
+| `rework` | An account with write access, or the App the policy file names in `apps.inspector` or `apps.judge`; or anyone, when the run names a review the gate reads back as a write-access account's "Request changes" on this issue's open `hive/issue-N` pull request ([0024](../decisions/0024-review-relay.md)) | Builder gate |
+| A review that starts a rework | A `User` account with write access, "Request changes", on an open same-repository `hive/issue-N` pull request whose issue is in `in-review` or `inspected` | Review relay |
 | Any state label | An account with triage access or above, `github-actions[bot]`, or an App the policy file names under `[apps]`. Otherwise the issue is flagged `needs-human` | Reconciler |
 | `needs-triage` as a retry | A person with triage access; that run skips the pre-screen | Planner gate |
 | The review the Judge weighs | The App the policy file names in `apps.inspector` | Judge gate |

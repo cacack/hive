@@ -432,6 +432,15 @@ class ReworkGate(unittest.TestCase):
         return hb.rework_gate(issue(labels), by, permission, list(prs), rounds,
                               trusted)
 
+    def test_checked_review_trusts_the_relays_rework(self):
+        relay = ("github-actions[bot]", "Bot")
+        for checked, rounds, mode in ((True, 1, "rework"), (False, 1, "skip"),
+                                      (True, 3, "cap")):
+            with self.subTest(checked=checked, rounds=rounds):
+                self.assertEqual(hb.rework_gate(
+                    issue(("rework",)), relay, None, list(self.PR), rounds,
+                    (), checked)[0], mode)
+
     def test_maintainer_rework_runs(self):
         self.assertEqual(self.decide(), ("rework", None))
 
@@ -475,6 +484,185 @@ class ReworkGate(unittest.TestCase):
         self.assertEqual(context["pull_request"]["review_comments"][0]["path"],
                          "a.py")
         self.assertNotIn("pull_request", hb.build_context(issue()))
+
+
+class ReviewRelay(unittest.TestCase):
+    """A maintainer's "Request changes" review starts a rework (#76, 0024)."""
+    URL = "https://github.com/o/r/pull/53#pullrequestreview-777"
+
+    def review(self, state="CHANGES_REQUESTED", user_type="User"):
+        return {"state": state, "user": {"login": "maint", "type": user_type}}
+
+    def pr(self, ref="hive/issue-45", head_repo="o/r", state="open"):
+        return {"state": state,
+                "head": {"ref": ref, "repo": {"full_name": head_repo}}}
+
+    def why(self, review=None, pr=None, permission="write"):
+        return hb.review_why(review or self.review(), pr or self.pr(), "o/r",
+                             permission)
+
+    # -- review_why ----------------------------------------------------------
+
+    def test_maintainer_request_counts(self):
+        self.assertIsNone(self.why())
+        self.assertIsNone(self.why(permission="admin"))
+
+    def test_other_review_states_do_not_count(self):
+        for state in ("APPROVED", "COMMENTED", "DISMISSED", "PENDING"):
+            with self.subTest(state=state):
+                self.assertIn("does not request changes",
+                              self.why(self.review(state=state)))
+
+    def test_reviewer_without_write_access_does_not_count(self):
+        for permission in ("read", "triage", "none", None):
+            with self.subTest(permission=permission):
+                self.assertIn("without write access",
+                              self.why(permission=permission))
+
+    def test_bot_review_does_not_count(self):
+        self.assertIn("Bot", self.why(self.review(user_type="Bot")))
+
+    def test_other_branches_do_not_count(self):
+        for ref in ("main", "feature/x", "hive/issue-", "hive/issue-0",
+                    "hive/issue-45x", "claude/issue-45"):
+            with self.subTest(ref=ref):
+                self.assertIn("hive/issue-N", self.why(pr=self.pr(ref=ref)))
+
+    def test_fork_branch_does_not_count(self):
+        self.assertIn("another repository",
+                      self.why(pr=self.pr(head_repo="evil/r")))
+
+    def test_closed_pull_request_does_not_count(self):
+        self.assertIn("not open", self.why(pr=self.pr(state="closed")))
+
+    def test_review_url_parses(self):
+        self.assertEqual(hb.parse_review_url(self.URL), ("o/r", 53, 777))
+        for url in ("", "https://github.com/o/r/pull/53",
+                    "https://evil.example/o/r/pull/53#pullrequestreview-777",
+                    self.URL + "x", "https://github.com/o/r/issues/53"):
+            with self.subTest(url=url):
+                self.assertIsNone(hb.parse_review_url(url))
+
+    # -- relay_why ------------------------------------------------------------
+
+    def test_relay_moves_an_issue_in_review(self):
+        for label in ("in-review", "inspected"):
+            with self.subTest(label=label):
+                self.assertIsNone(hb.relay_why(issue((label,))))
+
+    def test_relay_ignores_a_review_during_an_open_round(self):
+        for labels in (("rework",), ("in-progress",), ("in-review", "rework")):
+            with self.subTest(labels=labels):
+                self.assertIn("already open", hb.relay_why(issue(labels)))
+
+    def test_relay_ignores_other_states(self):
+        self.assertIn("neither", hb.relay_why(issue(("ready",))))
+        self.assertEqual(hb.relay_why(issue(("in-review",), state="CLOSED")),
+                         "issue is not open")
+        for label in ("agent-stop", "needs-human"):
+            with self.subTest(label=label):
+                self.assertIn(label, hb.relay_why(issue(("in-review", label))))
+
+    # -- the commands, against a fake GitHub ---------------------------------
+
+    def fake_gh(self, review=None, pr=None, permission="write",
+                labels=("in-review",), rework_by=("github-actions[bot]", "Bot"),
+                rework_count=1, halt=()):
+        review, pr = review or self.review(), pr or self.pr()
+
+        def gh_json(*args):
+            joined = " ".join(args)
+            if args[:2] == ("label", "list"):
+                return [{"name": n} for n in halt]
+            if "/reviews/777" in joined:
+                return review
+            if "/collaborators/" in joined:
+                return {"permission": permission}
+            if "repos/o/r/pulls/53" in joined:
+                return pr
+            if args[:2] == ("issue", "view"):
+                return issue(labels)
+            if args[:2] == ("pr", "list"):
+                return [{"number": 53}]
+            if "/timeline" in joined:
+                return [[{"event": "labeled", "label": {"name": "rework"},
+                          "actor": {"login": rework_by[0],
+                                    "type": rework_by[1]}}
+                         for _ in range(rework_count)]]
+            raise AssertionError(f"unexpected gh call: {joined}")
+        return mock.patch.object(hb.hp, "gh_json", side_effect=gh_json)
+
+    def run_main(self, *argv):
+        import io
+        from contextlib import redirect_stdout
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as out, \
+                redirect_stdout(io.StringIO()) as printed:
+            status = hb.main([*argv, "--output", out.name])
+            return status, out.read(), printed.getvalue()
+
+    def relay(self, **kw):
+        with self.fake_gh(**kw):
+            return self.run_main("relay", "--repo", "o/r",
+                                 "--review-url", self.URL)
+
+    def test_relay_command_names_the_issue(self):
+        status, out, _ = self.relay()
+        self.assertEqual((status, out), (0, "issue=45\n"))
+
+    def test_relay_command_skips_without_write_access(self):
+        status, out, printed = self.relay(permission="read")
+        self.assertEqual((status, out), (3, ""))
+        self.assertIn("without write access", printed)
+
+    def test_relay_command_skips_other_branches(self):
+        status, out, _ = self.relay(pr=self.pr(ref="feature/x"))
+        self.assertEqual((status, out), (3, ""))
+
+    def test_relay_command_skips_during_rework(self):
+        status, _, printed = self.relay(labels=("rework",))
+        self.assertEqual(status, 3)
+        self.assertIn("already open", printed)
+
+    def test_relay_command_obeys_the_stop_switch(self):
+        status, _, printed = self.relay(halt=("hive-stop",))
+        self.assertEqual(status, 3)
+        self.assertIn("hive-stop", printed)
+
+    def gate(self, review_url=URL, **kw):
+        kw.setdefault("labels", ("rework",))
+        with self.fake_gh(**kw):
+            args = ["gate", "--repo", "o/r", "--issue", "45"]
+            if review_url is not None:
+                args += ["--review-url", review_url]
+            return self.run_main(*args)
+
+    def test_gate_accepts_the_relays_rework_with_a_checked_review(self):
+        status, out, _ = self.gate()
+        self.assertEqual(status, 0)
+        self.assertIn("mode=rework", out)
+
+    def test_gate_still_ignores_an_untrusted_bots_rework(self):
+        status, _, printed = self.gate(review_url=None)
+        self.assertEqual(status, 3)
+        self.assertIn("trusted reviewer", printed)
+
+    def test_gate_rechecks_the_review(self):
+        for kw, reason in (({"permission": "read"}, "without write access"),
+                           ({"review": self.review(state="APPROVED")},
+                            "does not request changes"),
+                           ({"pr": self.pr(ref="hive/issue-46")},
+                            "another issue"),
+                           ({"review_url": "https://github.com/x/r/pull/53"
+                             "#pullrequestreview-777"}, "another repository")):
+            with self.subTest(reason=reason):
+                status, _, printed = self.gate(**kw)
+                self.assertEqual(status, 3)
+                self.assertIn(reason, printed)
+
+    def test_relayed_third_round_goes_to_a_person(self):
+        status, out, _ = self.gate(rework_count=3)
+        self.assertEqual(status, 0)
+        self.assertIn("mode=cap", out)
 
 
 class FailureRecord(unittest.TestCase):
