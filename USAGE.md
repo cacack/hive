@@ -285,6 +285,67 @@ To ask for changes on a Builder pull request, review it, then add
 moves the issue back to `in-review`. After two rounds, a third `rework`
 gets `needs-human` instead ([0012](docs/decisions/0012-rework-is-an-issue-state.md)).
 
+### Optional: start a rework from your review
+
+With the review relay, a "Request changes" review on a Builder pull
+request is enough: no label by hand
+([0025](docs/decisions/0025-review-relay.md)). The relay moves the issue
+from `in-review` or `inspected` to `rework` and dispatches the Builder's
+caller with the review's URL; the Builder's gate reads that review back
+and checks it before the `rework` counts. Rounds count the same as a
+hand-added `rework`. A review from an account without write access, on
+another branch, or while a round is already open changes nothing.
+
+Give the Builder's caller a `review` dispatch input and pass it on:
+
+```yaml
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to build
+        type: number
+        required: true
+      review:
+        description: Set by the review relay
+        type: string
+        required: false
+# ...
+    with:
+      issue-number: ${{ fromJSON(github.event.issue.number || inputs.issue) }}
+      review-url: ${{ inputs.review || '' }}
+```
+
+Add the `review` input before the relay's caller: without it, the
+dispatch fails. Then the relay puts the issue back in the state it found
+and its run fails.
+
+`.github/workflows/hive-review-relay.yml`:
+
+```yaml
+name: Hive Review Relay
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  relay:
+    if: github.event.review.state == 'changes_requested' && startsWith(github.event.pull_request.head.ref, 'hive/issue-')
+    uses: cacack/hive/.github/workflows/review-relay.yml@<commit-sha> # vX.Y.Z
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: write
+    with:
+      builder-workflow: hive-builder.yml
+```
+
+The relay holds no Claude token and no App token, so it needs no
+federation event and no environment.
+
 The secrets exist only in the `hive-builder` environment. GitHub gives a
 reusable workflow environment secrets only when the caller passes them by
 name; hive's act job, which names the environment, receives them. Left
@@ -308,7 +369,7 @@ allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
 workflows and never ships in your package, so a scoped exemption fits:
 
 ```yaml
-allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml
+allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml, pkg:githubactions/cacack/hive/.github/workflows/review-relay.yml
 ```
 
 The list names every reusable workflow in `.github/workflows/` that

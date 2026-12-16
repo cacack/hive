@@ -19,6 +19,14 @@ on:
         description: Issue to build. It must hold `ready`.
         type: number
         required: true
+      review-url:
+        description: >-
+          Set by the review relay's dispatch (decision 0025): the maintainer
+          review that moved the issue to `rework`. The gate reads the review
+          back and checks it before that `rework` counts.
+        type: string
+        required: false
+        default: ""
       anthropic-organization-id:
         description: Anthropic organization UUID (an identifier, not a secret).
         type: string
@@ -151,6 +159,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
           OVERRIDE: ${{ inputs.target-repository }}
           TRUSTED: ${{ steps.policy.outputs.trusted-reviewer-apps }}
+          REVIEW_URL: ${{ inputs.review-url }}
         run: |
           if [ -n "$OVERRIDE" ] && [ "$DRY_RUN" != true ]; then
             echo "target-repository is only for dry runs" >&2
@@ -160,7 +169,8 @@ jobs:
           [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           set +e
           python3 .hive/scripts/hive_builder.py gate --repo "$TARGET" --issue "$ISSUE" \
-            --trusted-apps "$TRUSTED" --output "$GITHUB_OUTPUT" "${flags[@]}"
+            --trusted-apps "$TRUSTED" --review-url "$REVIEW_URL" \
+            --output "$GITHUB_OUTPUT" "${flags[@]}"
           status=$?
           set -e
           case "$status" in

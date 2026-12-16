@@ -39,7 +39,7 @@ import hive_planner as hp
 
 MARKER = f"<!-- hive:inspector v{hp.VERSION} -->"
 HUMAN_MERGE_LABEL = "human-merge"
-INSPECTED_LABEL = "inspected"  # reviewed; the Judge rules next (0015)
+INSPECTED_LABEL = hb.INSPECTED_LABEL
 SEVERITIES = ("blocking", "major", "minor")
 MAX_LEN = {"summary": 600, "criterion": 300, "note": 300, "path": 200,
            "title": 120, "detail": 400, "question": 400}
