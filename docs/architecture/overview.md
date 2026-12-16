@@ -16,8 +16,11 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Judge | deciding | A Builder pull request reaches `inspected` | Rules merge, rework or human on a third model; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | v0.5 |
 
 Three more roles are designed and not built. An **Explorer** (acting)
-scouts on a schedule for upstream changes and ideas, and hands survey
-issues to the Planner. An **Oracle** (deciding) answers whether a proposal
+scouts on a schedule. First it recommends test and documentation
+improvements to its own repository as issues labeled `source:explorer`, at
+most 3 per run ([0024](../decisions/0024-explorer-recommends-improvements.md)).
+Later it scouts for upstream changes and ideas, and hands survey issues to
+the Planner. An **Oracle** (deciding) answers whether a proposal
 serves the maintainer's stated goals; it never adds to them. A
 **Chronicler** (acting) reads the [run records](#run-records) and proposes
 changes to charters, overlays and thresholds, which a maintainer approves.
