@@ -519,10 +519,10 @@ what waits on you, whether a release or pin move is due, and which
 its own plugin, never loaded into a role
 ([0024](docs/decisions/0024-maintainer-skills-plugin.md)). Releases after
 v0.5.13 carry it. Install it at the release your workflows pin, from the
-repository's root:
+repository's root, with `<tag>` set to that release (later than v0.5.13):
 
 ```bash
-claude plugin marketplace add cacack/hive@v0.1.0 --scope project
+claude plugin marketplace add cacack/hive@<tag> --scope project
 claude plugin install beekeeper@hive --scope project
 ```
 
