@@ -155,15 +155,17 @@ def apply_cap(decisions, max_dispatch):
 def apply_build_slots(decisions, issues, max_in_flight, builder_workflow):
     """Start the Builder for the oldest issues waiting with `ready`, one per
     slot free under builder.max_in_flight. Its own cap, apart from
-    max_dispatch. Without a limit nothing waits: each `ready` started its
-    own build, so a waiting issue is left alone, as before the limit."""
-    free = max_in_flight - len(hb.in_flight(issues))
+    max_dispatch. Without a limit every slot is free, so an issue left
+    waiting when the limit was removed still starts; the Builder's gate
+    skips one that is already building."""
+    if max_in_flight:
+        free = max_in_flight - len(hb.in_flight(issues))
+    else:
+        free = len(decisions)
     out = []
     for number, d in sorted(decisions, key=lambda pair: pair[0]):
         if d.action == WAIT:
-            if not max_in_flight:
-                d = Decision(SKIP, f"has {hb.READY_LABEL}; nothing due")
-            elif not builder_workflow:
+            if not builder_workflow:
                 d = Decision(SKIP, f"has {hb.READY_LABEL}; no builder "
                                    "workflow to dispatch")
             elif free > 0:

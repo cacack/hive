@@ -152,10 +152,10 @@ summary lists what it would do. The schedule runs for real. To backfill
 older issues, dispatch it with an earlier `since`; `max-dispatch`
 (default 5) still caps each sweep.
 
-With the Builder (step 7) and a build limit, `builder.max_in_flight` in
-[the policy file](#the-policy-file), add `builder-workflow:
-hive-builder.yml`. The sweep then starts the oldest issue waiting with
-`ready` when a slot frees.
+With the Builder (step 7), add `builder-workflow: hive-builder.yml`. The
+sweep then starts each issue waiting with `ready`, oldest first, one per
+slot free under a build limit, `builder.max_in_flight` in
+[the policy file](#the-policy-file); without a limit, every one.
 
 The Planner drafts acceptance criteria to the maintainer's issue standard
 (the `issue-standards` skill in `cacack/claude-code-plugins`), read as a
@@ -303,7 +303,8 @@ To limit how many issues the Builder has in flight at once, set
 `builder.max_in_flight` in [the policy file](#the-policy-file). An issue
 marked `ready` at the limit waits with `ready`; its run skips and says how
 many are in flight. The reconciler starts it when a slot frees, if its
-caller names `builder-workflow` (step 4)
+caller names `builder-workflow` (step 4); without that input it keeps
+`ready` until you add it again
 ([0024](docs/decisions/0024-build-limit.md)).
 
 Changes the Builder must never push belong in `builder.protected_paths`

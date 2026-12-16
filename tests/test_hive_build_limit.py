@@ -219,9 +219,16 @@ class ReconcilerWaits(unittest.TestCase):
         rows = self.slots([5], in_flight=3, limit=2)
         self.assertEqual(rows[5].action, hr.SKIP)
 
-    def test_without_a_limit_nothing_is_dispatched(self):
-        rows = self.slots([5], in_flight=0, limit=0)
-        self.assertEqual(rows[5], hr.Decision(hr.SKIP, "has ready; nothing due"))
+    def test_without_a_limit_every_waiting_issue_is_dispatched(self):
+        # An issue that waited under a limit since removed is not stranded.
+        rows = self.slots([12, 5], in_flight=4, limit=0)
+        self.assertEqual(rows[5].action, hr.BUILD)
+        self.assertEqual(rows[12].action, hr.BUILD)
+
+    def test_without_a_limit_or_a_builder_workflow_nothing_is_dispatched(self):
+        rows = self.slots([5], in_flight=0, limit=0, workflow="")
+        self.assertEqual(rows[5].action, hr.SKIP)
+        self.assertIn("no builder workflow", rows[5].reason)
 
     def test_without_a_builder_workflow_nothing_is_dispatched(self):
         rows = self.slots([5], in_flight=0, limit=2, workflow="")

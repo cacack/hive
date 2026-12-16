@@ -57,6 +57,10 @@ dropped silently.
   free. Each costs one gate job and no model time.
 - The gate and the claim job each list the open issues once more, only
   when the limit is set.
-- The reconciler dispatches the Builder only with a limit set and a
-  `builder-workflow` named. Without a limit nothing waits, so nothing is
-  dispatched.
+- The reconciler dispatches the Builder only with a `builder-workflow`
+  named. Without a limit every slot is free, so it dispatches every
+  issue with `ready`: one that waited under a limit since removed still
+  starts, and a duplicate of a build already under way skips at the gate.
+- With a limit set and no `builder-workflow`, a waiting issue keeps
+  `ready` until a maintainer adds it again. The sweep summary lists it as
+  "no builder workflow to dispatch".

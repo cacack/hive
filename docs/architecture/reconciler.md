@@ -21,8 +21,8 @@ For every open issue (pull requests excluded), in order of issue number:
 | No state label, past the grace period | **Queue:** add `needs-triage`, then dispatch the Planner. |
 | `needs-triage`, set less than `stuck-after` ago | **Dispatch** the Planner (again). |
 | `needs-triage`, set `stuck-after` ago or longer | Flag `needs-human`: "waiting for the Planner since ...". Don't dispatch. |
-| `ready`, with `builder.max_in_flight` set and a slot free | **Build:** dispatch the Builder, oldest issue first, one per free slot ([0024](../decisions/0024-build-limit.md)). |
-| `ready`, otherwise | Nothing. Without a limit, `ready` started its own build. |
+| `ready`, with `builder-workflow` named and a slot free | **Build:** dispatch the Builder, oldest issue first, one per free slot; without `builder.max_in_flight` every slot is free ([0024](../decisions/0024-build-limit.md)). |
+| `ready`, otherwise | Nothing. With no `builder-workflow`, the summary says so. |
 | Any other state | Nothing. Later roles add rows here. |
 
 "Set ... ago" is read from the issue timeline: the most recent
@@ -62,7 +62,8 @@ trigger the caller's `labeled` event; it dispatches explicitly instead.
   open issues with `in-progress`, `rework`, `in-review` or `inspected`.
   This cap is the Builder's own; it doesn't share `max-dispatch`. The
   caller names its Builder workflow in `builder-workflow`; without one,
-  nothing is dispatched.
+  nothing is dispatched, and an issue that waited keeps `ready` until a
+  maintainer adds it again. Without a limit every slot is free.
 - **Grace period** (default 30 minutes) before an unlabeled issue counts
   as missed.
 - **`stuck-after`** (default 6 hours) before a queued issue is flagged

@@ -2,7 +2,7 @@ name: Reconciler
 
 # A scheduled sweep that restarts work events missed: it reads every open
 # issue's labels, dispatches the Planner where it is due, dispatches the
-# Builder when a slot frees under builder.max_in_flight, and flags stuck or
+# Builder for issues waiting with `ready` under builder.max_in_flight, and flags stuck or
 # invalid issues for a person. One job, no AI. See
 # docs/architecture/reconciler.md.
 
@@ -19,10 +19,10 @@ on:
         required: true
       builder-workflow:
         description: >-
-          The caller's Builder workflow file, e.g. hive-builder.yml. With
-          builder.max_in_flight set in `.github/hive/hive.toml`, the sweep
-          dispatches it for the oldest issue waiting with `ready` when a
-          build slot frees.
+          The caller's Builder workflow file, e.g. hive-builder.yml. The
+          sweep dispatches it for issues waiting with `ready`, oldest first,
+          one per slot free under builder.max_in_flight in
+          `.github/hive/hive.toml`; without a limit, every one.
         type: string
         required: false
         default: ""
