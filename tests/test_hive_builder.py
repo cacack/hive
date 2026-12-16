@@ -274,6 +274,59 @@ class TitleSplit(unittest.TestCase):
         self.assertEqual(plan["pr_title"], "ci: x")
 
 
+class PlainTitle(unittest.TestCase):
+    """`builder.pr_title = "plain"` rewrites a conventional title before the
+    pull request opens; without it the title passes unchanged."""
+
+    def plan(self, pr_title, rule):
+        return hb.make_plan(diff(), fields(pr_title=pr_title), 45, PROTECTED,
+                            RUN_URL, pr_title_rule=rule)
+
+    def test_plain_strips_a_conventional_prefix(self):
+        for given, want in (
+                ("fix(deps): pin the action", "Pin the action"),
+                ("ci: run actionlint", "Run actionlint"),
+                ("feat!: drop the legacy inputs", "Drop the legacy inputs"),
+                ("refactor(builder)!: split the gate", "Split the gate")):
+            with self.subTest(given=given):
+                plan = self.plan(given, "plain")
+                self.assertEqual(plan["pr_title"], want)
+                self.assertEqual(plan["retitled"], given)
+                self.assertEqual(plan["title"],
+                                 "ci: enforce an 80% coverage floor")
+
+    def test_plain_keeps_a_plain_sentence(self):
+        for given in ("Pin the action", "Note the 0.5: release",
+                      "Fix: a capitalized word is not a type",
+                      "fix:no space after the colon"):
+            with self.subTest(given=given):
+                plan = self.plan(given, "plain")
+                self.assertEqual(plan["pr_title"], given)
+                self.assertNotIn("retitled", plan)
+
+    def test_any_keeps_a_conventional_title(self):
+        for rule in ("any", None):
+            with self.subTest(rule=rule):
+                plan = (self.plan("fix(deps): pin it", rule) if rule else
+                        hb.make_plan(diff(), fields(pr_title="fix(deps): pin it"),
+                                     45, PROTECTED, RUN_URL))
+                self.assertEqual(plan["pr_title"], "fix(deps): pin it")
+                self.assertNotIn("retitled", plan)
+
+    def test_the_rewritten_title_opens_the_pull_request(self):
+        plan = self.plan("ci: run actionlint", "plain")
+        with mock.patch.object(hb, "commit_patch"), \
+                mock.patch.object(hb, "git"), \
+                mock.patch.object(hb.hp, "gh"), \
+                mock.patch.object(hb.subprocess, "run") as run, \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
+            run.return_value.stdout = "x"
+            hb.apply_plan(plan, "o/r", 45, RUN_URL, "w", "p", ("n", "e"))
+        create = [c.args[0] for c in run.call_args_list
+                  if c.args[0][:3] == ["gh", "pr", "create"]][0]
+        self.assertEqual(create[create.index("--title") + 1], "Run actionlint")
+
+
 class Plan(unittest.TestCase):
     def test_pr_plan(self):
         plan = hb.make_plan(diff(), fields(), 45, PROTECTED, RUN_URL)

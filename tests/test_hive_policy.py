@@ -27,6 +27,7 @@ judge = "hive-judge"
 [builder]
 protected_paths = ["infra/", "Makefile"]
 setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
+pr_title = "plain"
 
 [review]
 dependency_lockfile = "uv.lock"
@@ -96,7 +97,8 @@ class Parse(unittest.TestCase):
                      "judge": "hive-judge"},
             "builder": {"protected_paths": ("infra/", "Makefile"),
                         "setup_hosts": ("dl.google.com", "proxy.golang.org",
-                                        "sum.golang.org")},
+                                        "sum.golang.org"),
+                        "pr_title": "plain"},
             "review": {"dependency_lockfile": "uv.lock", "human_prs": True},
             "merge": {"ordinary": "auto", "human_merge_paths": (
                 "pyproject.toml", "src/pkg/commands*.py")}})
@@ -104,7 +106,8 @@ class Parse(unittest.TestCase):
     def test_an_empty_file_is_all_defaults(self):
         self.assertEqual(hpol.parse(""), {
             "apps": {"builder": "", "inspector": "", "judge": ""},
-            "builder": {"protected_paths": (), "setup_hosts": ()},
+            "builder": {"protected_paths": (), "setup_hosts": (),
+                        "pr_title": "any"},
             "review": {"dependency_lockfile": "", "human_prs": False},
             "merge": {"ordinary": "human", "human_merge_paths": ()}})
 
@@ -252,6 +255,18 @@ class Parse(unittest.TestCase):
         self.assert_invalid('[builder]\nsetup_hosts = [1]\n',
                             "an item of builder.setup_hosts is not a string")
 
+    def test_reads_the_pr_title_rule(self):
+        for value in ("any", "plain"):
+            with self.subTest(value=value):
+                policy = hpol.parse(f'[builder]\npr_title = "{value}"\n')
+                self.assertEqual(policy["builder"]["pr_title"], value)
+
+    def test_rejects_an_unknown_pr_title_rule(self):
+        for value in ('"conventional"', '"Plain"', '""', "true"):
+            with self.subTest(value=value):
+                with self.assertRaises(hpol.PolicyError):
+                    hpol.parse(f"[builder]\npr_title = {value}\n")
+
     def test_rejects_setup_hosts_that_are_not_a_list(self):
         for value in ('"dl.google.com"', "true", "443"):
             with self.subTest(value=value):
@@ -368,6 +383,14 @@ class ResolveWithoutAFile(unittest.TestCase):
             settings, _ = hpol.resolve("builder", None, inputs)
             self.assertEqual(settings["setup-hosts"], "")
 
+    def test_pr_title_is_any_without_a_file(self):
+        settings, _ = hpol.resolve("builder", None, LEGACY["builder"])
+        self.assertEqual(settings["pr-title"], "any")
+
+    def test_pr_title_has_no_input(self):
+        with self.assertRaises(ValueError):
+            hpol.resolve("builder", None, {"pr-title": "plain"})
+
     def test_setup_hosts_have_no_input(self):
         for policy in (None, hpol.parse(FULL)):
             with self.subTest(policy=policy):
@@ -381,7 +404,7 @@ class ResolveWithoutAFile(unittest.TestCase):
             "dependency-lockfile": ""}, []))
         self.assertEqual(hpol.resolve("builder", None, {}), (
             {"protected-paths": "", "trusted-reviewer-apps": "",
-             "setup-hosts": ""}, []))
+             "setup-hosts": "", "pr-title": "any"}, []))
 
     def test_every_role_resolves_the_legacy_input_names(self):
         self.assertEqual(
@@ -399,7 +422,8 @@ class ResolveWithAFile(unittest.TestCase):
             "protected-paths": "infra/,Makefile",
             "trusted-reviewer-apps": "hive-inspector,hive-judge",
             "setup-hosts": "dl.google.com:443 proxy.golang.org:443 "
-                           "sum.golang.org:443"}, []))
+                           "sum.golang.org:443",
+            "pr-title": "plain"}, []))
 
     def test_setup_hosts_are_empty_unless_the_file_lists_them(self):
         for text, value in (
@@ -444,7 +468,7 @@ class ResolveWithAFile(unittest.TestCase):
         policy = hpol.parse("")
         expected = {
             "builder": {"protected-paths": "", "trusted-reviewer-apps": "",
-                        "setup-hosts": ""},
+                        "setup-hosts": "", "pr-title": "any"},
             "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
                           "reviewer-login": "", "builder-login": "",
                           "human-prs": "false"},
