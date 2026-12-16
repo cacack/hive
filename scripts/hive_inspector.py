@@ -7,7 +7,7 @@ Two modes, chosen per run. Issue mode (`--issue N`) reviews the Builder's
 pull request for an issue in `in-review`. Pull-request mode (`--pr N`)
 reviews, on request, a pull request with no hive issue behind it: one a
 person or a local AI session opened. A Dependabot pull request takes the
-bump lens instead (decision 0028): the Inspector reads what changed
+bump lens instead (decision 0029): the Inspector reads what changed
 upstream and judges it against the repository's controls, and the post is
 a plain comment, written with a token that can't approve or merge.
 
@@ -54,7 +54,7 @@ MAX_LEN = {"summary": 600, "criterion": 300, "note": 300, "path": 200,
            "title": 120, "detail": 400, "question": 400, "dependency": 100,
            "change": 400, "evidence": 200}
 MAX_ITEMS = {"criteria": 10, "findings": 15, "changes": 15, "evidence": 20}
-# The bump lens (0028). GitHub sets a pull request's author; text can't.
+# The bump lens (0029). GitHub sets a pull request's author; text can't.
 DEPENDABOT = "app/dependabot"
 BUMP_AREAS = ("permissions", "defaults", "tools")
 BUMP_VERDICTS = ("safe", "needs_person")
@@ -605,7 +605,7 @@ def post_json(path, payload):
 
 def apply_bump(plan, repo, pr, run_url):
     """A bump review touches only the pull request, through the issues API:
-    a label and a comment. Its token can't write a review (0028)."""
+    a label and a comment. Its token can't write a review (0029)."""
     if plan.get("matches"):
         post_json(f"repos/{repo}/issues/{pr}/labels",
                   {"labels": [HUMAN_MERGE_LABEL]})
@@ -827,7 +827,7 @@ def main(argv=None):
             why, pr = halt, None
         elif human_pr and is_dependabot(pr := fetch_pr(args.repo, args.pr)):
             # GitHub sets the author, so this is the one place the bump
-            # lens is chosen (0028).
+            # lens is chosen (0029).
             mode = "bump"
             enabled = args.dependency_bumps == "true"
             reviewed = (fetch_bump_heads(args.repo, args.pr, args.reviewer)

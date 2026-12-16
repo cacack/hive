@@ -152,6 +152,11 @@ summary lists what it would do. The schedule runs for real. To backfill
 older issues, dispatch it with an earlier `since`; `max-dispatch`
 (default 5) still caps each sweep.
 
+With the Builder (step 7), add `builder-workflow: hive-builder.yml`. The
+sweep then starts each issue waiting with `ready`, oldest first, one per
+slot free under a build limit, `builder.max_in_flight` in
+[the policy file](#the-policy-file); without a limit, every one.
+
 The Planner drafts acceptance criteria to the maintainer's issue standard
 (the `issue-standards` skill in `cacack/claude-code-plugins`), read as a
 file at the commit in hive's `.github/plugins.sha`. The Builder's review
@@ -361,6 +366,14 @@ the commit subject. A repository that wants plain titles also sets
 `builder.pr_title = "plain"` in [the policy file](#the-policy-file), and
 the act job strips a `type:`, `type(scope):` or `type!:` prefix the
 Builder left in, then capitalizes the first letter.
+To limit how many issues the Builder has in flight at once, set
+`builder.max_in_flight` in [the policy file](#the-policy-file). An issue
+marked `ready` at the limit waits with `ready`; its run skips and says how
+many are in flight. The reconciler starts it when a slot frees, if its
+caller names `builder-workflow` (step 4); without that input it keeps
+`ready` until you add it again
+([0028](docs/decisions/0028-build-limit.md)).
+
 Changes the Builder must never push belong in `builder.protected_paths`
 in [the policy file](#the-policy-file); changes it may push but that need a
 human before merging belong in `merge.human_merge_paths` (step 8). Name the
@@ -519,7 +532,7 @@ The gate job's log gives the reason
 The same request on a Dependabot pull request gets a different review:
 the Inspector reads what changed upstream between the old and new pin of
 each action, and judges it against how your workflows use that action
-([0028](docs/decisions/0028-dependency-bump-review.md)). It is off until
+([0029](docs/decisions/0029-dependency-bump-review.md)). It is off until
 the repository opts in, separately from `human_prs`.
 
 1. Move every hive pin to a release that knows the key, and give the
@@ -626,7 +639,7 @@ The `beekeeper` skill is the maintainer's status check: what is stuck,
 what waits on you, whether a release or pin move is due, and which
 `triaged` issues to mark `ready` next. It ships in hive's marketplace as
 its own plugin, never loaded into a role
-([0028](docs/decisions/0024-maintainer-skills-plugin.md)). Releases after
+([0024](docs/decisions/0024-maintainer-skills-plugin.md)). Releases after
 v0.5.13 carry it. Install it at the release your workflows pin, from the
 repository's root, with `<tag>` set to that release (later than v0.5.13):
 
@@ -661,6 +674,7 @@ judge = "my-hive-judge"
 [builder]
 protected_paths = ["docs/security/"]
 setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
+max_in_flight = 2
 pr_title = "plain"
 
 [review]
@@ -676,7 +690,8 @@ human_merge_paths = ["pyproject.toml", "uv.lock"]
 Every key is optional. A missing key grants nothing: no App is trusted
 and merges wait for a person. The two path lists default to empty, which
 adds no paths beyond the floor, so list every path you rely on. The host
-list defaults to empty too, which opens no host beyond hive's fixed ones:
+list defaults to empty too, which opens no host beyond hive's fixed ones.
+Without a build limit, every `ready` issue starts at once:
 
 | Key | Type | Default | Read by | What it sets |
 |---|---|---|---|---|
@@ -685,10 +700,11 @@ list defaults to empty too, which opens no host beyond hive's fixed ones:
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
 | `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
 | `builder.setup_hosts` | list of strings | `[]` | Builder | Hosts the Builder's runner may reach over HTTPS while it sets up the toolchain, beyond hive's fixed ones ([0019](docs/decisions/0019-setup-hosts.md)) |
+| `builder.max_in_flight` | whole number, 1 or more | no limit | Builder, Reconciler | How many issues may be in flight at once: open issues with `in-progress`, `rework`, `in-review` or `inspected`, from claim to merge. A new build waits at the limit with `ready`, and the reconciler starts the oldest waiting issue when a slot frees ([0028](docs/decisions/0028-build-limit.md)) |
 | `builder.pr_title` | `"any"` or `"plain"` | `"any"` | Builder | Whether the Builder's pull request title is used as given (`"any"`) or has a conventional-commit prefix stripped and its first letter capitalized (`"plain"`). The run's log names each rewrite |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
 | `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
-| `review.dependency_bumps` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-dependency-bump), a Dependabot pull request against the repository's controls ([0028](docs/decisions/0028-dependency-bump-review.md)) |
+| `review.dependency_bumps` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-dependency-bump), a Dependabot pull request against the repository's controls ([0029](docs/decisions/0029-dependency-bump-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |
 | `merge.human_merge_paths` | list of strings | `[]` | Inspector | Paths whose changes only a person merges ([0014](docs/decisions/0014-human-merge-paths.md)) |
 

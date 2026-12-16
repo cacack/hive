@@ -32,15 +32,17 @@ HOST = re.compile(rf"(?:{HOST_LABEL}\.)+[a-z]{{1,63}}")
 HOST_MAX = 253
 
 # The schema's one home: table -> key -> (kind, default). A kind is `str`,
-# `bool`, `list` (of strings), or a tuple of the strings allowed. Every
-# default equals the legacy input's default, or is the strict end for a key
-# that never had an input. For the two path lists that default is empty,
-# which protects nothing extra (see LOOSE_WHEN_EMPTY). For the setup hosts
-# empty is the strict end: no egress beyond the Builder's fixed list.
+# `bool`, `int` (1 or more), `list` (of strings), or a tuple of the strings
+# allowed. Every default equals the legacy input's default, or is the strict
+# end for a key that never had an input. For the two path lists that default
+# is empty, which protects nothing extra (see LOOSE_WHEN_EMPTY). For the
+# setup hosts empty is the strict end: no egress beyond the Builder's fixed
+# list. The build limit's default, 0, is no limit, as before the key existed.
 SCHEMA = {
     "apps": {"builder": (str, ""), "inspector": (str, ""), "judge": (str, "")},
     "builder": {"protected_paths": (list, ()),  # beyond hb.PROTECTED_FLOOR
                 "setup_hosts": (list, ()),  # egress the setup step also gets
+                "max_in_flight": (int, 0),  # issues claimed and not merged
                 "pr_title": (PR_TITLE_RULES, "any")},  # "plain": no type prefix
     "review": {"dependency_lockfile": (str, ""),
                "human_prs": (bool, False),  # review non-Builder pull requests
@@ -133,6 +135,14 @@ def parse(text):
                 if not isinstance(given[key], bool):
                     raise PolicyError(f"{where} is not true or false")
                 value = given[key]
+            elif kind is int:
+                # Only a TOML integer: true and "2" are not one. 0 would read
+                # as no limit, so leave the key out for that.
+                if (not isinstance(given[key], int)
+                        or isinstance(given[key], bool) or given[key] < 1):
+                    raise PolicyError(f"{where} is not a whole number of 1 "
+                                      f"or more")
+                value = given[key]
             else:
                 value = check_string(where, given[key])
                 if table == "apps":
@@ -199,6 +209,7 @@ ROLES = {
         "trusted-reviewer-apps": lambda p: join(
             s for s in (p["apps"]["inspector"], p["apps"]["judge"]) if s),
         "setup-hosts": lambda p: endpoints(p["builder"]["setup_hosts"]),
+        "max-in-flight": lambda p: str(p["builder"]["max_in_flight"]),
         "pr-title": lambda p: p["builder"]["pr_title"],
     },
     "inspector": {
@@ -219,12 +230,14 @@ ROLES = {
     },
     "reconciler": {
         "trusted-apps": lambda p: join(s for s in p["apps"].values() if s),
+        "max-in-flight": lambda p: str(p["builder"]["max_in_flight"]),
     },
 }
 
 # Outputs that never had a caller input. `--input` refuses them, and without
 # a file each one is its schema default.
 POLICY_ONLY = frozenset({"human-prs", "dependency-bumps", "setup-hosts",
+                         "max-in-flight",
                          "pr-title"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated

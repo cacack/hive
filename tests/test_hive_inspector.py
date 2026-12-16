@@ -713,7 +713,7 @@ class ContextCommand(unittest.TestCase):
         self.assertIsNone(context["issue"])
 
 
-# The bump lens (0028).
+# The bump lens (0029).
 HEAD = "f" * 40
 UP = ".hive-context/upstream/step-security/harden-runner/"
 DEPENDABOT = {"login": "app/dependabot", "is_bot": True}

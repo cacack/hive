@@ -5,7 +5,8 @@
 
   gate       Decide whether the Builder runs on an issue: open, `ready` added
              last by someone with write access, no stop or human label, no
-             open Builder pull request, a mise.toml in the repository.
+             open Builder pull request, a mise.toml in the repository, and
+             for a new build a free slot under builder.max_in_flight.
   context    Write the issue into the JSON file the Builder reads.
   preflight  Check the think job's patch and fields before anything is
              pushed (decision 0011). Writes a plan: pr or reject.
@@ -48,6 +49,9 @@ REVIEW_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)"
                         r"#pullrequestreview-([1-9]\d*)")
 WRITE_PERMISSIONS = frozenset({"admin", "write"})  # the API reports maintain as write
 BRANCH_PREFIX = "hive/issue-"
+# Claimed and not yet merged: each holds a slot under builder.max_in_flight.
+IN_FLIGHT_LABELS = frozenset({CLAIM_LABEL, REWORK_LABEL, REVIEW_LABEL,
+                              INSPECTED_LABEL})
 
 # Paths the Builder may never change, in every repository. Callers add more.
 # A pattern ending in "/" covers everything under it. `.mcp.json` and
@@ -149,6 +153,11 @@ def fetch_open_builder_prs(repo, number):
                    "--head", f"{BRANCH_PREFIX}{number}", "--json", "number")
 
 
+def fetch_open_issues(repo):
+    return gh_json("issue", "list", "--repo", repo, "--state", "open",
+                   "--limit", "1000", "--json", "number,labels")
+
+
 def has_mise_config(repo):
     for path in ("mise.toml", ".mise.toml"):
         result = subprocess.run(
@@ -182,6 +191,28 @@ def gate(issue, ready_by, permission, open_prs, has_mise):
     if not has_mise:
         return "the repository has no mise.toml"
     return None
+
+
+def in_flight(issues, number=None):
+    """The numbers of the issues in flight, leaving out `number`. Pure."""
+    return sorted(i["number"] for i in issues if i["number"] != number
+                  and hp.label_names(i) & IN_FLIGHT_LABELS)
+
+
+def limit_reason(count, limit):
+    """Why a new build waits, or None. Pure. A limit of 0 is no limit."""
+    if limit and count >= limit:
+        return (f"{count} issue{'' if count == 1 else 's'} in flight, at the "
+                f"limit of {limit} (builder.max_in_flight)")
+    return None
+
+
+def fetch_limit_reason(repo, number, limit):
+    """limit_reason for a new build of `number`, counted live. Nothing is
+    read without a limit."""
+    if not limit:
+        return None
+    return limit_reason(len(in_flight(fetch_open_issues(repo), number)), limit)
 
 
 def rework_gate(issue, rework_by, permission, open_prs, rounds,
@@ -818,7 +849,8 @@ def run_gate(args):
         events = fetch_label_events(args.repo, args.issue, READY_LABEL)
         by = events[-1] if events else None
         why = gate(issue, by, permission_of(args.repo, by), prs,
-                   has_mise_config(args.repo))
+                   has_mise_config(args.repo)) or fetch_limit_reason(
+                       args.repo, args.issue, args.max_in_flight)
         mode = "skip" if why else "build"
     if args.output:
         with open(args.output, "a") as f:
@@ -887,6 +919,9 @@ def main(argv=None):
                    "checked before its rework counts")
     g.add_argument("--output", default=None,
                    help="file to append mode, pr and round to ($GITHUB_OUTPUT)")
+    g.add_argument("--max-in-flight", type=int, default=0,
+                   help="skip a new build while this many issues are in "
+                   "flight; 0 is no limit")
     v = sub.add_parser("relay", help="exit 3 unless a review moves its "
                        "issue to rework")
     v.add_argument("--repo", required=True)
@@ -950,6 +985,9 @@ def main(argv=None):
     h.add_argument("--repo", required=True)
     h.add_argument("--issue", type=int, required=True)
     h.add_argument("--stage", required=True)
+    h.add_argument("--max-in-flight", type=int, default=0,
+                   help="for a new build: also exit 3 while this many issues "
+                   "are in flight; 0 is no limit")
     m = sub.add_parser("merge", help="merge the default branch into a "
                        "rework's checkout, before the session")
     m.add_argument("--workdir", required=True)
@@ -988,12 +1026,13 @@ def main(argv=None):
         return run_relay(args)
 
     if args.command == "halt":
-        halt = hp.fetch_halt(args.repo, "builder")
-        if not halt:
+        why = hp.fetch_halt(args.repo, "builder") or fetch_limit_reason(
+            args.repo, args.issue, args.max_in_flight)
+        if not why:
             return 0
-        print(f"skip: {halt}")
+        print(f"skip: {why}")
         hp.emit_record("run", args.repo, plan_record(
-            {"action": "skip", "reason": halt}, args.issue, args.stage))
+            {"action": "skip", "reason": why}, args.issue, args.stage))
         return 3
 
     if args.command == "merge":

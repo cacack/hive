@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
-"""What a dependency bump changed upstream, fetched as data (decision 0028).
+"""What a dependency bump changed upstream, fetched as data (decision 0029).
 
 The Inspector reviews a Dependabot pull request against the repository's
 controls. It can only read files, so this script fetches what it reads

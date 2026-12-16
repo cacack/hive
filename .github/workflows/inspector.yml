@@ -12,7 +12,7 @@ name: Inspector
 # for that issue. `pr-number` reviews a pull request a person opened, which
 # has no issue: the repository opts in with `review.human_prs`, and the
 # review is always a comment. When that pull request is Dependabot's, the
-# gate picks the bump lens (decision 0028): the repository opts in with
+# gate picks the bump lens (decision 0029): the repository opts in with
 # `review.dependency_bumps`, a script fetches what changed upstream, and the
 # act job posts a plain comment with an App token that can't approve or
 # merge.
@@ -364,7 +364,7 @@ jobs:
             -o -iname .mcp.json -o -iname .claude \) \
             -prune -exec rm -rf {} +
 
-      # Bump lens (0028): the release notes and the compare between the old
+      # Bump lens (0029): the release notes and the compare between the old
       # and new pin of each action the diff moves, written as text files for
       # the model to read. Read-only API calls; nothing upstream runs.
       - name: Fetch upstream changes
@@ -474,7 +474,7 @@ jobs:
           app-id: ${{ secrets.INSPECTOR_APP_ID }}
           private-key: ${{ secrets.INSPECTOR_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
-          # A bump review (0028) can't approve or merge: pull requests stay
+          # A bump review (0029) can't approve or merge: pull requests stay
           # read-only, and its comment and label go through the issues API.
           permission-pull-requests: ${{ needs.gate.outputs.mode == 'bump' && 'read' || 'write' }}
           permission-issues: write

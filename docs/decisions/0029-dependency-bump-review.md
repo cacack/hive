@@ -1,4 +1,4 @@
-# 0028: The Inspector reviews a dependency bump against the repository's controls
+# 0029: The Inspector reviews a dependency bump against the repository's controls
 
 Status: accepted, 2026-12-15. Answers cacack/hive#46. Adds a lens to the
 Inspector's pull-request mode ([0017](0017-human-pr-review.md)). Refers
