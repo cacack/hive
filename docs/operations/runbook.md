@@ -80,8 +80,8 @@ is already running finishes but writes nothing; cancel it with
 `gh run cancel` if you need it to stop sooner.
 
 To stop one role only, create `hive-stop:ROLE` instead, where ROLE is
-`planner`, `builder`, `inspector`, `judge` or `reconciler`. Any other
-name after the colon stops every role. Case doesn't matter.
+`planner`, `builder`, `inspector`, `judge`, `reconciler` or `explorer`.
+Any other name after the colon stops every role. Case doesn't matter.
 
 Check whether it is on:
 

@@ -35,7 +35,8 @@ STOP_LABEL = "agent-stop"
 # The repository-wide stop switch (0023): a repository label, not an issue
 # label. HALT_LABEL stops every role; HALT_LABEL + ":" + a role stops that one.
 HALT_LABEL = "hive-stop"
-ROLES = frozenset({"planner", "builder", "inspector", "judge", "reconciler"})
+ROLES = frozenset({"planner", "builder", "inspector", "judge", "reconciler",
+                   "explorer"})
 DONE_LABEL = "triaged"
 INTAKE_LABEL = "needs-triage"
 HUMAN_LABEL = "needs-human"
