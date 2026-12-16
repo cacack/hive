@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "ranking"],
+  "properties": {
+    "summary": { "type": "string", "maxLength": 400 },
+    "ranking": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["number", "reason", "blocker"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1 },
+          "reason": { "type": "string", "maxLength": 200 },
+          "blocker": { "type": "string", "maxLength": 200 }
+        }
+      }
+    }
+  }
+}

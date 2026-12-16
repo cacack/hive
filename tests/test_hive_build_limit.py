@@ -266,7 +266,7 @@ class ReconcilerSweep(unittest.TestCase):
             repo="o/r", planner_workflow="hive-planner.yml", since="2026-12-01",
             max_dispatch=5, grace_minutes=30, stuck_hours=6, dry_run=False,
             trusted_apps="", summary=None, builder_workflow="hive-builder.yml",
-            max_in_flight=2)
+            max_in_flight=2, standing_issue=0)
         with mock.patch.object(hr, "fetch_halt", return_value=None), \
                 mock.patch.object(hr, "fetch_open_issues", return_value=issues), \
                 mock.patch.object(hr, "fetch_setters", side_effect=setters), \

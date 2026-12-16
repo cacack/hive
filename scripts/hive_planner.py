@@ -36,7 +36,7 @@ STOP_LABEL = "agent-stop"
 # label. HALT_LABEL stops every role; HALT_LABEL + ":" + a role stops that one.
 HALT_LABEL = "hive-stop"
 ROLES = frozenset({"planner", "builder", "inspector", "judge", "reconciler",
-                   "explorer"})
+                   "product-owner", "explorer"})
 DONE_LABEL = "triaged"
 INTAKE_LABEL = "needs-triage"
 HUMAN_LABEL = "needs-human"
@@ -145,10 +145,14 @@ def fetch_halt(repo, role):
                        role)
 
 
-def gate(issue):
-    """Return why the Planner should not run on this issue, or None."""
+def gate(issue, standing_issue=0):
+    """Return why the Planner should not run on this issue, or None.
+    `standing_issue` is the Product owner's standing issue (0030), 0 if none:
+    it holds the ranking and is never triaged."""
     if issue.get("state") != "OPEN":
         return "issue is not open"
+    if standing_issue and issue["number"] == standing_issue:
+        return "issue is the Product owner's standing issue"
     names = label_names(issue)
     if STOP_LABEL in names:
         return f"issue has {STOP_LABEL}"
@@ -318,11 +322,11 @@ def render(clean, run_url):
 
 
 def make_plan(proposal, issue, labels, open_issues, run_url,
-              think_result="success", hold=None, error=None):
+              think_result="success", hold=None, error=None, standing_issue=0):
     """The act job's decision: skip, hold, apply, or reject. Pure; no I/O.
     `hold` is the pre-screen's reason, when it held the issue back. `error`
     is the think session's error type, if it reported one."""
-    why = gate(issue)
+    why = gate(issue, standing_issue)
     if why:
         return {"action": "skip", "reason": why}
     if hold:
@@ -515,6 +519,10 @@ def main(argv=None):
                       help="environment variable holding the think job's "
                            "usage, which may name a session error")
     plan.add_argument("--out", required=True)
+    for p in (ctx, plan):
+        p.add_argument("--standing-issue", type=int, default=0,
+                       help="the Product owner's standing issue, never "
+                            "triaged; 0 is none")
     act = sub.add_parser("apply")
     act.add_argument("--repo", required=True)
     act.add_argument("--issue", type=int, required=True)
@@ -552,7 +560,7 @@ def main(argv=None):
     open_issues = fetch_open_issues(args.repo)
 
     if args.command == "context":
-        why = gate(issue)
+        why = gate(issue, args.standing_issue)
         if why:
             print(f"skip: {why}")
             emit_record("run", args.repo, plan_record(
@@ -569,7 +577,8 @@ def main(argv=None):
         proposal = None
     result = make_plan(proposal, issue, labels, open_issues, args.run_url,
                        args.think_result, os.environ.get(args.hold_env),
-                       session_error(os.environ.get(args.usage_env)))
+                       session_error(os.environ.get(args.usage_env)),
+                       args.standing_issue)
     with open(args.out, "w") as f:
         json.dump(result, f, indent=2)
     print(f"{result['action']}: {result.get('reason', 'ok')}")
