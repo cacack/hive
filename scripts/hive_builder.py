@@ -51,6 +51,8 @@ MAX_LEN = {"title": 72, "pr_title": 72, "summary": 600, "criterion": 300, "evide
            "tests": 300, "finding": 300, "reason": 200, "question": 400}
 MAX_ITEMS = {"criteria": 10, "addressed": 10, "declined": 10}
 CRITERION_STATUS = ("met", "partly met", "not met")
+# A conventional-commit prefix: `type: `, `type(scope): ` or `type!: `.
+COMMIT_PREFIX = re.compile(r"[a-z]+(?:\([^()\n]*\))?!?: +(?=\S)")
 
 # Credentials this job handles or could reach, plus common key shapes. A hit
 # in an added line stops the push: the patch would carry it to a public
@@ -356,6 +358,17 @@ def check_fields(fields):
     }
 
 
+def plain_title(title):
+    """The title without a conventional-commit prefix, its first letter
+    capitalized; unchanged when it has no prefix. For a repository whose
+    policy sets `builder.pr_title = "plain"`."""
+    match = COMMIT_PREFIX.match(title)
+    if not match:
+        return title
+    rest = title[match.end():]
+    return rest[:1].upper() + rest[1:]
+
+
 def render_body(clean, number, run_url, dry_run=False, rework_round=None):
     """The post shape of decision 0021, in order: marker, headline, Action
     needed (only for a question), summary, key points, details, footer. The
@@ -391,9 +404,11 @@ def render_body(clean, number, run_url, dry_run=False, rework_round=None):
 
 def make_plan(patch, fields, number, protected, run_url, think_result="success",
               scanner_result="success", dry_run=False, rework_round=None,
-              error=None):
+              error=None, pr_title_rule="any"):
     """The act job's decision: pr or reject. Pure; no I/O. `error` is the
-    think session's error type, if it reported one."""
+    think session's error type, if it reported one. `pr_title_rule` is the
+    policy's `builder.pr_title`: under "plain" a prefixed pull request title
+    is rewritten, and `retitled` keeps the title the Builder gave."""
     if think_result != "success":
         return hp.think_failure(think_result, error)
     if scanner_result != "success":
@@ -406,10 +421,15 @@ def make_plan(patch, fields, number, protected, run_url, think_result="success",
         clean = check_fields(fields)
     except hp.Rejected as err:
         return {"action": "reject", "reason": str(err)}
+    pr_title = clean["pr_title"]
+    if pr_title_rule == "plain":
+        pr_title = plain_title(pr_title)
     plan = {"action": "pr", "title": clean["title"],
-            "pr_title": clean["pr_title"],
+            "pr_title": pr_title,
             "branch": f"{BRANCH_PREFIX}{number}",
             "body": render_body(clean, number, run_url, dry_run, rework_round)}
+    if pr_title != clean["pr_title"]:
+        plan["retitled"] = clean["pr_title"]
     if rework_round is not None:
         plan["round"] = rework_round
     return plan
@@ -619,6 +639,8 @@ def main(argv=None):
     p.add_argument("--fields", required=True)
     p.add_argument("--protected", default="",
                    help="comma-separated extra protected paths or globs")
+    p.add_argument("--pr-title", default="any", choices=("any", "plain"),
+                   help="the policy's builder.pr_title rule")
     p.add_argument("--run-url", required=True)
     p.add_argument("--think-result", default="success")
     p.add_argument("--scanner-result", default="success")
@@ -730,9 +752,13 @@ def main(argv=None):
                                read_protected(args.protected), args.run_url,
                                args.think_result, args.scanner_result,
                                args.dry_run, args.round,
-                               hp.session_error(os.environ.get(args.usage_env)))
+                               hp.session_error(os.environ.get(args.usage_env)),
+                               args.pr_title)
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
+        if "retitled" in result:
+            print(f"pr_title: rewrote {result['retitled']!r} as "
+                  f"{result['pr_title']!r} (builder.pr_title is plain)")
         print(f"{result['action']}: {result.get('reason', 'ok')}")
         return 0
 
