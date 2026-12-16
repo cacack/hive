@@ -33,6 +33,7 @@ pr_title = "plain"
 [review]
 dependency_lockfile = "uv.lock"
 human_prs = true
+dependency_bumps = true
 
 [merge]
 ordinary = "auto"
@@ -100,7 +101,8 @@ class Parse(unittest.TestCase):
                         "setup_hosts": ("dl.google.com", "proxy.golang.org",
                                         "sum.golang.org"),
                         "max_in_flight": 2, "pr_title": "plain"},
-            "review": {"dependency_lockfile": "uv.lock", "human_prs": True},
+            "review": {"dependency_lockfile": "uv.lock", "human_prs": True,
+                       "dependency_bumps": True},
             "merge": {"ordinary": "auto", "human_merge_paths": (
                 "pyproject.toml", "src/pkg/commands*.py")}})
 
@@ -109,7 +111,8 @@ class Parse(unittest.TestCase):
             "apps": {"builder": "", "inspector": "", "judge": ""},
             "builder": {"protected_paths": (), "setup_hosts": (),
                         "max_in_flight": 0, "pr_title": "any"},
-            "review": {"dependency_lockfile": "", "human_prs": False},
+            "review": {"dependency_lockfile": "", "human_prs": False,
+                       "dependency_bumps": False},
             "merge": {"ordinary": "human", "human_merge_paths": ()}})
 
     def test_a_partial_table_keeps_the_other_defaults(self):
@@ -461,7 +464,29 @@ class ResolveWithAFile(unittest.TestCase):
             "human-merge-paths": "pyproject.toml,src/pkg/commands*.py",
             "dependency-lockfile": "uv.lock",
             "reviewer-login": "hive-inspector[bot]",
-            "builder-login": "hive-builder[bot]", "human-prs": "true"}, []))
+            "builder-login": "hive-builder[bot]", "human-prs": "true",
+            "dependency-bumps": "true"}, []))
+
+    def test_dependency_bumps_are_off_unless_the_file_sets_them(self):
+        for text, value in (("", "false"),
+                            ("[review]\ndependency_bumps = false\n", "false"),
+                            ("[review]\ndependency_bumps = true\n", "true")):
+            with self.subTest(text=text):
+                settings, warnings = hpol.resolve(
+                    "inspector", hpol.parse(text), {})
+                self.assertEqual(settings["dependency-bumps"], value)
+                self.assertEqual(warnings, [])
+
+    def test_dependency_bumps_have_no_input(self):
+        for policy in (None, hpol.parse(FULL)):
+            with self.subTest(policy=policy), self.assertRaises(ValueError):
+                hpol.resolve("inspector", policy, {"dependency-bumps": "true"})
+
+    def test_dependency_bumps_must_be_a_boolean(self):
+        with self.assertRaises(hpol.PolicyError) as caught:
+            hpol.parse('[review]\ndependency_bumps = "true"\n')
+        self.assertIn("review.dependency_bumps is not true or false",
+                      str(caught.exception))
 
     def test_human_prs_is_off_unless_the_file_sets_it(self):
         for text, value in (("", "false"),
@@ -499,7 +524,7 @@ class ResolveWithAFile(unittest.TestCase):
                         "pr-title": "any"},
             "inspector": {"human-merge-paths": "", "dependency-lockfile": "",
                           "reviewer-login": "", "builder-login": "",
-                          "human-prs": "false"},
+                          "human-prs": "false", "dependency-bumps": "false"},
             "judge": {"inspector-login": "", "judge-login": "",
                       "auto-merge": "false", "dependency-lockfile": ""},
             "reconciler": {"trusted-apps": "", "max-in-flight": "0"},

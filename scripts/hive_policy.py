@@ -45,7 +45,8 @@ SCHEMA = {
                 "max_in_flight": (int, 0),  # issues claimed and not merged
                 "pr_title": (PR_TITLE_RULES, "any")},  # "plain": no type prefix
     "review": {"dependency_lockfile": (str, ""),
-               "human_prs": (bool, False)},  # review non-Builder pull requests
+               "human_prs": (bool, False),  # review non-Builder pull requests
+               "dependency_bumps": (bool, False)},  # review Dependabot bumps
     "merge": {"ordinary": (MERGE_MODES, "human"),
               "human_merge_paths": (list, ())},
 }
@@ -219,6 +220,7 @@ ROLES = {
         # claude-code-action refuses bot actors not in its allowed_bots.
         "builder-login": lambda p: bot_login(p["apps"]["builder"]),
         "human-prs": lambda p: flag(p["review"]["human_prs"]),
+        "dependency-bumps": lambda p: flag(p["review"]["dependency_bumps"]),
     },
     "judge": {
         "inspector-login": lambda p: bot_login(p["apps"]["inspector"]),
@@ -234,7 +236,8 @@ ROLES = {
 
 # Outputs that never had a caller input. `--input` refuses them, and without
 # a file each one is its schema default.
-POLICY_ONLY = frozenset({"human-prs", "setup-hosts", "max-in-flight",
+POLICY_ONLY = frozenset({"human-prs", "dependency-bumps", "setup-hosts",
+                         "max-in-flight",
                          "pr-title"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated

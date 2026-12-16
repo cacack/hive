@@ -108,6 +108,32 @@ Inspector's overlay under `.github/hive/` is taken from the default
 branch, not from the pull request's head. So are its memory files, in
 every mode ([what the reviewers can read](#what-the-reviewers-can-read)).
 
+### A dependency bump
+
+The same dispatch on a Dependabot pull request takes the bump lens, in a
+repository that sets `review.dependency_bumps`
+([0029](../decisions/0029-dependency-bump-review.md),
+[how to](../../USAGE.md#review-a-dependency-bump)). The gate chooses it
+from the pull request's author, which GitHub sets.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as Maintainer
+    participant PR as Pull request
+    participant N as Inspector
+
+    M->>N: workflow_dispatch: pr
+    Note over N: gate: author is Dependabot, opted in, open, same repository, not only a hive bump, head not yet reviewed
+    Note over N: think: a script fetches release notes and the compare between pins; the model reads them
+    N->>PR: comment: looks safe or needs a person, human-merge if the paths match (Inspector App, issues API)
+    Note over N,PR: The App token has pull-requests: read, so it can't approve or merge. A person merges.
+```
+
+Scripted holds in the act job turn "safe" into "needs a person" when the
+upstream fetch failed, a changed line is not an action pin, or the review
+cites nothing it read for a bumped action.
+
 ## Label states
 
 ```mermaid
@@ -207,7 +233,7 @@ own App.
 | | act | no | Builder App, `hive-builder` environment | contents, pull requests, issues | — |
 | Inspector | gate | no | `GITHUB_TOKEN` | nothing | — |
 | | think | yes | `GITHUB_TOKEN` | nothing | federation |
-| | act | no | Inspector App, `hive-inspector` environment | pull requests, issues | — |
+| | act | no | Inspector App, `hive-inspector` environment | pull requests, issues; on a dependency bump, issues only ([0029](../decisions/0029-dependency-bump-review.md)) | — |
 | Judge | gate | no | `GITHUB_TOKEN`, with `checks: read` | nothing | — |
 | | think | yes | `GITHUB_TOKEN` | nothing | federation |
 | | act | no | Judge App, `hive-judge` environment | contents (the merge), pull requests, issues | — |
@@ -239,6 +265,7 @@ and where they run:
 | Any state label | An account with triage access or above, `github-actions[bot]`, or an App the policy file names under `[apps]`. Otherwise the issue is flagged `needs-human` | Reconciler |
 | `needs-triage` as a retry | A person with triage access; that run skips the pre-screen | Planner gate |
 | The review the Judge weighs | The App the policy file names in `apps.inspector` | Judge gate |
+| A pull request is a dependency bump | The Dependabot App as its author, as GitHub reports it | Inspector gate |
 | A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
 | A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
 

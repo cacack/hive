@@ -33,3 +33,4 @@ record that names the one it supersedes.
 | [0026](0026-builder-pins-update-path.md) | The Builder's pins are bumped by a script, and a person merges each bump |
 | [0027](0027-rework-merges-the-default-branch.md) | A rework merges the default branch first; the Builder resolves conflicts |
 | [0028](0028-build-limit.md) | A repository limits how many builds are in flight |
+| [0029](0029-dependency-bump-review.md) | The Inspector reviews a dependency bump against the repository's controls, as a comment |
