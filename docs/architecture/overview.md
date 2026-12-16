@@ -50,7 +50,7 @@ credential and model used at each step.
 | `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready`; it removes `triaged` too, so one state label remains | v0.3 |
 | `in-progress` | `in-review` | Builder act job, when it opens or updates a pull request | v0.3 |
 | `in-review` | `rework` | A maintainer, or the Inspector act job on blocking or major findings ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
-| `in-review` or `inspected` | `rework` | The review relay, on a maintainer's "Request changes" review ([0024](../decisions/0024-review-relay.md)) | the next release |
+| `in-review` or `inspected` | `rework` | The review relay, on a maintainer's "Request changes" review ([0025](../decisions/0025-review-relay.md)) | the next release |
 | `rework` | `in-progress` | Builder claim job, within two rounds; it removes any `triaged` left from before | v0.4 |
 | `rework` | `needs-human` | Builder claim job, on a third round | v0.4 |
 | `in-review` | `inspected` | Inspector act job, when it doesn't ask for a rework | v0.5 |

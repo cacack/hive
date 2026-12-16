@@ -1,4 +1,4 @@
-# 0024: A maintainer's "Request changes" review starts a rework
+# 0025: A maintainer's "Request changes" review starts a rework
 
 Status: accepted, 2026-12-15. Answers cacack/hive#76. Adds a way into the
 `rework` state of [0012](0012-rework-is-an-issue-state.md); the state

@@ -1,0 +1,12 @@
+{
+  "name": "hive",
+  "owner": {"name": "cacack"},
+  "description": "Maintainer plugins for repositories that run hive. The role charters in plugin/ are not listed here: the hive workflows load them.",
+  "plugins": [
+    {
+      "name": "beekeeper",
+      "source": "./plugins/beekeeper",
+      "description": "The maintainer's status check on the hive running in a repository."
+    }
+  ]
+}

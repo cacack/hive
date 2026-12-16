@@ -64,7 +64,7 @@ sequenceDiagram
 |---|---|---|---|
 | Planner | `issues.opened`, or `needs-triage` added | A person opened or relabeled the issue | The reconciler, through `workflow_dispatch` |
 | Builder | `ready` or `rework` added | A maintainer set `ready`; a maintainer, the Inspector App or the Judge App set `rework` | Manual dispatch; the review relay, through `workflow_dispatch` |
-| Review relay | `pull_request_review` submitted, "Request changes" on a `hive/issue-N` branch | A maintainer reviewed a Builder pull request ([0024](../decisions/0024-review-relay.md)) | — |
+| Review relay | `pull_request_review` submitted, "Request changes" on a `hive/issue-N` branch | A maintainer reviewed a Builder pull request ([0025](../decisions/0025-review-relay.md)) | — |
 | Inspector | `in-review` added | The Builder App set it. Events an App causes start workflows; events `GITHUB_TOKEN` causes don't ([0006](../decisions/0006-app-identity-for-act-jobs.md)) | Manual dispatch |
 | Judge | `inspected` added | The Inspector App set it | Manual dispatch |
 | Reconciler | A schedule | — | Manual dispatch (a dry run by default) |
@@ -233,7 +233,7 @@ and where they run:
 | Signal | Counts when it comes from | Checked by |
 |---|---|---|
 | `ready` | An account with write access that isn't a bot, per the issue timeline | Builder gate |
-| `rework` | An account with write access, or the App the policy file names in `apps.inspector` or `apps.judge`; or anyone, when the run names a review the gate reads back as a write-access account's "Request changes" on this issue's open `hive/issue-N` pull request ([0024](../decisions/0024-review-relay.md)) | Builder gate |
+| `rework` | An account with write access, or the App the policy file names in `apps.inspector` or `apps.judge`; or anyone, when the run names a review the gate reads back as a write-access account's "Request changes" on this issue's open `hive/issue-N` pull request ([0025](../decisions/0025-review-relay.md)) | Builder gate |
 | A review that starts a rework | A `User` account with write access, "Request changes", on an open same-repository `hive/issue-N` pull request whose issue is in `in-review` or `inspected` | Review relay |
 | Any state label | An account with triage access or above, `github-actions[bot]`, or an App the policy file names under `[apps]`. Otherwise the issue is flagged `needs-human` | Reconciler |
 | `needs-triage` as a retry | A person with triage access; that run skips the pre-screen | Planner gate |

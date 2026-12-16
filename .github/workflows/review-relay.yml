@@ -1,7 +1,7 @@
 name: Review relay
 
 # Turns a maintainer's "Request changes" review on a Builder pull request
-# into its issue's `rework` state, and starts the Builder (decision 0024).
+# into its issue's `rework` state, and starts the Builder (decision 0025).
 # One job, no AI, GITHUB_TOKEN only.
 #
 # A label GITHUB_TOKEN sets starts no workflow, so the job dispatches the
