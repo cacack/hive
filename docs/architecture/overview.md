@@ -9,7 +9,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Role | Caste | Wakes on | Does | Status |
 |---|---|---|---|---|
 | Planner | acting | Issue opened, or `needs-triage` added | Proposes labels, acceptance criteria, duplicates, questions. Reads only | v0.1 |
-| Product owner | deciding | A schedule | Ranks the backlog and proposes what's next | planned |
+| Product owner | deciding | A schedule | Ranks the backlog and proposes what's next as one comment on a standing issue; never sets `ready` ([0024](../decisions/0024-product-owner.md)) | planned |
 | Builder | acting | `ready` (set by a maintainer) | Builds, tests and reviews once in a container; a script checks the patch and opens a pull request ([0011](../decisions/0011-builder-container-and-handoff.md)) | v0.3 |
 | Inspector | deciding | A Builder pull request reaches `in-review` | Reviews independently, read-only, on a different model; posts the review as its own App ([0013](../decisions/0013-inspector.md)) | v0.4 |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
