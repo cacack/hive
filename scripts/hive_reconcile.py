@@ -36,6 +36,7 @@ class Config(NamedTuple):
     since: dt.datetime
     grace: dt.timedelta
     stuck_after: dt.timedelta
+    standing_issue: int = 0  # the Product owner's (0030); 0 is none
 
 
 class Setter(NamedTuple):
@@ -95,6 +96,8 @@ def decide(issue, setters, now, cfg):
     entry means the setter is unknown and so untrusted.
     """
     names = {label["name"] for label in issue.get("labels", [])}
+    if cfg.standing_issue and issue["number"] == cfg.standing_issue:
+        return Decision(SKIP, "the Product owner's standing issue")
     if STOP_LABEL in names:
         return Decision(SKIP, f"has {STOP_LABEL}")
     if HUMAN_LABEL in names:
@@ -298,7 +301,8 @@ def sweep(args, now=None):
         return 0
     cfg = Config(since=parse_time(args.since + "T00:00:00Z"),
                  grace=dt.timedelta(minutes=args.grace_minutes),
-                 stuck_after=dt.timedelta(hours=args.stuck_hours))
+                 stuck_after=dt.timedelta(hours=args.stuck_hours),
+                 standing_issue=args.standing_issue)
     role_of = RoleCache(args.repo)
     issues = {i["number"]: i for i in fetch_open_issues(args.repo)}
     decisions, errors = [], []
@@ -348,6 +352,9 @@ def main(argv=None):
                    help="builder.max_in_flight; 0 is no limit")
     s.add_argument("--grace-minutes", type=int, default=30)
     s.add_argument("--stuck-hours", type=int, default=6)
+    s.add_argument("--standing-issue", type=int, default=0,
+                   help="the Product owner's standing issue, never "
+                   "triaged; 0 is none")
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--trusted-apps", default="",
                    help="comma-separated hive App slugs whose state labels count")

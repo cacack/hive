@@ -16,6 +16,7 @@ import hive_builder as hb  # noqa: E402
 import hive_inspector as hi  # noqa: E402
 import hive_judge as hj  # noqa: E402
 import hive_planner as hp  # noqa: E402
+import hive_product_owner as hpo  # noqa: E402
 import hive_reconcile as hr  # noqa: E402
 
 REASON = "the repository has the hive-stop label"
@@ -39,6 +40,13 @@ class HaltReason(unittest.TestCase):
         self.assertEqual(hp.halt_reason(switch, "builder"),
                          "the repository has the hive-stop:builder label")
         for role in hp.ROLES - {"builder"}:
+            self.assertIsNone(hp.halt_reason(switch, role), role)
+
+    def test_the_product_owner_switch_stops_only_the_product_owner(self):
+        switch = labels("hive-stop:product-owner")
+        self.assertEqual(hp.halt_reason(switch, "product-owner"),
+                         "the repository has the hive-stop:product-owner label")
+        for role in hp.ROLES - {"product-owner"}:
             self.assertIsNone(hp.halt_reason(switch, role), role)
 
     def test_an_unknown_role_stops_every_role(self):
@@ -178,6 +186,20 @@ class Stopped(unittest.TestCase):
                            "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
         self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
         hj.apply_plan(self.plan_file(), "o/r", 7, 8, "abc", RUN_URL)
+
+    def test_product_owner(self):
+        out_file = ["--out", str(self.dir / "ctx.json")]
+        for command, extra in (("gate", []), ("context", out_file)):
+            with self.subTest(command=command):
+                code, out = self.run_main(hpo, [command, "--repo", "o/r",
+                                                "--standing-issue", "50", *extra])
+                self.assertEqual(code, 3)
+                self.assertRecord(out, "product-owner")
+        self.run_main(hpo, ["plan", "--repo", "o/r", "--standing-issue", "50",
+                            "--app-login", "a[bot]", "--run-url", RUN_URL,
+                            "--out", str(self.dir / "plan.json")])
+        self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
+        self.assertEqual(hpo.apply_plan(self.plan_file(), "o/r"), 0)
 
     def test_reconciler(self):
         with mock.patch.object(hr, "fetch_halt", return_value=REASON), \

@@ -139,6 +139,20 @@ Its Action needed line is fixed text in its frame.
 | --- | --- | --- |
 | Flag (an issue waited too long for the Planner) | Reconciler: flagged this issue. | Action needed (maintainer): look, then remove `needs-human` and add `needs-triage` to retry. The reason follows as the summary. |
 
+## Product owner posts
+
+The Product owner posts only on its standing issue
+([0030](../decisions/0030-product-owner.md)). The summary sits after a
+fixed `**Summary.**` label. The key points are the ranked issues, one
+numbered line each that the frame starts with `#N:`, then the model's
+reason and, after a fixed `**Blocked:**` label, any blocker. The next run
+reads those numbers back from the App's latest comment and posts nothing
+when they match. A rejection posts nothing: the run fails instead.
+
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Ranking | Product owner: N triaged issues, ranked. | Always. Action needed (maintainer): add `ready` to the issues to build, from the top. It names the build limit when it is reached. |
+
 ## Gallery
 
 [`tests/snapshots/`](../../tests/snapshots/) holds one rendered sample of
