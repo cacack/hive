@@ -32,3 +32,4 @@ record that names the one it supersedes.
 | [0025](0025-review-relay.md) | A maintainer's "Request changes" review starts a rework |
 | [0026](0026-builder-pins-update-path.md) | The Builder's pins are bumped by a script, and a person merges each bump |
 | [0027](0027-rework-merges-the-default-branch.md) | A rework merges the default branch first; the Builder resolves conflicts |
+| [0028](0028-build-limit.md) | A repository limits how many builds are in flight |

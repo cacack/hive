@@ -21,7 +21,9 @@ For every open issue (pull requests excluded), in order of issue number:
 | No state label, past the grace period | **Queue:** add `needs-triage`, then dispatch the Planner. |
 | `needs-triage`, set less than `stuck-after` ago | **Dispatch** the Planner (again). |
 | `needs-triage`, set `stuck-after` ago or longer | Flag `needs-human`: "waiting for the Planner since ...". Don't dispatch. |
-| Any other state | Nothing in v0.2. Later roles add rows here. |
+| `ready`, with `builder-workflow` named and a slot free | **Build:** dispatch the Builder, oldest issue first, one per free slot; without `builder.max_in_flight` every slot is free ([0028](../decisions/0028-build-limit.md)). |
+| `ready`, otherwise | Nothing. With no `builder-workflow`, the summary says so. |
+| Any other state | Nothing. Later roles add rows here. |
 
 "Set ... ago" is read from the issue timeline: the most recent
 `labeled needs-triage` event.
@@ -55,6 +57,13 @@ trigger the caller's `labeled` event; it dispatches explicitly instead.
 
 - **`max-dispatch`** (default 5): Planner runs started per sweep. Due
   issues past the cap wait for the next sweep, oldest first.
+- **`builder.max_in_flight`** (policy file, default no limit): Builder
+  runs started per sweep are the slots free under it: the limit less the
+  open issues with `in-progress`, `rework`, `in-review` or `inspected`.
+  This cap is the Builder's own; it doesn't share `max-dispatch`. The
+  caller names its Builder workflow in `builder-workflow`; without one,
+  nothing is dispatched, and an issue that waited keeps `ready` until a
+  maintainer adds it again. Without a limit every slot is free.
 - **Grace period** (default 30 minutes) before an unlabeled issue counts
   as missed.
 - **`stuck-after`** (default 6 hours) before a queued issue is flagged
@@ -86,7 +95,8 @@ No single limit is trusted to hold alone. From outermost in:
 | Workspace spend limit | Total model cost, whatever goes wrong | v0.1 |
 | [Pre-screen](pre-screen.md) | Spends nothing on issues that look abusive | v0.2 |
 | Event-path rate limit | Planner runs per repository per hour from newly opened issues, so a flood queues instead of running | v0.2 |
-| `max-dispatch` | Runs the reconciler starts per sweep | v0.2 |
+| `max-dispatch` | Planner runs the reconciler starts per sweep | v0.2 |
+| `builder.max_in_flight` | Issues between claim and merge; the Builder's gate and claim, and the sweep's Builder dispatch | [0028](../decisions/0028-build-limit.md) |
 | `stuck-after` | Retries per issue before a person is asked | v0.2 |
 | Concurrency group | One Planner run per issue at a time | v0.1 |
 | Gate | No run on stopped, closed or finished issues | v0.1 |
@@ -124,7 +134,8 @@ jobs do.
 - `.github/workflows/reconciler.yml`, reusable, one job, no AI. It checks
   out hive at its own commit, like the Planner.
 - Permissions: `issues: write` (labels, flags), `actions: write` (dispatch
-  the caller's Planner workflow), `contents: read`. No `id-token`.
+  the caller's Planner and Builder workflows), `contents: read`. No
+  `id-token`.
 - Actor checks read `GET /repos/{owner}/{repo}/collaborators/{user}/permission`,
   cached per actor for the sweep. To verify before building: that
   `GITHUB_TOKEN` may call it with these permissions.
