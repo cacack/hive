@@ -170,6 +170,22 @@ class Rank(unittest.TestCase):
         self.assertIn("2. #1: Fits the roadmap. **Blocked:** blocked by #2",
                       result["comment"])
 
+    def test_model_blocker_never_hides_known_facts(self):
+        data = reply(node(1, ("triaged", "value:high"), blocked_by=[2]),
+                     node(2, ("triaged", "value:low")))
+        result = plan(ranking(entry(1, blocker="Needs a design."), entry(2)),
+                      data)
+        self.assertIn("2. #1: Fits the roadmap. **Blocked:** blocked by #2; "
+                      "Needs a design.", result["comment"])
+
+    def test_an_issue_the_model_leaves_out_is_still_listed(self):
+        # #5 (value:high) is missing; it lands in its label group, after the
+        # tie the model did rank, with the frame's reason.
+        result = plan(ranking(entry(4), entry(1), entry(2), entry(3)))
+        self.assertEqual(self.numbers(result), [3, 5, 2, 1, 4])
+        self.assertIn(f"2. #5: {po.UNRANKED}", result["comment"])
+        self.assertIn("5 triaged issues, ranked", result["comment"])
+
     def test_comment_lists_each_issue_with_reason_and_blocker(self):
         r = ranking(entry(3, "Small and wanted."), entry(5),
                     entry(2, blocker="Waits on #1."), entry(1), entry(4))
@@ -205,6 +221,10 @@ class Validate(unittest.TestCase):
         self.assertRejected(ranking(entry(True)), "not an integer")
         self.assertRejected(ranking(entry(3), entry(3)), "ranked twice")
         self.assertRejected(ranking(entry(99)), "#99 is not an issue")
+        # Leaving issues out is accepted (the frame lists them); naming an
+        # issue outside the context is not, even alongside a partial list.
+        self.assertEqual(plan(ranking(entry(3)))["action"], "post")
+        self.assertRejected(ranking(entry(3), entry(99)), "#99 is not an issue")
         self.assertRejected(ranking(*[entry(3)] * (po.MAX_ISSUES + 1)),
                             "too many")
 

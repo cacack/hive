@@ -42,6 +42,8 @@ EFFORT_RANK = {"low": 0, "medium": 1, "high": 2}
 # The model sees at most this many issues, the top ones by labels.
 MAX_ISSUES = 30
 MAX_LEN = {"summary": 400, "reason": 200, "blocker": 200}
+# The frame's reason for an issue the model left out of its ranking.
+UNRANKED = "Not ranked by the Product owner."
 # A ranked line, written only by the frame: "1. #12: ...". Model text never
 # starts a line, so only the frame can write one.
 RANKED_LINE = re.compile(r"^\d+\. #(\d+):", re.M)
@@ -255,7 +257,9 @@ def render(clean, known, run_url, in_flight_count=0, max_in_flight=0):
              + limit_note(in_flight_count, max_in_flight), "",
              f"**Summary.** {clean['summary']}", ""]
     for at, e in enumerate(clean["ranking"], 1):
-        blocker = e["blocker"] or known.get(e["number"], "")
+        # The script's verified facts first; the model's text cannot hide them.
+        blocker = "; ".join(x for x in (known.get(e["number"], ""), e["blocker"])
+                            if x)
         tail = f" **Blocked:** {blocker}" if blocker else ""
         lines.append(f"{at}. #{e['number']}: {e['reason']}{tail}")
     lines += ["", FOOTER.format(run_url=run_url)]
@@ -293,6 +297,10 @@ def make_plan(ranking, reply, standing_issue, comments, app_login, run_url,
         clean = validate(ranking, rankable)
     except hp.Rejected as err:
         return {"action": "reject", "reason": str(err)}
+    # An issue the model left out is still listed, so none silently drops.
+    kept = {e["number"] for e in clean["ranking"]}
+    clean["ranking"] += [{"number": n, "reason": UNRANKED, "blocker": ""}
+                         for n in rankable if n not in kept]
     clean["ranking"] = order(clean["ranking"], rankable, known)
     numbers = [e["number"] for e in clean["ranking"]]
     if numbers == ranked_numbers(latest_own(comments, app_login)):

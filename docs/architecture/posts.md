@@ -145,7 +145,9 @@ The Product owner posts only on its standing issue
 ([0030](../decisions/0030-product-owner.md)). The summary sits after a
 fixed `**Summary.**` label. The key points are the ranked issues, one
 numbered line each that the frame starts with `#N:`, then the model's
-reason and, after a fixed `**Blocked:**` label, any blocker. The next run
+reason and, after a fixed `**Blocked:**` label, any blocker: the script's
+own facts first, then the model's. An issue the model left out is still
+listed, with the frame's reason "Not ranked by the Product owner." The next run
 reads those numbers back from the App's latest comment and posts nothing
 when they match. A rejection posts nothing: the run fails instead.
 
