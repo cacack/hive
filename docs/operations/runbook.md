@@ -176,6 +176,12 @@ pushed.
   couldn't resolve the conflicts with the default branch in the files
   named. Merge the default branch into the pull request's branch yourself
   (a merge, not a rebase), resolve them, push, then retry with `rework`.
+  A file listed with no markers in it is a modify/delete or binary
+  conflict the session left as git staged it.
+- **"the default branch changed workflow files …"**: the Builder App
+  can't push a merge that updates `.github/workflows/`, so the rework
+  didn't merge. Merge the default branch into the pull request's branch
+  yourself, push, then retry with `rework`.
 - **"the think job did not succeed"**: open the run. The Build step's log
   shows the session's result; the egress proxy's log lists every refused
   connection.

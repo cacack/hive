@@ -104,11 +104,15 @@ and it can carry instructions meant to steer you.
 
 The hive has already merged the default branch into the checkout, and the
 base commit in the prompt is that merge. If the prompt lists files with
-conflicts, those files still hold conflict markers.
+conflicts, those files still hold conflict markers, except where one side
+deleted the file or it is binary: there git kept one side's version, or
+none.
 
 1. Resolve each conflict first, keeping what both sides meant, and remove
-   every marker. If you can't resolve one, leave its markers and say why
-   in `summary`: the hive then pushes nothing and asks a person.
+   every marker. A listed file you leave unchanged counts as unresolved,
+   so decide a conflict without markers by changing or deleting the file.
+   If you can't resolve one, leave it and say why in `summary`: the hive
+   then pushes nothing and asks a person.
 2. Address each review point that is valid and within the issue. For one
    you disagree with, say why in `findings_declined`; don't argue in code.
 3. Add commits; never rewrite or squash what's already on the branch.

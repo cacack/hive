@@ -483,6 +483,28 @@ class ReworkGate(unittest.TestCase):
                             rework_round=1, unresolved=[])
         self.assertEqual(plan["action"], "pr")
 
+    def test_failed_think_job_still_names_the_conflicts(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            think_result="failure", rework_round=1,
+                            unresolved=["mise.toml"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertIn("did not succeed (failure)", plan["reason"])
+        self.assertIn("left conflicts in `mise.toml`", plan["reason"])
+
+    def test_workflow_changes_on_the_default_branch_reject(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1,
+                            workflow_changes=[".github/workflows/ci.yml"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertIn("changed workflow files (`.github/workflows/ci.yml`)",
+                      plan["reason"])
+        self.assertIn("a person must merge", plan["reason"])
+
+    def test_no_workflow_changes_pass(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1, workflow_changes=[])
+        self.assertEqual(plan["action"], "pr")
+
     def test_context_includes_the_review(self):
         review = {"number": 53, "body": "b", "reviews": [], "comments": [],
                   "review_comments": [{"path": "a.py", "line": 3, "body": "x"}]}
@@ -726,7 +748,7 @@ class ReworkMerge(unittest.TestCase):
                                cwd=work, check=True, capture_output=True,
                                text=True).stdout
         pathlib.Path(self.out, "builder.patch").write_text(patch)
-        return conflicts, hb.unresolved(work, conflicts), patch
+        return conflicts, hb.unresolved(work, conflicts, base), patch
 
     def act(self):
         work = self.clone("act")
@@ -773,6 +795,36 @@ class ReworkMerge(unittest.TestCase):
         self.assertEqual(len(self.git("log", "-1", "--format=%P",
                                       cwd=work).split()), 2)
         self.assertTrue(pathlib.Path(work, "other.md").exists())
+
+    def test_modify_delete_conflict_left_untouched_is_listed(self):
+        pathlib.Path(self.origin, "index.md").unlink()
+        self.git("commit", "-qam", "main deleted it", cwd=self.origin)
+        conflicts, left, _ = self.think(resolve=False)
+        self.assertEqual((conflicts, left), (["index.md"], ["index.md"]))
+
+    def test_modify_delete_conflict_decided_is_resolved(self):
+        pathlib.Path(self.origin, "index.md").unlink()
+        self.git("commit", "-qam", "main deleted it", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
+        base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
+        pathlib.Path(work, "index.md").unlink()
+        self.assertEqual(hb.unresolved(work, conflicts, base), [])
+
+    def test_workflow_change_on_main_stops_the_merge(self):
+        wf = pathlib.Path(self.origin, ".github", "workflows")
+        wf.mkdir(parents=True)
+        (wf / "ci.yml").write_text("on: push\n")
+        self.git("add", "-A", cwd=self.origin)
+        self.git("commit", "-qm", "ci", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        self.assertEqual(sorted(os.listdir(self.out)), ["workflow-changes"])
+        self.assertEqual(hb.read_lines(os.path.join(self.out,
+                                                    "workflow-changes")),
+                         [".github/workflows/ci.yml"])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=work), self.head)
 
     def test_up_to_date_branch_is_left_alone(self):
         work = self.clone("think")

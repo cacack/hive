@@ -584,7 +584,7 @@ jobs:
           python3 .hive/scripts/hive_builder.py preflight --repo "$TARGET" --issue "$ISSUE" \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" ${ROUND:+--round "$ROUND"} \
-            --unresolved out/unresolved \
+            --unresolved out/unresolved --workflow-changes out/workflow-changes \
             --scanner-result "${SCAN_RESULT:-skipped}" --out "$RUNNER_TEMP/plan.json"
 
       - name: Push and open the pull request, or flag a human
@@ -679,7 +679,7 @@ jobs:
           python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" --dry-run ${ROUND:+--round "$ROUND"} \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
-            --unresolved out/unresolved \
+            --unresolved out/unresolved --workflow-changes out/workflow-changes \
             --scanner-result "$SCAN_RESULT" --out "$RUNNER_TEMP/plan.json"
           jq -r '.action,
             (if .title then "commit: \(.title)\npull request: \(.pr_title)" else .reason end),

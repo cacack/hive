@@ -393,18 +393,32 @@ def render_body(clean, number, run_url, dry_run=False, rework_round=None):
     return "\n".join(lines) + "\n"
 
 
+def backticked(paths):
+    return ", ".join(f"`{p}`" for p in paths)
+
+
 def make_plan(patch, fields, number, protected, run_url, think_result="success",
               scanner_result="success", dry_run=False, rework_round=None,
-              error=None, unresolved=()):
+              error=None, unresolved=(), workflow_changes=()):
     """The act job's decision: pr or reject. Pure; no I/O. `error` is the
     think session's error type, if it reported one. `unresolved` lists the
-    files a rework's merge left with conflict markers."""
-    if think_result != "success":
-        return hp.think_failure(think_result, error)
-    if unresolved:
+    files a rework's merge left in conflict; `workflow_changes`, the
+    workflow files that stopped the merge."""
+    if workflow_changes:
         return {"action": "reject",
-                "reason": "the merge of the default branch left conflicts in "
-                + ", ".join(f"`{p}`" for p in unresolved)}
+                "reason": "the default branch changed workflow files ("
+                + backticked(workflow_changes) + "), and the Builder App "
+                "can't push a merge that carries them: a person must merge "
+                "the default branch into the pull request's branch"}
+    conflicts = ("the merge of the default branch left conflicts in "
+                 + backticked(unresolved)) if unresolved else None
+    if think_result != "success":
+        plan = hp.think_failure(think_result, error)
+        if conflicts:
+            plan["reason"] += f"; {conflicts}"
+        return plan
+    if conflicts:
+        return {"action": "reject", "reason": conflicts}
     if scanner_result != "success":
         return {"action": "reject",
                 "reason": "the secret scanner flagged the patch"}
@@ -473,6 +487,9 @@ LOCAL_IDENTITY = {"GIT_AUTHOR_NAME": "hive", "GIT_AUTHOR_EMAIL": "hive@invalid",
                   "GIT_COMMITTER_NAME": "hive",
                   "GIT_COMMITTER_EMAIL": "hive@invalid"}
 CONFLICT_MARKER = re.compile(r"^(<<<<<<<|>>>>>>>)( |$)", re.M)
+# GitHub refuses a push from an App without the workflows permission when
+# it updates a workflow file, a merge commit's included.
+WORKFLOWS = ".github/workflows/"
 
 
 def start_merge(workdir, sha):
@@ -510,12 +527,21 @@ def merge_default(workdir, ref, out):
     and commit it locally, so the session starts from the merge and its
     patch holds only its own changes. Writes merge-sha, merge-tree,
     conflicts and patch-base to `out`. Does nothing when the branch already
-    holds the default branch."""
+    holds the default branch. When the default branch changed a workflow
+    file since the fork, it doesn't merge and writes the files to
+    workflow-changes instead."""
     sha = git_out("rev-parse", "--verify", f"{ref}^{{commit}}",
                   cwd=workdir).strip()
     if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"],
                       cwd=workdir).returncode == 0:
         print(f"up to date with {ref}")
+        return
+    workflows = sorted(set(filter(None, git_out(
+        "diff", "--name-only", "-z", f"HEAD...{sha}", "--", WORKFLOWS,
+        cwd=workdir).split("\0"))))
+    if workflows:
+        write_lines(os.path.join(out, "workflow-changes"), workflows)
+        print(f"not merging {ref}: it changed {', '.join(workflows)}")
         return
     conflicts, tree = start_merge(workdir, sha)
     subprocess.run(["git", "commit", "--quiet", "--no-verify", "-m",
@@ -543,8 +569,11 @@ def redo_merge(workdir, out):
                          f"think job's {expected}")
 
 
-def unresolved(workdir, paths):
-    """The conflicted paths that still hold a conflict marker."""
+def unresolved(workdir, paths, base):
+    """The conflicted paths the session left unresolved: those that still
+    hold a conflict marker, and those it never changed from `base`, the
+    merge commit. A modify/delete or binary conflict leaves no marker, so
+    an unchanged file there is git's pick, not the session's."""
     left = []
     for path in paths:
         full = os.path.join(workdir, path)
@@ -552,6 +581,10 @@ def unresolved(workdir, paths):
             with open(full, encoding="utf-8", errors="replace") as f:
                 if CONFLICT_MARKER.search(f.read()):
                     left.append(path)
+                    continue
+        if subprocess.run(["git", "diff", "--quiet", base, "--", path],
+                          cwd=workdir).returncode == 0:
+            left.append(path)
     return left
 
 
@@ -737,6 +770,9 @@ def main(argv=None):
     p.add_argument("--unresolved", default=None,
                    help="file listing the files a rework's merge left in "
                    "conflict")
+    p.add_argument("--workflow-changes", default=None,
+                   help="file listing the workflow files that stopped a "
+                   "rework's merge")
     p.add_argument("--usage-env", default="THINK_USAGE",
                    help="environment variable holding the think job's usage, "
                    "which may name a session error")
@@ -813,8 +849,9 @@ def main(argv=None):
         return 0
 
     if args.command == "unresolved":
-        left = unresolved(args.workdir,
-                          read_lines(os.path.join(args.out, "conflicts")))
+        conflicts = read_lines(os.path.join(args.out, "conflicts"))
+        left = unresolved(args.workdir, conflicts, read_lines(
+            os.path.join(args.out, "patch-base"))[0]) if conflicts else []
         write_lines(os.path.join(args.out, "unresolved"), left)
         print(f"unresolved: {', '.join(left) or 'none'}")
         return 0
@@ -872,7 +909,9 @@ def main(argv=None):
                                args.dry_run, args.round,
                                hp.session_error(os.environ.get(args.usage_env)),
                                read_lines(args.unresolved) if args.unresolved
-                               else ())
+                               else (),
+                               read_lines(args.workflow_changes)
+                               if args.workflow_changes else ())
         with open(args.out, "w") as f:
             json.dump(result, f, indent=2)
         print(f"{result['action']}: {result.get('reason', 'ok')}")
