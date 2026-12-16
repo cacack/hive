@@ -77,8 +77,10 @@ Build the ranking and the comment, and nothing else:
 - a `product-owner` charter and schema, read-only tools;
 - a gate that reads `hive-stop`, `agent-stop` and the schedule, with
   `product-owner` added to the known roles in `ROLES` in
-  `scripts/hive_planner.py` and in [0023](0023-repository-stop-switch.md),
-  so `hive-stop:product-owner` stops only this role;
+  `scripts/hive_planner.py` and to the role names in the
+  [runbook](../operations/runbook.md) ([0023](0023-repository-stop-switch.md)
+  itself stays as written), so `hive-stop:product-owner` stops only this
+  role;
 - an input filter that leaves out the standing issue, `agent-stop`
   issues and `needs-human` issues, and keeps the beekeeper's checks:
   the in-flight limit, unanswered Planner questions and paths the
@@ -91,7 +93,7 @@ Build the ranking and the comment, and nothing else:
 - a flows.md update for the trigger, the token's permissions and the
   trust check, as CONTRIBUTING requires.
 
-It is filed as a separate issue, since this record only decides.
+It is filed as cacack/hive#180, since this record only decides.
 
 ## Consequences
 
