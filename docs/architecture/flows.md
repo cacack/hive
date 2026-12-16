@@ -270,6 +270,18 @@ The Claude Code version is pinned the same way. If the Builder's model
 changes, check that the Inspector's and the Judge's still differ from it
 and from each other.
 
+## The Builder's pins
+
+The Claude Code version, mise, the egress proxy's image, gitleaks and the
+plugins commit are bumped by the pins workflow (`pins.yml`), and the
+container's base image by Dependabot. The pins workflow runs weekly on a
+schedule or by `workflow_dispatch`, uses no AI, and opens one pull request
+per pin as hive-steward, with `contents`, `pull-requests` and `workflows`
+write (a bump to `builder.yml` changes a workflow). It never merges; a
+person does. The model is not among them
+([0026](../decisions/0026-builder-pins-update-path.md),
+[CONTRIBUTING](../../CONTRIBUTING.md#the-builders-pins)).
+
 ## What the Planner reads
 
 The Planner gets the issue and the repository's labels and open issues in
