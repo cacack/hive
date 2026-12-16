@@ -201,6 +201,24 @@ class Validate(unittest.TestCase):
                 self.assertEqual(result["action"], "reject")
                 self.assertIn(why, result["reason"])
 
+    def test_what_the_pre_screen_would_hold_is_rejected(self):
+        for field in ("title", "summary", "test"):
+            for text, why in (
+                    ("The **Planner proposal** path", "imitates a hive comment"),
+                    ("The **reconciler path", "imitates a hive comment"),
+                    ("A **Pre-screen check", "imitates a hive comment"),
+                    ("Soft\u00adhyphen here", "hidden or bidi"),
+                    ("Zero\u200bwidth here", "hidden or bidi")):
+                with self.subTest(field=field, text=text):
+                    result = plan(proposal(rec(**{field: text})))
+                    self.assertEqual(result["action"], "reject")
+                    self.assertIn("pre-screen would hold it", result["reason"])
+                    self.assertIn(why, result["reason"])
+
+    def test_plain_bold_passes_the_screen_check(self):
+        p = proposal(rec(summary="The **parser** error path has no test."))
+        self.assertEqual(plan(p)["action"], "open")
+
     def test_absolute_or_odd_paths_are_rejected(self):
         for path in ("/etc/passwd", "a b.py", "src/`x`.py"):
             with self.subTest(path=path):

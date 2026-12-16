@@ -23,6 +23,7 @@ import subprocess
 import sys
 
 import hive_planner as hp
+import hive_screen as hs
 from hive_reconcile import gh_lines
 
 ROLE = "explorer"
@@ -140,15 +141,27 @@ def validate(proposal):
             raise hp.Rejected("a recommendation is malformed")
         if rec["kind"] not in KINDS:
             raise hp.Rejected("a recommendation has an unknown kind")
-        clean.append({
+        item = {
             "title": check_field("title", rec["title"], MAX_LEN["title"]),
             "kind": rec["kind"],
             "file": check_file(rec["file"]),
             "summary": check_field("summary", rec["summary"],
                                    MAX_LEN["summary"]),
             "test": check_field("test", rec["test"], MAX_LEN["test"]),
-        })
+        }
+        check_screen(item)
+        clean.append(item)
     return clean
+
+
+def check_screen(item):
+    """The pre-screen's own content checks on the issue as it would open,
+    so nothing the Explorer files is held (0031)."""
+    for where, text in (("title", item["title"]), ("body", render(item))):
+        fired = (hs.content_checks(where, text)
+                 + hs.untrusted_content_checks(where, text))
+        if fired:
+            raise hp.Rejected(f"pre-screen would hold it: {fired[0]}")
 
 
 def render(rec):
