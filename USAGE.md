@@ -315,6 +315,10 @@ Give the Builder's caller a `review` dispatch input and pass it on:
       review-url: ${{ inputs.review || '' }}
 ```
 
+Add the `review` input before the relay's caller: without it, the
+dispatch fails. Then the relay puts the issue back in the state it found
+and its run fails.
+
 `.github/workflows/hive-review-relay.yml`:
 
 ```yaml

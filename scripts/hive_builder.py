@@ -676,12 +676,15 @@ def run_gate(args):
 
 def run_relay(args):
     """Decide whether a review moves its issue to `rework`, and write the
-    issue for the workflow. Exit 3 means nothing to do."""
-    number, why = None, hp.fetch_halt(args.repo, "builder")
+    issue and the state labels it leaves (`from`, which the workflow puts
+    back if the Builder dispatch fails) for the workflow. Exit 3 means
+    nothing to do."""
+    number, why, issue = None, hp.fetch_halt(args.repo, "builder"), None
     if not why:
         number, why = fetch_review_request(args.repo, args.review_url)
     if not why:
-        why = relay_why(fetch_issue(args.repo, number))
+        issue = fetch_issue(args.repo, number)
+        why = relay_why(issue)
     if why:
         print(f"skip: {why}")
         hp.emit_record("run", args.repo, plan_record(
@@ -689,7 +692,9 @@ def run_relay(args):
         return 3
     if args.output:
         with open(args.output, "a") as f:
-            f.write(f"issue={number}\n")
+            leaves = sorted(hp.label_names(issue) & {REVIEW_LABEL,
+                                                     INSPECTED_LABEL})
+            f.write(f"issue={number}\nfrom={','.join(leaves)}\n")
     print(f"relay: issue #{number} to {REWORK_LABEL}")
     hp.emit_record("run", args.repo, plan_record(
         {"action": "relay"}, number, "relay"))

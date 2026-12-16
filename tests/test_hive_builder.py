@@ -607,7 +607,11 @@ class ReviewRelay(unittest.TestCase):
 
     def test_relay_command_names_the_issue(self):
         status, out, _ = self.relay()
-        self.assertEqual((status, out), (0, "issue=45\n"))
+        self.assertEqual((status, out), (0, "issue=45\nfrom=in-review\n"))
+
+    def test_relay_command_names_the_state_it_leaves(self):
+        status, out, _ = self.relay(labels=("inspected",))
+        self.assertEqual((status, out), (0, "issue=45\nfrom=inspected\n"))
 
     def test_relay_command_skips_without_write_access(self):
         status, out, printed = self.relay(permission="read")

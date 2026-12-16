@@ -67,17 +67,26 @@ jobs:
           esac
 
       # GITHUB_TOKEN's label events start no workflows, so this can't loop.
-      # Removing a label the issue doesn't have is a no-op.
+      # Removing a label the issue doesn't have is a no-op. If the dispatch
+      # fails (a wrong file name, or a caller without the `review` input),
+      # the issue goes back to the state it left and the run fails: a
+      # `rework` with no Builder run would block every later review.
       - name: Move the issue to rework and start the Builder
         if: steps.relay.outputs.issue != ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           ISSUE: ${{ steps.relay.outputs.issue }}
+          FROM: ${{ steps.relay.outputs.from }}
           BUILDER_WORKFLOW: ${{ inputs.builder-workflow }}
           REVIEW_URL: ${{ github.event.review.html_url }}
         run: |
           gh issue edit "$ISSUE" --repo "$REPO" --add-label rework \
             --remove-label in-review --remove-label inspected
-          gh workflow run "$BUILDER_WORKFLOW" --repo "$REPO" \
-            -f issue="$ISSUE" -f review="$REVIEW_URL"
+          if ! gh workflow run "$BUILDER_WORKFLOW" --repo "$REPO" \
+              -f issue="$ISSUE" -f review="$REVIEW_URL"; then
+            gh issue edit "$ISSUE" --repo "$REPO" --remove-label rework \
+              --add-label "$FROM"
+            echo "::error::could not dispatch $BUILDER_WORKFLOW; issue #$ISSUE is back in $FROM"
+            exit 1
+          fi

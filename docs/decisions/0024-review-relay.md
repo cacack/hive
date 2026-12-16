@@ -40,7 +40,9 @@ Three constraints shape any relay:
   stops the relay as part of the Builder.
 - **What it does:** swaps `in-review` or `inspected` for `rework` on the
   issue, then dispatches the caller's Builder workflow with the issue and
-  the review's URL.
+  the review's URL. If the dispatch fails, it puts the issue back in the
+  state it found and fails the run, so no `rework` waits on a Builder run
+  that never started.
 - **How the gate trusts it: by re-checking the evidence, not the
   dispatcher** ([0001](0001-zero-trust.md)). The Builder's `review-url`
   input names the review. The gate fetches that review itself and applies
