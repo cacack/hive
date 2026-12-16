@@ -39,6 +39,10 @@ QUESTIONS_HEADING = "**Questions for the author**"
 # The issue standard's way to state a dependency in words; GitHub's own
 # "blocked by" links are read too.
 BLOCKED_BY = re.compile(r"\bblocked by #(\d+)", re.IGNORECASE)
+# A merged pull request that only refers to an issue leaves it open: built,
+# with its evidence still to post. Closing keywords close the issue instead.
+REFS = re.compile(r"\brefs #(\d+)\b", re.IGNORECASE)
+EVIDENCE_DUE = "built · evidence due"
 # The beekeeper's ranking: high value and low effort first, unsized last.
 VALUE_RANK = {"high": 0, "medium": 1, "low": 2}
 EFFORT_RANK = {"low": 0, "medium": 1, "high": 2}
@@ -74,6 +78,10 @@ QUERY = """query($owner: String!, $name: String!, $since: String!) {
         closingIssuesReferences(first: 5) { nodes { number } }
       }
     }
+    merged: pullRequests(states: MERGED, first: 50,
+                         orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes { body }
+    }
     labels(query: "hive-stop", first: 50) { nodes { name } }
   }
   search(query: $since, type: ISSUE, first: 30) {
@@ -94,13 +102,15 @@ class Card(NamedTuple):
 class Board(NamedTuple):
     cards: list
     stops: list  # the stop-switch labels on the repository
+    due: frozenset = frozenset()  # built, with evidence to post: not in flight
 
     def column(self, name):
         return [c for c in self.cards if c.column == name]
 
     @property
     def in_flight(self):
-        return sum(c.column in (TODO, DOING, VERIFY) for c in self.cards)
+        return sum(c.column in (TODO, DOING, VERIFY) and c.number not in self.due
+                   for c in self.cards)
 
 
 def names(labels):
@@ -117,6 +127,9 @@ def classify(reply):
     this_repo = repo["issues"]["nodes"]
     still_open = {i["number"] for i in this_repo}
     here = repo.get("nameWithOwner", "")
+    referred = {int(n) for pr in repo.get("merged", {}).get("nodes", [])
+                for n in REFS.findall(pr.get("body") or "")}
+    due = set()
     cards, order = [], {}
     for issue in this_repo:
         labels = names(issue["labels"])
@@ -126,6 +139,13 @@ def classify(reply):
             label, column, role = "", HELD, None
         elif flow:
             label, column, role = flow
+        elif issue["number"] in referred:
+            due.add(issue["number"])
+            cards.append(blocked(
+                Card(issue["number"], issue["title"], issue["url"], VERIFY,
+                     YOU, EVIDENCE_DUE),
+                blockers(issue, still_open, here)))
+            continue
         else:
             cards.append(blocked(intake_card(issue, labels, switch),
                                  blockers(issue, still_open, here)))
@@ -153,7 +173,7 @@ def classify(reply):
     # Questions and Groomed in the beekeeper's order; the rest as listed.
     cards.sort(key=lambda c: (order.get(c.number, ()), c.number)
                if c.column in (QUESTIONS, GROOMED) else ((), 0))
-    return Board(cards, [n["name"] for n in switch])
+    return Board(cards, [n["name"] for n in switch], frozenset(due))
 
 
 def blockers(issue, still_open, here):

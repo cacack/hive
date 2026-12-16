@@ -21,12 +21,13 @@ def issue(number, *names):
             "labels": labels(*names), "comments": {"nodes": []}}
 
 
-def reply(issues, prs=(), repo_labels=(), done=()):
+def reply(issues, prs=(), repo_labels=(), done=(), merged=()):
     return {"data": {
         "repository": {
             "nameWithOwner": "o/r",
             "issues": {"nodes": list(issues)},
             "pullRequests": {"nodes": list(prs)},
+            "merged": {"nodes": [{"body": b} for b in merged]},
             "labels": labels(*repo_labels)},
         "search": {"nodes": list(done)}}}
 
@@ -154,6 +155,29 @@ class Blocked(unittest.TestCase):
             with_comments(issue(2, "triaged", "value:high", "effort:low"),
                           planner("a?"))]))
         self.assertEqual([c.number for c in board.column(bm.QUESTIONS)], [2, 1])
+
+
+class EvidenceDue(unittest.TestCase):
+    def test_an_issue_a_merged_pr_refers_to_waits_on_its_evidence(self):
+        board = bm.classify(reply([issue(1, "triaged"), issue(2, "triaged")],
+                                  merged=["Builds the limit.\n\nRefs #1"]))
+        self.assertEqual(where(board), {1: (bm.VERIFY, bm.YOU),
+                                        2: (bm.GROOMED, None)})
+        self.assertEqual(board.column(bm.VERIFY)[0].note, bm.EVIDENCE_DUE)
+        self.assertEqual(board.in_flight, 0)
+
+    def test_a_state_label_or_a_hold_outranks_a_merged_reference(self):
+        board = bm.classify(reply(
+            [issue(1, "ready"), issue(2, "triaged", "needs-human")],
+            merged=["Refs #1, refs #2"]))
+        self.assertEqual(where(board), {1: (bm.TODO, None),
+                                        2: (bm.HELD, bm.YOU)})
+
+    def test_only_refs_counts_not_a_mention_or_a_longer_number(self):
+        board = bm.classify(reply([issue(1, "triaged"), issue(2, "triaged")],
+                                  merged=["Filed as #1.", "Refs #23"]))
+        self.assertEqual(where(board), {1: (bm.GROOMED, None),
+                                        2: (bm.GROOMED, None)})
 
 
 class Tones(unittest.TestCase):
