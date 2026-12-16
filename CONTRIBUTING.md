@@ -65,7 +65,9 @@ through pull requests with passing CI.
 
 Pull request titles are plain sentences, not conventional commits. A merge
 commit's message is the pull request title, and Release Please would list a
-conventional title in the changelog a second time.
+conventional title in the changelog a second time. The rule lives in
+`builder.pr_title = "plain"` in `.github/hive/hive.toml`, which rewrites a
+Builder pull request title that has a conventional-commit prefix.
 
 ## Releases
 

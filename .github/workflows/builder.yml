@@ -115,6 +115,7 @@ jobs:
       protected-paths: ${{ steps.policy.outputs.protected-paths }}
       trusted-reviewer-apps: ${{ steps.policy.outputs.trusted-reviewer-apps }}
       setup-hosts: ${{ steps.policy.outputs.setup-hosts }}
+      pr-title: ${{ steps.policy.outputs.pr-title }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -556,6 +557,7 @@ jobs:
           GH_TOKEN: ${{ github.token }} # reads the stop switch only
           ISSUE: ${{ inputs.issue-number }}
           PROTECTED: ${{ needs.gate.outputs.protected-paths }}
+          PR_TITLE: ${{ needs.gate.outputs.pr-title }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
@@ -564,6 +566,7 @@ jobs:
         run: |
           python3 .hive/scripts/hive_builder.py preflight --repo "$TARGET" --issue "$ISSUE" \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
+            --pr-title "${PR_TITLE:-any}" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" ${ROUND:+--round "$ROUND"} \
             --scanner-result "${SCAN_RESULT:-skipped}" --out "$RUNNER_TEMP/plan.json"
 
@@ -650,6 +653,7 @@ jobs:
         env:
           ISSUE: ${{ inputs.issue-number }}
           PROTECTED: ${{ needs.gate.outputs.protected-paths }}
+          PR_TITLE: ${{ needs.gate.outputs.pr-title }}
           THINK_RESULT: ${{ needs.think.result }}
           THINK_USAGE: ${{ needs.think.outputs.usage }}
           SCAN_RESULT: ${{ steps.scan.outcome }}
@@ -658,6 +662,7 @@ jobs:
         run: |
           python3 .hive/scripts/hive_builder.py preflight --issue "$ISSUE" --dry-run ${ROUND:+--round "$ROUND"} \
             --patch out/builder.patch --fields out/fields.json --protected "$PROTECTED" \
+            --pr-title "${PR_TITLE:-any}" \
             --run-url "$RUN_URL" --think-result "$THINK_RESULT" \
             --scanner-result "$SCAN_RESULT" --out "$RUNNER_TEMP/plan.json"
           jq -r '.action,

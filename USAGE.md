@@ -290,10 +290,13 @@ reusable workflow environment secrets only when the caller passes them by
 name; hive's act job, which names the environment, receives them. Left
 out, they arrive empty, and the act job stops with an error. Add `ready` to a triaged issue to start it.
 A repository states its pull request title rule in its `CLAUDE.md` or
-`CONTRIBUTING.md`, which the Builder reads; there is no policy key. The
-Builder commits with the commit convention and titles the pull request
-by that rule (for example, no conventional-commit prefix). With no rule
-stated, the title equals the commit subject.
+`CONTRIBUTING.md`, which the Builder reads. The Builder commits with the
+commit convention and titles the pull request by that rule (for example,
+no conventional-commit prefix). With no rule stated, the title equals
+the commit subject. A repository that wants plain titles also sets
+`builder.pr_title = "plain"` in [the policy file](#the-policy-file), and
+the act job strips a `type:`, `type(scope):` or `type!:` prefix the
+Builder left in, then capitalizes the first letter.
 Changes the Builder must never push belong in `builder.protected_paths`
 in [the policy file](#the-policy-file); changes it may push but that need a
 human before merging belong in `merge.human_merge_paths` (step 8). Name the
@@ -552,6 +555,7 @@ judge = "my-hive-judge"
 [builder]
 protected_paths = ["docs/security/"]
 setup_hosts = ["dl.google.com", "proxy.golang.org", "sum.golang.org"]
+pr_title = "plain"
 
 [review]
 dependency_lockfile = "uv.lock"
@@ -574,6 +578,7 @@ list defaults to empty too, which opens no host beyond hive's fixed ones:
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
 | `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
 | `builder.setup_hosts` | list of strings | `[]` | Builder | Hosts the Builder's runner may reach over HTTPS while it sets up the toolchain, beyond hive's fixed ones ([0019](docs/decisions/0019-setup-hosts.md)) |
+| `builder.pr_title` | `"any"` or `"plain"` | `"any"` | Builder | Whether the Builder's pull request title is used as given (`"any"`) or has a conventional-commit prefix stripped and its first letter capitalized (`"plain"`). The run's log names each rewrite |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
 | `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |
