@@ -4,6 +4,8 @@
 
 ```
 plugin/agents/<role>.md    Role charters (the floor and the task), as a Claude Code plugin
+plugins/beekeeper/         Maintainer skills, a separate plugin in hive's marketplace
+                           (.claude-plugin/marketplace.json); never given to a role
 schemas/<role>.schema.json Structured output each role must return
 scripts/
   hive_<role>.py           A role's mechanical steps: gate, context, validate, apply
@@ -18,6 +20,7 @@ tests/                     Unit tests for the scripts (stdlib unittest)
 .github/workflows/
   <role>.yml               Reusable workflows: gate, think, act
   reconciler.yml           Reusable workflow: the scheduled sweep
+  review-relay.yml         Reusable workflow: a maintainer's review to rework
   ci.yml                   Tests, JSON checks, actionlint
   pins.yml                 Weekly pull requests for the Builder's pins
 docs/                      Architecture, brand, decisions, guides, operations
@@ -91,7 +94,9 @@ through pull requests with passing CI.
 
 Pull request titles are plain sentences, not conventional commits. A merge
 commit's message is the pull request title, and Release Please would list a
-conventional title in the changelog a second time.
+conventional title in the changelog a second time. The rule lives in
+`builder.pr_title = "plain"` in `.github/hive/hive.toml`, which rewrites a
+Builder pull request title that has a conventional-commit prefix.
 
 ## Releases
 

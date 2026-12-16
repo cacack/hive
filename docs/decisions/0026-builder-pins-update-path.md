@@ -1,4 +1,4 @@
-# 0024: The Builder's pins are bumped by a script, and a person merges each bump
+# 0026: The Builder's pins are bumped by a script, and a person merges each bump
 
 Status: accepted, 2026-12-15. Answers cacack/hive#26.
 
