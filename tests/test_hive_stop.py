@@ -120,6 +120,14 @@ class Stopped(unittest.TestCase):
         self.assertEqual((record["role"], record["action"], record["reason"]),
                          (role, "skip", REASON))
 
+    def assertApplySkips(self, apply, *args):
+        # The stop-switch mocks fail any gh or subprocess call, so a role
+        # that writes on a skip plan raises. Only its skip line is printed.
+        out = io.StringIO()
+        with redirect_stdout(out):
+            apply(self.plan_file(), *args)
+        self.assertEqual(out.getvalue(), "skip: " + REASON + "\n")
+
     def plan_file(self):
         return json.loads((self.dir / "plan.json").read_text())
 
@@ -131,7 +139,7 @@ class Stopped(unittest.TestCase):
         self.run_main(hp, ["plan", "--repo", "o/r", "--issue", "7",
                            "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
         self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
-        hp.apply_plan(self.plan_file(), "o/r", 7, RUN_URL)
+        self.assertApplySkips(hp.apply_plan, "o/r", 7, RUN_URL)
 
     def test_builder(self):
         output = self.dir / "gate.out"
@@ -145,7 +153,7 @@ class Stopped(unittest.TestCase):
                            "--fields", str(self.dir / "none.json"),
                            "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
         self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
-        hb.apply_plan(self.plan_file(), "o/r", 7, RUN_URL, "work", "p", ("a", "e"))
+        self.assertApplySkips(hb.apply_plan, "o/r", 7, RUN_URL, "work", "p", ("a", "e"))
 
     def test_builder_claim(self):
         code, out = self.run_main(hb, ["halt", "--repo", "o/r", "--issue", "7",
@@ -173,7 +181,7 @@ class Stopped(unittest.TestCase):
                            "--review", str(self.dir / "none.json"),
                            "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
         self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
-        hi.apply_plan(self.plan_file(), "o/r", 7, 8, "abc", RUN_URL)
+        self.assertApplySkips(hi.apply_plan, "o/r", 7, 8, "abc", RUN_URL)
 
     def test_judge(self):
         code, out = self.run_main(hj, ["gate", "--repo", "o/r", "--issue", "7",
@@ -185,7 +193,7 @@ class Stopped(unittest.TestCase):
                            "--ruling", str(self.dir / "none.json"),
                            "--run-url", RUN_URL, "--out", str(self.dir / "plan.json")])
         self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
-        hj.apply_plan(self.plan_file(), "o/r", 7, 8, "abc", RUN_URL)
+        self.assertApplySkips(hj.apply_plan, "o/r", 7, 8, "abc", RUN_URL)
 
     def test_product_owner(self):
         out_file = ["--out", str(self.dir / "ctx.json")]

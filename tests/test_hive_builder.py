@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
+import io
 import os
 import re
 import pathlib
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
@@ -260,7 +262,8 @@ class TitleSplit(unittest.TestCase):
                 mock.patch.object(hb.subprocess, "run") as run, \
                 mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
             run.return_value.stdout = "x"
-            hb.apply_plan(plan, "o/r", 45, RUN_URL, "w", "p", ("n", "e"))
+            with redirect_stdout(io.StringIO()):
+                hb.apply_plan(plan, "o/r", 45, RUN_URL, "w", "p", ("n", "e"))
         self.assertEqual(commit.call_args.args[2],
                          "ci: enforce an 80% coverage floor")
         create = [c.args[0] for c in run.call_args_list
