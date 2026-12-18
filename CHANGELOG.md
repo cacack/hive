@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.16](https://github.com/cacack/hive/compare/v0.5.15...v0.5.16) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** bump CLAUDE_CODE_VERSION to 2.1.336 ([d312359](https://github.com/cacack/hive/commit/d312359de10a90fafb2bf54931182756928889f6))
+* **deps:** bump MISE_VERSION to 2026.12.3 ([f1f04c3](https://github.com/cacack/hive/commit/f1f04c3bdcaff6d08ffb9f158f308b0a98c3f6db))
+
 ## [0.5.15](https://github.com/cacack/hive/compare/v0.5.14...v0.5.15) (2026-12-16)
 
 
