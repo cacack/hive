@@ -79,12 +79,20 @@ HTML on lines of its own. The Inspector's `question` is one question for
 the maintainer, empty when there is none. It shows as `**Action needed
 (maintainer).**` on any review.
 
+A review of a dependency bump is the summary of a check run on the head
+commit, not a comment ([0032](../decisions/0032-bump-verdict-check-run.md)).
+Its key points are the upstream changes that touch permissions,
+defaults or tools, each with the file it was read in, then any hold
+hive's checks added. The pins and the files read sit in the collapsed
+section.
+
 | Post | Headline | Action needed |
 | --- | --- | --- |
 | Review: approve | Inspector: approves. | None, unless the Inspector asks a `question`. The Judge rules next on its own. |
 | Review: request changes | Inspector: changes requested. | Action needed (Builder): address the blocking and major findings, which the hive's `rework` starts. |
 | Review: comment only | Inspector: comments. | None, unless the Inspector asks a `question`. |
 | Review of a person's pull request | Inspector: would approve, would request changes, or comments. Advice only: the post is a comment. | Action needed (author): consider the findings, only when there are any. |
+| Review of a dependency bump | Inspector: dependency bump looks safe, or needs a person. A check run's summary ([0029](../decisions/0029-dependency-bump-review.md), [0032](../decisions/0032-bump-verdict-check-run.md)): it passes when safe and asks for action when it needs a person. | Action needed (maintainer): read the upstream changes, only when it needs a person. |
 | Rejection (the review failed validation) | Inspector: could not review. | Action needed (maintainer): look, then retry. On a Builder pull request, remove `needs-human`. On a person's, dispatch the Inspector again. The reason follows as the summary. |
 | Failed run (the act job failed) | Inspector: failed before posting a review. | Action needed (maintainer): look at the run, then run the Inspector again (after removing `needs-human`, on a Builder pull request). |
 
@@ -130,6 +138,38 @@ Its Action needed line is fixed text in its frame.
 | Post | Headline | Action needed |
 | --- | --- | --- |
 | Flag (an issue waited too long for the Planner) | Reconciler: flagged this issue. | Action needed (maintainer): look, then remove `needs-human` and add `needs-triage` to retry. The reason follows as the summary. |
+
+## Product owner posts
+
+The Product owner posts only on its standing issue
+([0030](../decisions/0030-product-owner.md)). The summary sits after a
+fixed `**Summary.**` label. The key points are the ranked issues, one
+numbered line each that the frame starts with `#N:`, then the model's
+reason and, after a fixed `**Blocked:**` label, any blocker: the script's
+own facts first, then the model's. An issue the model left out is still
+listed, with the frame's reason "Not ranked by the Product owner." The next run
+reads those numbers back from the App's latest comment and posts nothing
+when they match. A rejection posts nothing: the run fails instead.
+
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Ranking | Product owner: N triaged issues, ranked. | Always. Action needed (maintainer): add `ready` to the issues to build, from the top. It names the build limit when it is reached. |
+
+## Explorer issues
+
+The Explorer's post is an issue its act script opens
+([0031](../decisions/0031-explorer-recommends-improvements.md)), labeled
+`source:explorer` and nothing else. It has no marker and no HTML at all,
+because the pre-screen holds any body with an HTML comment and the
+Explorer's issues get no exemption. The summary sits after a fixed
+`**Summary.**` label. The key points are the kind, the file and the test
+to add, each after a fixed label; the script parses the kind and the file
+back for its duplicate check. A fixed closing line says the Planner
+triages it and a maintainer decides.
+
+| Post | Headline | Action needed |
+| --- | --- | --- |
+| Issue (one recommendation) | Explorer: recommends a test. | None. The Planner triages it next, like any issue. |
 
 ## Gallery
 

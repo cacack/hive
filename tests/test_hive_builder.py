@@ -277,6 +277,59 @@ class TitleSplit(unittest.TestCase):
         self.assertEqual(plan["pr_title"], "ci: x")
 
 
+class PlainTitle(unittest.TestCase):
+    """`builder.pr_title = "plain"` rewrites a conventional title before the
+    pull request opens; without it the title passes unchanged."""
+
+    def plan(self, pr_title, rule):
+        return hb.make_plan(diff(), fields(pr_title=pr_title), 45, PROTECTED,
+                            RUN_URL, pr_title_rule=rule)
+
+    def test_plain_strips_a_conventional_prefix(self):
+        for given, want in (
+                ("fix(deps): pin the action", "Pin the action"),
+                ("ci: run actionlint", "Run actionlint"),
+                ("feat!: drop the legacy inputs", "Drop the legacy inputs"),
+                ("refactor(builder)!: split the gate", "Split the gate")):
+            with self.subTest(given=given):
+                plan = self.plan(given, "plain")
+                self.assertEqual(plan["pr_title"], want)
+                self.assertEqual(plan["retitled"], given)
+                self.assertEqual(plan["title"],
+                                 "ci: enforce an 80% coverage floor")
+
+    def test_plain_keeps_a_plain_sentence(self):
+        for given in ("Pin the action", "Note the 0.5: release",
+                      "Fix: a capitalized word is not a type",
+                      "fix:no space after the colon"):
+            with self.subTest(given=given):
+                plan = self.plan(given, "plain")
+                self.assertEqual(plan["pr_title"], given)
+                self.assertNotIn("retitled", plan)
+
+    def test_any_keeps_a_conventional_title(self):
+        for rule in ("any", None):
+            with self.subTest(rule=rule):
+                plan = (self.plan("fix(deps): pin it", rule) if rule else
+                        hb.make_plan(diff(), fields(pr_title="fix(deps): pin it"),
+                                     45, PROTECTED, RUN_URL))
+                self.assertEqual(plan["pr_title"], "fix(deps): pin it")
+                self.assertNotIn("retitled", plan)
+
+    def test_the_rewritten_title_opens_the_pull_request(self):
+        plan = self.plan("ci: run actionlint", "plain")
+        with mock.patch.object(hb, "commit_patch"), \
+                mock.patch.object(hb, "git"), \
+                mock.patch.object(hb.hp, "gh"), \
+                mock.patch.object(hb.subprocess, "run") as run, \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
+            run.return_value.stdout = "x"
+            hb.apply_plan(plan, "o/r", 45, RUN_URL, "w", "p", ("n", "e"))
+        create = [c.args[0] for c in run.call_args_list
+                  if c.args[0][:3] == ["gh", "pr", "create"]][0]
+        self.assertEqual(create[create.index("--title") + 1], "Run actionlint")
+
+
 class Plan(unittest.TestCase):
     def test_pr_plan(self):
         plan = hb.make_plan(diff(), fields(), 45, PROTECTED, RUN_URL)
@@ -435,6 +488,15 @@ class ReworkGate(unittest.TestCase):
         return hb.rework_gate(issue(labels), by, permission, list(prs), rounds,
                               trusted)
 
+    def test_checked_review_trusts_the_relays_rework(self):
+        relay = ("github-actions[bot]", "Bot")
+        for checked, rounds, mode in ((True, 1, "rework"), (False, 1, "skip"),
+                                      (True, 3, "cap")):
+            with self.subTest(checked=checked, rounds=rounds):
+                self.assertEqual(hb.rework_gate(
+                    issue(("rework",)), relay, None, list(self.PR), rounds,
+                    (), checked)[0], mode)
+
     def test_maintainer_rework_runs(self):
         self.assertEqual(self.decide(), ("rework", None))
 
@@ -471,6 +533,43 @@ class ReworkGate(unittest.TestCase):
         self.assertIn("rework round 1 of 2 pushed", plan["body"])
         self.assertNotIn("Closes", plan["body"])
 
+    def test_unresolved_conflicts_reject_and_name_the_files(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1, unresolved=["a.py", "docs/b.md"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertEqual(plan["reason"], "the merge of the default branch "
+                         "left conflicts in `a.py`, `docs/b.md`")
+        body = hb.rejection_comment(plan["reason"], RUN_URL, "rework")
+        self.assertIn("`a.py`, `docs/b.md`", body)
+        self.assertIn("add `rework` to retry", body)
+
+    def test_resolved_conflicts_pass(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1, unresolved=[])
+        self.assertEqual(plan["action"], "pr")
+
+    def test_failed_think_job_still_names_the_conflicts(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            think_result="failure", rework_round=1,
+                            unresolved=["mise.toml"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertIn("did not succeed (failure)", plan["reason"])
+        self.assertIn("left conflicts in `mise.toml`", plan["reason"])
+
+    def test_workflow_changes_on_the_default_branch_reject(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1,
+                            workflow_changes=[".github/workflows/ci.yml"])
+        self.assertEqual(plan["action"], "reject")
+        self.assertIn("changed workflow files (`.github/workflows/ci.yml`)",
+                      plan["reason"])
+        self.assertIn("a person must merge", plan["reason"])
+
+    def test_no_workflow_changes_pass(self):
+        plan = hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                            rework_round=1, workflow_changes=[])
+        self.assertEqual(plan["action"], "pr")
+
     def test_context_includes_the_review(self):
         review = {"number": 53, "body": "b", "reviews": [], "comments": [],
                   "review_comments": [{"path": "a.py", "line": 3, "body": "x"}]}
@@ -478,6 +577,189 @@ class ReworkGate(unittest.TestCase):
         self.assertEqual(context["pull_request"]["review_comments"][0]["path"],
                          "a.py")
         self.assertNotIn("pull_request", hb.build_context(issue()))
+
+
+class ReviewRelay(unittest.TestCase):
+    """A maintainer's "Request changes" review starts a rework (#76, 0025)."""
+    URL = "https://github.com/o/r/pull/53#pullrequestreview-777"
+
+    def review(self, state="CHANGES_REQUESTED", user_type="User"):
+        return {"state": state, "user": {"login": "maint", "type": user_type}}
+
+    def pr(self, ref="hive/issue-45", head_repo="o/r", state="open"):
+        return {"state": state,
+                "head": {"ref": ref, "repo": {"full_name": head_repo}}}
+
+    def why(self, review=None, pr=None, permission="write"):
+        return hb.review_why(review or self.review(), pr or self.pr(), "o/r",
+                             permission)
+
+    # -- review_why ----------------------------------------------------------
+
+    def test_maintainer_request_counts(self):
+        self.assertIsNone(self.why())
+        self.assertIsNone(self.why(permission="admin"))
+
+    def test_other_review_states_do_not_count(self):
+        for state in ("APPROVED", "COMMENTED", "DISMISSED", "PENDING"):
+            with self.subTest(state=state):
+                self.assertIn("does not request changes",
+                              self.why(self.review(state=state)))
+
+    def test_reviewer_without_write_access_does_not_count(self):
+        for permission in ("read", "triage", "none", None):
+            with self.subTest(permission=permission):
+                self.assertIn("without write access",
+                              self.why(permission=permission))
+
+    def test_bot_review_does_not_count(self):
+        self.assertIn("Bot", self.why(self.review(user_type="Bot")))
+
+    def test_other_branches_do_not_count(self):
+        for ref in ("main", "feature/x", "hive/issue-", "hive/issue-0",
+                    "hive/issue-45x", "claude/issue-45"):
+            with self.subTest(ref=ref):
+                self.assertIn("hive/issue-N", self.why(pr=self.pr(ref=ref)))
+
+    def test_fork_branch_does_not_count(self):
+        self.assertIn("another repository",
+                      self.why(pr=self.pr(head_repo="evil/r")))
+
+    def test_closed_pull_request_does_not_count(self):
+        self.assertIn("not open", self.why(pr=self.pr(state="closed")))
+
+    def test_review_url_parses(self):
+        self.assertEqual(hb.parse_review_url(self.URL), ("o/r", 53, 777))
+        for url in ("", "https://github.com/o/r/pull/53",
+                    "https://evil.example/o/r/pull/53#pullrequestreview-777",
+                    self.URL + "x", "https://github.com/o/r/issues/53"):
+            with self.subTest(url=url):
+                self.assertIsNone(hb.parse_review_url(url))
+
+    # -- relay_why ------------------------------------------------------------
+
+    def test_relay_moves_an_issue_in_review(self):
+        for label in ("in-review", "inspected"):
+            with self.subTest(label=label):
+                self.assertIsNone(hb.relay_why(issue((label,))))
+
+    def test_relay_ignores_a_review_during_an_open_round(self):
+        for labels in (("rework",), ("in-progress",), ("in-review", "rework")):
+            with self.subTest(labels=labels):
+                self.assertIn("already open", hb.relay_why(issue(labels)))
+
+    def test_relay_ignores_other_states(self):
+        self.assertIn("neither", hb.relay_why(issue(("ready",))))
+        self.assertEqual(hb.relay_why(issue(("in-review",), state="CLOSED")),
+                         "issue is not open")
+        for label in ("agent-stop", "needs-human"):
+            with self.subTest(label=label):
+                self.assertIn(label, hb.relay_why(issue(("in-review", label))))
+
+    # -- the commands, against a fake GitHub ---------------------------------
+
+    def fake_gh(self, review=None, pr=None, permission="write",
+                labels=("in-review",), rework_by=("github-actions[bot]", "Bot"),
+                rework_count=1, halt=()):
+        review, pr = review or self.review(), pr or self.pr()
+
+        def gh_json(*args):
+            joined = " ".join(args)
+            if args[:2] == ("label", "list"):
+                return [{"name": n} for n in halt]
+            if "/reviews/777" in joined:
+                return review
+            if "/collaborators/" in joined:
+                return {"permission": permission}
+            if "repos/o/r/pulls/53" in joined:
+                return pr
+            if args[:2] == ("issue", "view"):
+                return issue(labels)
+            if args[:2] == ("pr", "list"):
+                return [{"number": 53}]
+            if "/timeline" in joined:
+                return [[{"event": "labeled", "label": {"name": "rework"},
+                          "actor": {"login": rework_by[0],
+                                    "type": rework_by[1]}}
+                         for _ in range(rework_count)]]
+            raise AssertionError(f"unexpected gh call: {joined}")
+        return mock.patch.object(hb.hp, "gh_json", side_effect=gh_json)
+
+    def run_main(self, *argv):
+        import io
+        from contextlib import redirect_stdout
+        with tempfile.NamedTemporaryFile("r", suffix=".out") as out, \
+                redirect_stdout(io.StringIO()) as printed:
+            status = hb.main([*argv, "--output", out.name])
+            return status, out.read(), printed.getvalue()
+
+    def relay(self, **kw):
+        with self.fake_gh(**kw):
+            return self.run_main("relay", "--repo", "o/r",
+                                 "--review-url", self.URL)
+
+    def test_relay_command_names_the_issue(self):
+        status, out, _ = self.relay()
+        self.assertEqual((status, out), (0, "issue=45\nfrom=in-review\n"))
+
+    def test_relay_command_names_the_state_it_leaves(self):
+        status, out, _ = self.relay(labels=("inspected",))
+        self.assertEqual((status, out), (0, "issue=45\nfrom=inspected\n"))
+
+    def test_relay_command_skips_without_write_access(self):
+        status, out, printed = self.relay(permission="read")
+        self.assertEqual((status, out), (3, ""))
+        self.assertIn("without write access", printed)
+
+    def test_relay_command_skips_other_branches(self):
+        status, out, _ = self.relay(pr=self.pr(ref="feature/x"))
+        self.assertEqual((status, out), (3, ""))
+
+    def test_relay_command_skips_during_rework(self):
+        status, _, printed = self.relay(labels=("rework",))
+        self.assertEqual(status, 3)
+        self.assertIn("already open", printed)
+
+    def test_relay_command_obeys_the_stop_switch(self):
+        status, _, printed = self.relay(halt=("hive-stop",))
+        self.assertEqual(status, 3)
+        self.assertIn("hive-stop", printed)
+
+    def gate(self, review_url=URL, **kw):
+        kw.setdefault("labels", ("rework",))
+        with self.fake_gh(**kw):
+            args = ["gate", "--repo", "o/r", "--issue", "45"]
+            if review_url is not None:
+                args += ["--review-url", review_url]
+            return self.run_main(*args)
+
+    def test_gate_accepts_the_relays_rework_with_a_checked_review(self):
+        status, out, _ = self.gate()
+        self.assertEqual(status, 0)
+        self.assertIn("mode=rework", out)
+
+    def test_gate_still_ignores_an_untrusted_bots_rework(self):
+        status, _, printed = self.gate(review_url=None)
+        self.assertEqual(status, 3)
+        self.assertIn("trusted reviewer", printed)
+
+    def test_gate_rechecks_the_review(self):
+        for kw, reason in (({"permission": "read"}, "without write access"),
+                           ({"review": self.review(state="APPROVED")},
+                            "does not request changes"),
+                           ({"pr": self.pr(ref="hive/issue-46")},
+                            "another issue"),
+                           ({"review_url": "https://github.com/x/r/pull/53"
+                             "#pullrequestreview-777"}, "another repository")):
+            with self.subTest(reason=reason):
+                status, _, printed = self.gate(**kw)
+                self.assertEqual(status, 3)
+                self.assertIn(reason, printed)
+
+    def test_relayed_third_round_goes_to_a_person(self):
+        status, out, _ = self.gate(rework_count=3)
+        self.assertEqual(status, 0)
+        self.assertIn("mode=cap", out)
 
 
 class FailureRecord(unittest.TestCase):
@@ -657,6 +939,154 @@ class CommitPatch(unittest.TestCase):
                              "bot[bot]|1+bot[bot]@users.noreply.github.com|feat: x")
             self.assertEqual(pathlib.Path(work, "app.py").read_text(),
                              "y = 0\nx = 1\n")
+
+
+class ReworkMerge(unittest.TestCase):
+    """A rework merges the default branch in: the think job before the
+    session, the act job again on the base commit (decision 0027)."""
+
+    BOT = ("bot[bot]", "1+bot[bot]@users.noreply.github.com")
+
+    def git(self, *args, cwd):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                               *args], cwd=cwd, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = tmp.name
+        origin = os.path.join(root, "origin")
+        os.makedirs(origin)
+        self.git("init", "-q", "-b", "main", cwd=origin)
+        pathlib.Path(origin, "index.md").write_text("one\n")
+        pathlib.Path(origin, "app.py").write_text("y = 0\n")
+        self.git("add", "-A", cwd=origin)
+        self.git("commit", "-qm", "base", cwd=origin)
+        self.git("switch", "-qc", "hive/issue-34", cwd=origin)
+        pathlib.Path(origin, "index.md").write_text("one\nbranch\n")
+        self.git("commit", "-qam", "branch", cwd=origin)
+        self.head = self.git("rev-parse", "HEAD", cwd=origin)
+        self.git("switch", "-q", "main", cwd=origin)
+        self.origin = origin
+        self.out = os.path.join(root, "out")
+        os.makedirs(self.out)
+
+    def move_main(self, text):
+        pathlib.Path(self.origin, "index.md").write_text(text)
+        self.git("commit", "-qam", "main moved", cwd=self.origin)
+        return self.git("rev-parse", "HEAD", cwd=self.origin)
+
+    def clone(self, name):
+        work = os.path.join(self.root, name)
+        self.git("clone", "-q", self.origin, work, cwd=self.root)
+        self.git("checkout", "-q", self.head, cwd=work)
+        return work
+
+    def think(self, resolve):
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
+        if resolve:
+            pathlib.Path(work, "index.md").write_text("one\nmain\nbranch\n")
+        pathlib.Path(work, "app.py").write_text("y = 0\nx = 1\n")
+        self.git("add", "-A", cwd=work)
+        base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
+        patch = subprocess.run(["git", "diff", "--cached", "--binary", base],
+                               cwd=work, check=True, capture_output=True,
+                               text=True).stdout
+        pathlib.Path(self.out, "builder.patch").write_text(patch)
+        return conflicts, hb.unresolved(work, conflicts, base), patch
+
+    def act(self):
+        work = self.clone("act")
+        hb.redo_merge(work, self.out)
+        hb.commit_patch(work, os.path.join(self.out, "builder.patch"),
+                        "fix: x", 34, self.BOT)
+        return work
+
+    def test_conflict_resolved_ends_in_a_merge_commit_on_top(self):
+        main = self.move_main("one\nmain\n")
+        conflicts, left, patch = self.think(resolve=True)
+        self.assertEqual(conflicts, ["index.md"])
+        self.assertEqual(left, [])
+        # The patch holds the resolution and the change, not main's commits.
+        self.assertIsNone(hb.check_patch(patch, PROTECTED))
+        work = self.act()
+        self.assertEqual(self.git("log", "-1", "--format=%P", cwd=work),
+                         f"{self.head} {main}")
+        self.assertIn(f"Merges the default branch at {main}",
+                      self.git("log", "-1", "--format=%B", cwd=work))
+        # A fast-forward of the branch: its commits keep their hashes.
+        subprocess.run(["git", "merge-base", "--is-ancestor", self.head, "HEAD"],
+                       cwd=work, check=True)
+        self.assertEqual(pathlib.Path(work, "index.md").read_text(),
+                         "one\nmain\nbranch\n")
+        self.assertEqual(pathlib.Path(work, "app.py").read_text(),
+                         "y = 0\nx = 1\n")
+
+    def test_conflict_left_unresolved_is_listed(self):
+        self.move_main("one\nmain\n")
+        conflicts, left, _ = self.think(resolve=False)
+        self.assertEqual(left, ["index.md"])
+        self.assertEqual(hb.make_plan(diff(), fields(), 34, PROTECTED, RUN_URL,
+                                      rework_round=1,
+                                      unresolved=left)["action"], "reject")
+
+    def test_clean_merge_still_makes_a_merge_commit(self):
+        pathlib.Path(self.origin, "other.md").write_text("new\n")
+        self.git("add", "-A", cwd=self.origin)
+        self.git("commit", "-qm", "main moved", cwd=self.origin)
+        conflicts, left, _ = self.think(resolve=False)
+        self.assertEqual((conflicts, left), ([], []))
+        work = self.act()
+        self.assertEqual(len(self.git("log", "-1", "--format=%P",
+                                      cwd=work).split()), 2)
+        self.assertTrue(pathlib.Path(work, "other.md").exists())
+
+    def test_modify_delete_conflict_left_untouched_is_listed(self):
+        pathlib.Path(self.origin, "index.md").unlink()
+        self.git("commit", "-qam", "main deleted it", cwd=self.origin)
+        conflicts, left, _ = self.think(resolve=False)
+        self.assertEqual((conflicts, left), (["index.md"], ["index.md"]))
+
+    def test_modify_delete_conflict_decided_is_resolved(self):
+        pathlib.Path(self.origin, "index.md").unlink()
+        self.git("commit", "-qam", "main deleted it", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
+        base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
+        pathlib.Path(work, "index.md").unlink()
+        self.assertEqual(hb.unresolved(work, conflicts, base), [])
+
+    def test_workflow_change_on_main_stops_the_merge(self):
+        wf = pathlib.Path(self.origin, ".github", "workflows")
+        wf.mkdir(parents=True)
+        (wf / "ci.yml").write_text("on: push\n")
+        self.git("add", "-A", cwd=self.origin)
+        self.git("commit", "-qm", "ci", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        self.assertEqual(sorted(os.listdir(self.out)), ["workflow-changes"])
+        self.assertEqual(hb.read_lines(os.path.join(self.out,
+                                                    "workflow-changes")),
+                         [".github/workflows/ci.yml"])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=work), self.head)
+
+    def test_up_to_date_branch_is_left_alone(self):
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        self.assertEqual(os.listdir(self.out), [])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=work), self.head)
+        hb.redo_merge(work, self.out)  # nothing recorded, nothing to redo
+
+    def test_act_refuses_a_different_merge_result(self):
+        self.move_main("one\nmain\n")
+        self.think(resolve=True)
+        pathlib.Path(self.out, "merge-tree").write_text("0" * 40 + "\n")
+        with self.assertRaises(SystemExit):
+            hb.redo_merge(self.clone("act"), self.out)
 
 
 if __name__ == "__main__":

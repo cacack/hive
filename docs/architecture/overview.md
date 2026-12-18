@@ -9,15 +9,18 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Role | Caste | Wakes on | Does | Status |
 |---|---|---|---|---|
 | Planner | acting | Issue opened, or `needs-triage` added | Proposes labels, acceptance criteria, duplicates, questions. Reads only | v0.1 |
-| Product owner | deciding | A schedule | Ranks the backlog and proposes what's next | planned |
+| Product owner | deciding | A schedule | Ranks the backlog and proposes what's next as one comment on a standing issue; never sets `ready` ([0030](../decisions/0030-product-owner.md)) | planned |
 | Builder | acting | `ready` (set by a maintainer) | Builds, tests and reviews once in a container; a script checks the patch and opens a pull request ([0011](../decisions/0011-builder-container-and-handoff.md)) | v0.3 |
 | Inspector | deciding | A Builder pull request reaches `in-review` | Reviews independently, read-only, on a different model; posts the review as its own App ([0013](../decisions/0013-inspector.md)) | v0.4 |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
 | Judge | deciding | A Builder pull request reaches `inspected` | Rules merge, rework or human on a third model; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | v0.5 |
 
 Three more roles are designed and not built. An **Explorer** (acting)
-scouts on a schedule for upstream changes and ideas, and hands survey
-issues to the Planner. An **Oracle** (deciding) answers whether a proposal
+scouts on a schedule. First it recommends test and documentation
+improvements to its own repository as issues labeled `source:explorer`, at
+most 3 per run ([0031](../decisions/0031-explorer-recommends-improvements.md)).
+Later it scouts for upstream changes and ideas, and hands survey issues to
+the Planner. An **Oracle** (deciding) answers whether a proposal
 serves the maintainer's stated goals; it never adds to them. A
 **Chronicler** (acting) reads the [run records](#run-records) and proposes
 changes to charters, overlays and thresholds, which a maintainer approves.
@@ -33,7 +36,7 @@ credential and model used at each step.
 | `triaged` | Planner proposal posted | Planner act job |
 | `ready` | Approved for building | A maintainer only |
 | `in-progress`, `in-review` | Building, and pull request open | Builder claim and act jobs |
-| `rework` | The Builder should address its pull request's review | A maintainer, or a trusted reviewer App |
+| `rework` | The Builder should address its pull request's review | A maintainer, a trusted reviewer App, or the review relay |
 | `inspected` | Reviewed; the Judge rules next | Inspector act job |
 | `released` | Reserved for a later role | A later act job |
 | `needs-human` | A run was held, rejected or failed | Any act job, or the reconciler |
@@ -50,6 +53,7 @@ credential and model used at each step.
 | `ready` | `in-progress` | Builder claim job, after its gate checks who set `ready`; it removes `triaged` too, so one state label remains | v0.3 |
 | `in-progress` | `in-review` | Builder act job, when it opens or updates a pull request | v0.3 |
 | `in-review` | `rework` | A maintainer, or the Inspector act job on blocking or major findings ([0012](../decisions/0012-rework-is-an-issue-state.md)) | v0.4 |
+| `in-review` or `inspected` | `rework` | The review relay, on a maintainer's "Request changes" review ([0025](../decisions/0025-review-relay.md)) | the next release |
 | `rework` | `in-progress` | Builder claim job, within two rounds; it removes any `triaged` left from before | v0.4 |
 | `rework` | `needs-human` | Builder claim job, on a third round | v0.4 |
 | `in-review` | `inspected` | Inspector act job, when it doesn't ask for a rework | v0.5 |

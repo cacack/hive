@@ -1,0 +1,25 @@
+name: Hive Review Relay
+
+# hive's own review relay, on this repository (decision 0025). Turns a
+# write-access maintainer's "Request changes" review on a Builder pull
+# request into `rework` and dispatches the Builder with the review's URL.
+# No AI and no App token. Pinned to the same release as the other
+# hive-*.yml callers.
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  relay:
+    if: github.event.review.state == 'changes_requested' && startsWith(github.event.pull_request.head.ref, 'hive/issue-')
+    uses: cacack/hive/.github/workflows/review-relay.yml@2953d81cc20ccb16eb87bec792abee154d60579f # v0.5.15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: write
+    with:
+      builder-workflow: hive-builder.yml

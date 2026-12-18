@@ -28,3 +28,12 @@ record that names the one it supersedes.
 | [0021](0021-posts-standard-and-shape.md) | One writing standard for the content of posts; one shape, in code, for their frame |
 | [0022](0022-reviewers-read-dependency-source.md) | Reviewers read dependency source, fetched as data and never run |
 | [0023](0023-repository-stop-switch.md) | A repository label stops the hive on a whole repository |
+| [0024](0024-maintainer-skills-plugin.md) | Maintainer skills ship in their own plugin, never in `plugin/` |
+| [0025](0025-review-relay.md) | A maintainer's "Request changes" review starts a rework |
+| [0026](0026-builder-pins-update-path.md) | The Builder's pins are bumped by a script, and a person merges each bump |
+| [0027](0027-rework-merges-the-default-branch.md) | A rework merges the default branch first; the Builder resolves conflicts |
+| [0028](0028-build-limit.md) | A repository limits how many builds are in flight |
+| [0029](0029-dependency-bump-review.md) | The Inspector reviews a dependency bump against the repository's controls (its post: 0032) |
+| [0030](0030-product-owner.md) | The Product owner ranks the backlog in one comment and never sets `ready` |
+| [0031](0031-explorer-recommends-improvements.md) | The Explorer recommends improvements to its own repository |
+| [0032](0032-bump-verdict-check-run.md) | A dependency bump review posts its verdict as a check run, with a token that can't write a pull request |

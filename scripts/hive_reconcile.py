@@ -4,7 +4,8 @@
 """The reconciler: a scheduled sweep that restarts work events missed. No AI.
 
   sweep  Read every open issue's labels, decide what is due, and act:
-         queue and dispatch the Planner, or flag the issue for a human.
+         queue and dispatch the Planner, dispatch the Builder when a build
+         slot frees, or flag the issue for a human.
 
 Design: docs/architecture/reconciler.md. Labels are the state; the
 timeline says who set them and when. Stdlib only.
@@ -17,6 +18,7 @@ import subprocess
 import sys
 from typing import NamedTuple
 
+import hive_builder as hb
 from hive_planner import (HUMAN_LABEL, INTAKE_LABEL, STATE_LABELS, STOP_LABEL,
                           VERSION, emit_record, fetch_halt)
 
@@ -25,13 +27,16 @@ ACTIONS_BOT = "github-actions[bot]"
 TRUSTED_ROLES = frozenset({"triage", "write", "maintain", "admin"})
 
 SKIP, QUEUE, DISPATCH, FLAG = "skip", "queue", "dispatch", "flag"
-RUNS = (QUEUE, DISPATCH)
+RUNS = (QUEUE, DISPATCH)  # Planner runs, under max_dispatch
+# WAIT: `ready` and nothing else; apply_build_slots turns it into BUILD or SKIP.
+WAIT, BUILD = "wait", "build"
 
 
 class Config(NamedTuple):
     since: dt.datetime
     grace: dt.timedelta
     stuck_after: dt.timedelta
+    standing_issue: int = 0  # the Product owner's (0030); 0 is none
 
 
 class Setter(NamedTuple):
@@ -91,6 +96,8 @@ def decide(issue, setters, now, cfg):
     entry means the setter is unknown and so untrusted.
     """
     names = {label["name"] for label in issue.get("labels", [])}
+    if cfg.standing_issue and issue["number"] == cfg.standing_issue:
+        return Decision(SKIP, "the Product owner's standing issue")
     if STOP_LABEL in names:
         return Decision(SKIP, f"has {STOP_LABEL}")
     if HUMAN_LABEL in names:
@@ -111,6 +118,8 @@ def decide(issue, setters, now, cfg):
     if len(states) > 1:
         return Decision(FLAG, "conflicting state labels: "
                               + ", ".join(sorted(states)))
+    if states == {hb.READY_LABEL}:
+        return Decision(WAIT, f"has {hb.READY_LABEL}")
     if states and states != {INTAKE_LABEL}:
         return Decision(SKIP, f"has {next(iter(states))}; nothing due")
 
@@ -142,6 +151,33 @@ def apply_cap(decisions, max_dispatch):
                                    "next sweep")
             else:
                 runs += 1
+        out.append((number, d))
+    return out
+
+
+def apply_build_slots(decisions, issues, max_in_flight, builder_workflow):
+    """Start the Builder for the oldest issues waiting with `ready`, one per
+    slot free under builder.max_in_flight. Its own cap, apart from
+    max_dispatch. Without a limit every slot is free, so an issue left
+    waiting when the limit was removed still starts; the Builder's gate
+    skips one that is already building."""
+    if max_in_flight:
+        free = max_in_flight - len(hb.in_flight(issues))
+    else:
+        free = len(decisions)
+    out = []
+    for number, d in sorted(decisions, key=lambda pair: pair[0]):
+        if d.action == WAIT:
+            if not builder_workflow:
+                d = Decision(SKIP, f"has {hb.READY_LABEL}; no builder "
+                                   "workflow to dispatch")
+            elif free > 0:
+                d = Decision(BUILD, f"has {hb.READY_LABEL}; a build slot "
+                                    "is free")
+                free -= 1
+            else:
+                d = Decision(SKIP, f"has {hb.READY_LABEL}; at max-in-flight "
+                                   f"({max_in_flight}); next sweep")
         out.append((number, d))
     return out
 
@@ -196,12 +232,15 @@ def fetch_setters(repo, issue, role_of, trusted_apps=()):
     return setters_from_timeline(events, names, role_of, trusted_apps)
 
 
-def act(repo, workflow, number, decision, labels):
+def act(repo, workflow, number, decision, labels, builder_workflow=""):
     n = str(number)
     if decision.action == QUEUE:
         gh("issue", "edit", n, "--repo", repo, "--add-label", INTAKE_LABEL)
     if decision.action in RUNS:
         gh("workflow", "run", workflow, "--repo", repo, "-f", f"issue={n}")
+    if decision.action == BUILD:
+        gh("workflow", "run", builder_workflow, "--repo", repo,
+           "-f", f"issue={n}")
     if decision.action == FLAG:
         edit = ["issue", "edit", n, "--repo", repo, "--add-label", HUMAN_LABEL]
         if INTAKE_LABEL in labels:
@@ -238,6 +277,7 @@ def sweep_record(rows, errors, args):
     """Every decision, skips included: the part no other log keeps."""
     return {"role": "reconciler", "dry_run": args.dry_run,
             "config": {"since": args.since, "max_dispatch": args.max_dispatch,
+                       "max_in_flight": args.max_in_flight,
                        "grace_minutes": args.grace_minutes,
                        "stuck_hours": args.stuck_hours},
             "decisions": [{"issue": n, "action": d.action, "reason": d.reason}
@@ -261,7 +301,8 @@ def sweep(args, now=None):
         return 0
     cfg = Config(since=parse_time(args.since + "T00:00:00Z"),
                  grace=dt.timedelta(minutes=args.grace_minutes),
-                 stuck_after=dt.timedelta(hours=args.stuck_hours))
+                 stuck_after=dt.timedelta(hours=args.stuck_hours),
+                 standing_issue=args.standing_issue)
     role_of = RoleCache(args.repo)
     issues = {i["number"]: i for i in fetch_open_issues(args.repo)}
     decisions, errors = [], []
@@ -274,14 +315,17 @@ def sweep(args, now=None):
             decisions.append((number, decide(issue, setters, now, cfg)))
         except subprocess.CalledProcessError as e:
             errors.append((number, f"could not read the issue ({e.returncode})"))
-    rows = apply_cap(decisions, args.max_dispatch)
+    rows = apply_build_slots(apply_cap(decisions, args.max_dispatch),
+                             list(issues.values()), args.max_in_flight,
+                             args.builder_workflow)
     if not args.dry_run:
         for number, d in rows:
             if d.action == SKIP:
                 continue
             labels = {label["name"] for label in issues[number]["labels"]}
             try:
-                act(args.repo, args.planner_workflow, number, d, labels)
+                act(args.repo, args.planner_workflow, number, d, labels,
+                    args.builder_workflow)
             except subprocess.CalledProcessError as e:
                 errors.append((number, f"{d.action} failed ({e.returncode})"))
     report = summarize(rows, args.dry_run, errors)
@@ -301,8 +345,16 @@ def main(argv=None):
     s.add_argument("--planner-workflow", required=True)
     s.add_argument("--since", required=True, help="YYYY-MM-DD")
     s.add_argument("--max-dispatch", type=int, default=5)
+    s.add_argument("--builder-workflow", default="",
+                   help="the caller's Builder workflow file, to start a "
+                   "waiting `ready` issue when a build slot frees")
+    s.add_argument("--max-in-flight", type=int, default=0,
+                   help="builder.max_in_flight; 0 is no limit")
     s.add_argument("--grace-minutes", type=int, default=30)
     s.add_argument("--stuck-hours", type=int, default=6)
+    s.add_argument("--standing-issue", type=int, default=0,
+                   help="the Product owner's standing issue, never "
+                   "triaged; 0 is none")
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--trusted-apps", default="",
                    help="comma-separated hive App slugs whose state labels count")
@@ -310,6 +362,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.max_dispatch < 0:
         parser.error("--max-dispatch must be 0 or more")
+    if args.max_in_flight < 0:
+        parser.error("--max-in-flight must be 0 or more")
     return sweep(args)
 
 

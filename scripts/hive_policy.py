@@ -24,6 +24,7 @@ import hive_builder as hb
 
 POLICY_PATH = ".github/hive/hive.toml"
 MERGE_MODES = ("human", "auto")
+PR_TITLE_RULES = ("any", "plain")
 APP_SLUG = re.compile(r"[A-Za-z0-9-]*")
 # A lowercase DNS name: two labels or more, the last one letters only.
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -31,17 +32,21 @@ HOST = re.compile(rf"(?:{HOST_LABEL}\.)+[a-z]{{1,63}}")
 HOST_MAX = 253
 
 # The schema's one home: table -> key -> (kind, default). A kind is `str`,
-# `bool`, `list` (of strings), or a tuple of the strings allowed. Every
-# default equals the legacy input's default, or is the strict end for a key
-# that never had an input. For the two path lists that default is empty,
-# which protects nothing extra (see LOOSE_WHEN_EMPTY). For the setup hosts
-# empty is the strict end: no egress beyond the Builder's fixed list.
+# `bool`, `int` (1 or more), `list` (of strings), or a tuple of the strings
+# allowed. Every default equals the legacy input's default, or is the strict
+# end for a key that never had an input. For the two path lists that default
+# is empty, which protects nothing extra (see LOOSE_WHEN_EMPTY). For the
+# setup hosts empty is the strict end: no egress beyond the Builder's fixed
+# list. The build limit's default, 0, is no limit, as before the key existed.
 SCHEMA = {
     "apps": {"builder": (str, ""), "inspector": (str, ""), "judge": (str, "")},
     "builder": {"protected_paths": (list, ()),  # beyond hb.PROTECTED_FLOOR
-                "setup_hosts": (list, ())},  # egress the setup step also gets
+                "setup_hosts": (list, ()),  # egress the setup step also gets
+                "max_in_flight": (int, 0),  # issues claimed and not merged
+                "pr_title": (PR_TITLE_RULES, "any")},  # "plain": no type prefix
     "review": {"dependency_lockfile": (str, ""),
-               "human_prs": (bool, False)},  # review non-Builder pull requests
+               "human_prs": (bool, False),  # review non-Builder pull requests
+               "dependency_bumps": (bool, False)},  # review Dependabot bumps
     "merge": {"ordinary": (MERGE_MODES, "human"),
               "human_merge_paths": (list, ())},
 }
@@ -130,6 +135,14 @@ def parse(text):
                 if not isinstance(given[key], bool):
                     raise PolicyError(f"{where} is not true or false")
                 value = given[key]
+            elif kind is int:
+                # Only a TOML integer: true and "2" are not one. 0 would read
+                # as no limit, so leave the key out for that.
+                if (not isinstance(given[key], int)
+                        or isinstance(given[key], bool) or given[key] < 1):
+                    raise PolicyError(f"{where} is not a whole number of 1 "
+                                      f"or more")
+                value = given[key]
             else:
                 value = check_string(where, given[key])
                 if table == "apps":
@@ -196,6 +209,8 @@ ROLES = {
         "trusted-reviewer-apps": lambda p: join(
             s for s in (p["apps"]["inspector"], p["apps"]["judge"]) if s),
         "setup-hosts": lambda p: endpoints(p["builder"]["setup_hosts"]),
+        "max-in-flight": lambda p: str(p["builder"]["max_in_flight"]),
+        "pr-title": lambda p: p["builder"]["pr_title"],
     },
     "inspector": {
         "human-merge-paths": lambda p: join(p["merge"]["human_merge_paths"]),
@@ -205,6 +220,7 @@ ROLES = {
         # claude-code-action refuses bot actors not in its allowed_bots.
         "builder-login": lambda p: bot_login(p["apps"]["builder"]),
         "human-prs": lambda p: flag(p["review"]["human_prs"]),
+        "dependency-bumps": lambda p: flag(p["review"]["dependency_bumps"]),
     },
     "judge": {
         "inspector-login": lambda p: bot_login(p["apps"]["inspector"]),
@@ -214,12 +230,15 @@ ROLES = {
     },
     "reconciler": {
         "trusted-apps": lambda p: join(s for s in p["apps"].values() if s),
+        "max-in-flight": lambda p: str(p["builder"]["max_in_flight"]),
     },
 }
 
 # Outputs that never had a caller input. `--input` refuses them, and without
 # a file each one is its schema default.
-POLICY_ONLY = frozenset({"human-prs", "setup-hosts"})
+POLICY_ONLY = frozenset({"human-prs", "dependency-bumps", "setup-hosts",
+                         "max-in-flight",
+                         "pr-title"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated
 # (cacack/hive#39). When the inputs are removed from the workflows, delete

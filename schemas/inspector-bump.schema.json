@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "changes", "evidence", "question"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["safe", "needs_person"] },
+    "summary": { "type": "string", "maxLength": 600 },
+    "question": { "type": "string", "maxLength": 400 },
+    "changes": {
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dependency", "area", "change", "evidence"],
+        "properties": {
+          "dependency": { "type": "string", "maxLength": 100 },
+          "area": { "type": "string", "enum": ["permissions", "defaults", "tools"] },
+          "change": { "type": "string", "maxLength": 400 },
+          "evidence": { "type": "string", "maxLength": 200 }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "type": "string", "maxLength": 200 }
+    }
+  }
+}

@@ -110,6 +110,19 @@ class Apply(unittest.TestCase):
         result = plan(proposal(duplicates=[{"number": 3, "reason": "same"}]))
         self.assertIn("- #3: same", result["comment"])
 
+    def test_spike_criteria_leave_the_follow_up_to_the_maintainer(self):
+        # The charter's spike example passes the checks, and every criterion
+        # is one the Builder can meet with a change to the repository.
+        charter = (ROOT / "plugin/agents/planner.md").read_text()
+        follow_up = ("The record has a section a maintainer can file as the "
+                     "follow-up issue")
+        self.assertIn("must be met by a change to the repository", charter)
+        self.assertIn(follow_up, " ".join(charter.split()))
+        criteria = ["A decision record compares the options.", follow_up + "."]
+        result = plan(proposal(labels=[], acceptance_criteria=criteria))
+        self.assertEqual(result["action"], "apply", result)
+        self.assertIn(f"- [ ] {follow_up}.", result["comment"])
+
 
 class Reject(unittest.TestCase):
     def assertRejected(self, p, fragment):
