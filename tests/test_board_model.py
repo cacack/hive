@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Chris Clonch
-"""The hive board's columns (tools/board_model.py)."""
+"""The hive board's columns (plugins/beekeeper/board/board_model.py)."""
 import datetime as dt
 import pathlib
 import sys
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "plugins/beekeeper/board"))
 
 import board_model as bm  # noqa: E402
 

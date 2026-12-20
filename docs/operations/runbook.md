@@ -42,9 +42,9 @@ other installs it from hive's marketplace
 ([USAGE](../../USAGE.md#the-beekeeper-skill)). It adds `ready` only to
 an issue you name.
 
-To watch the flow without asking, run the board in a terminal pane:
-`mise run board`, or `uv run tools/board.py --repo OWNER/REPO` for
-another repository. It shows To Do (`ready`), In Progress
+To watch the flow without asking, open the board in a terminal pane:
+`mise run board` in hive's own repository, and `/beekeeper:board` from the
+plugin anywhere else ([USAGE](../../USAGE.md#the-board)). It shows To Do (`ready`), In Progress
 (`in-progress`, `rework`), Verify (`in-review`, `inspected`, or built by a
 merged pull request that said `Refs #N`, with evidence still to post) and
 Done (completed in the last day), refreshed every minute. Red cards are
@@ -56,8 +56,7 @@ latest comment and `o` opens it in a browser. `v` switches to the
 product owner's view of the work before `ready`: New (not yet triaged),
 Questions (the Planner asked and no person has replied) and Groomed
 (nothing left to answer), both highest value and lowest effort first; start
-there with `--view po`. In tmux, put it above
-Claude Code with `tmux split-window -vb -l 16 'mise run board'`.
+there with `--view po`.
 
 ## Stop the hive on one issue
 
