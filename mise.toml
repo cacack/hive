@@ -11,7 +11,7 @@ run = "python3 --version"
 
 [tasks.board]
 description = "Show the hive board for this repository (needs uv; fetches Textual)"
-run = "uv run tools/board.py"
+run = "uv run plugins/beekeeper/board/board.py"
 
 [tasks.test]
 description = "Run the unit tests (no network)"

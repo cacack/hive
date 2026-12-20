@@ -1,6 +1,6 @@
 {
   "name": "beekeeper",
   "description": "Maintainer skills for a repository that runs hive. Never loaded into a hive role.",
-  "version": "0.5.15",
+  "version": "0.5.17",
   "license": "AGPL-3.0-only"
 }
