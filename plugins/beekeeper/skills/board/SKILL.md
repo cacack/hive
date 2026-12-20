@@ -2,7 +2,7 @@
 name: board
 description: Opens the hive board, a Kanban view of the hive's work in this repository, in a tmux pane above Claude Code, or prints the command to run it when not in tmux. Use when the maintainer asks to "open the board", "show the board" or "show the hive board".
 argument-hint: "[--repo OWNER/NAME] [--view dev|po]"
-allowed-tools: Bash(tmux split-window:*), Bash(command -v uv), Bash(printenv TMUX)
+allowed-tools: Bash(command -v uv), Bash(printenv TMUX)
 ---
 
 # Board
