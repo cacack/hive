@@ -207,7 +207,7 @@ class Stopped(unittest.TestCase):
                             "--app-login", "a[bot]", "--run-url", RUN_URL,
                             "--out", str(self.dir / "plan.json")])
         self.assertEqual(self.plan_file(), {"action": "skip", "reason": REASON})
-        self.assertEqual(hpo.apply_plan(self.plan_file(), "o/r"), 0)
+        self.assertApplySkips(hpo.apply_plan, "o/r")
 
     def test_reconciler(self):
         with mock.patch.object(hr, "fetch_halt", return_value=REASON), \

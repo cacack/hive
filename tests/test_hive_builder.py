@@ -324,7 +324,8 @@ class PlainTitle(unittest.TestCase):
                 mock.patch.object(hb.subprocess, "run") as run, \
                 mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
             run.return_value.stdout = "x"
-            hb.apply_plan(plan, "o/r", 45, RUN_URL, "w", "p", ("n", "e"))
+            with redirect_stdout(io.StringIO()):
+                hb.apply_plan(plan, "o/r", 45, RUN_URL, "w", "p", ("n", "e"))
         create = [c.args[0] for c in run.call_args_list
                   if c.args[0][:3] == ["gh", "pr", "create"]][0]
         self.assertEqual(create[create.index("--title") + 1], "Run actionlint")
