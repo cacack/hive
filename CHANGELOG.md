@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.17](https://github.com/cacack/hive/compare/v0.5.16...v0.5.17) (2026-12-20)
+
+
+### Bug Fixes
+
+* ask before the board skill opens a tmux pane ([5215e93](https://github.com/cacack/hive/commit/5215e93596aeb7ba3db03b2e66c8c9e6e9fb8f96))
+* ask before the board skill opens a tmux pane ([1169a7d](https://github.com/cacack/hive/commit/1169a7ddabd45281b50f9898a76a7760f8ddb233))
+
 ## [0.5.16](https://github.com/cacack/hive/compare/v0.5.15...v0.5.16) (2026-12-20)
 
 
