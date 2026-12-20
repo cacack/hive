@@ -7,7 +7,7 @@
 # Copyright (C) 2026 Chris Clonch
 """The hive board: a Kanban view of the hive's work, for a terminal pane.
 
-    uv run tools/board.py [--repo OWNER/NAME]
+    uv run board.py [--repo OWNER/NAME] [--view dev|po]
 
 board_model.py decides what goes where; this file only draws it.
 """

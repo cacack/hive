@@ -665,6 +665,25 @@ A plugin can't ship rules, so add the routing rule yourself: copy hive's
 path and commit it. It sends "what's next" to the skill instead of a
 general what's-next or todo skill. Then ask "what's next" in a new session.
 
+### The board
+
+The plugin also carries the board: a Kanban view of the hive's work for a
+terminal pane, read from the repository's labels and refreshed every
+minute. Releases after v0.5.15 carry it. It needs
+[uv](https://docs.astral.sh/uv/) and `gh`; uv fetches the one library it
+uses on the first run. In a Claude Code session in your repository:
+
+```
+/beekeeper:board
+```
+
+Inside tmux this opens the board in a pane above Claude Code. Outside
+tmux it prints the `uv run` command, with the installed plugin's path
+filled in, to paste into another terminal. Add `--view po` to start in the
+product owner's view, or `--repo OWNER/NAME` for another repository. The
+[runbook](docs/operations/runbook.md#keep-work-moving) says what the
+columns and colors mean.
+
 ## The policy file
 
 `.github/hive/hive.toml` holds the repository's policy: which Apps are the

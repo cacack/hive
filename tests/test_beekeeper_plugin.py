@@ -1,13 +1,23 @@
 """The beekeeper plugin ships apart from the role charters (decision 0024)."""
 
+import ast
+import inspect
 import json
 import pathlib
 import re
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/beekeeper"
 SKILL = PLUGIN / "skills/beekeeper/SKILL.md"
+BOARD = PLUGIN / "board"
+
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(BOARD))
+
+import hive_labels as hl  # noqa: E402
+import hive_planner as hp  # noqa: E402
 
 
 def load(path):
@@ -49,6 +59,46 @@ class Skill(unittest.TestCase):
 
     def test_pin_check_reads_hive_releases(self):
         self.assertIn("gh release list -R cacack/hive", SKILL.read_text())
+
+
+class Board(unittest.TestCase):
+    """The board ships in the plugin and runs without a hive checkout (#187)."""
+
+    def test_imports_nothing_outside_the_plugin(self):
+        files = sorted(BOARD.glob("*.py"))
+        self.assertEqual([f.name for f in files],
+                         ["board.py", "board_model.py", "hive_labels.py"])
+        allowed = (sys.stdlib_module_names | {f.stem for f in files}
+                   | {"rich", "textual"})  # board.py's declared dependency
+        for file in files:
+            source = file.read_text()
+            self.assertNotIn("sys.path", source, file.name)
+            for node in ast.walk(ast.parse(source)):
+                modules = ([a.name for a in node.names]
+                           if isinstance(node, ast.Import)
+                           else [node.module] if isinstance(node, ast.ImportFrom)
+                           else [])
+                for module in modules:
+                    self.assertIn(module.split(".")[0], allowed, file.name)
+
+    def test_labels_agree_with_the_planner(self):
+        for name in ("STOP_LABEL", "HALT_LABEL", "ROLES", "DONE_LABEL",
+                     "HUMAN_LABEL"):
+            self.assertEqual(getattr(hl, name), getattr(hp, name), name)
+
+    def test_stop_rules_agree_with_the_planner(self):
+        for name in ("is_halt_label", "halt_reason", "gh_json"):
+            self.assertEqual(inspect.getsource(getattr(hl, name)),
+                             inspect.getsource(getattr(hp, name)), name)
+
+    def test_skill_runs_the_installed_copy(self):
+        skill = (PLUGIN / "skills/board/SKILL.md").read_text()
+        self.assertIn("${CLAUDE_PLUGIN_ROOT}/board/board.py", skill)
+        self.assertTrue((BOARD / "board.py").is_file())
+
+    def test_mise_task_runs_the_plugin_copy(self):
+        self.assertIn('run = "uv run plugins/beekeeper/board/board.py"',
+                      (ROOT / "mise.toml").read_text())
 
 
 if __name__ == "__main__":

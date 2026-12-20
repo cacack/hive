@@ -7,15 +7,11 @@ interface. board.py draws it.
 """
 import datetime as dt
 import json
-import pathlib
 import re
 import subprocess
-import sys
 from typing import NamedTuple
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
-
-import hive_planner as hp  # noqa: E402
+import hive_labels as hl
 
 DONE_HOURS = 24
 IN_FLIGHT_LIMIT = 2  # the beekeeper's limit
@@ -120,7 +116,7 @@ def names(labels):
 def classify(reply):
     """Sort one QUERY reply into a Board."""
     repo = reply["data"]["repository"]
-    switch = [n for n in repo["labels"]["nodes"] if hp.is_halt_label(n["name"])]
+    switch = [n for n in repo["labels"]["nodes"] if hl.is_halt_label(n["name"])]
     human_merge = {i["number"] for pr in repo["pullRequests"]["nodes"]
                    if "human-merge" in names(pr["labels"])
                    for i in pr["closingIssuesReferences"]["nodes"]}
@@ -134,7 +130,7 @@ def classify(reply):
     for issue in this_repo:
         labels = names(issue["labels"])
         flow = next((f for f in FLOW if f[0] in labels), None)
-        held = hp.HUMAN_LABEL in labels
+        held = hl.HUMAN_LABEL in labels
         if held and not flow:
             label, column, role = "", HELD, None
         elif flow:
@@ -151,16 +147,16 @@ def classify(reply):
                                  blockers(issue, still_open, here)))
             order[issue["number"]] = rank(labels)
             continue
-        stopped = (hp.STOP_LABEL in labels
-                   or (role and hp.halt_reason(switch, role)))
+        stopped = (hl.STOP_LABEL in labels
+                   or (role and hl.halt_reason(switch, role)))
         # Held by the hive, the merge isn't the next step yet.
         merge_is_yours = (label == "inspected" and not held
                           and issue["number"] in human_merge)
         notes = [{"rework": "↻ rework", "in-review": "inspector",
                   "inspected": "judge"}.get(label, ""),
                  "merge is yours" if merge_is_yours else "",
-                 hp.HUMAN_LABEL if held else "",
-                 hp.STOP_LABEL if hp.STOP_LABEL in labels else ""]
+                 hl.HUMAN_LABEL if held else "",
+                 hl.STOP_LABEL if hl.STOP_LABEL in labels else ""]
         cards.append(blocked(
             Card(issue["number"], issue["title"], issue["url"], column,
                  STOP if stopped else YOU if held or merge_is_yours else None,
@@ -200,15 +196,15 @@ def blocked(card, refs):
 def intake_card(issue, labels, switch):
     """A card for the product owner's view: an issue not yet `ready`."""
     asked = open_questions(issue["comments"]["nodes"])
-    if hp.DONE_LABEL not in labels:
+    if hl.DONE_LABEL not in labels:
         column, note = NEW, ""
     elif asked:
         column, note = QUESTIONS, f"{asked} unanswered"
     else:
         column, note = GROOMED, sizing(labels)
     # The Planner moves New; Questions and Groomed wait on a person.
-    stopped = hp.STOP_LABEL in labels or (
-        column == NEW and hp.halt_reason(switch, "planner"))
+    stopped = hl.STOP_LABEL in labels or (
+        column == NEW and hl.halt_reason(switch, "planner"))
     return Card(issue["number"], issue["title"], issue["url"], column,
                 STOP if stopped else None, note)
 
@@ -265,7 +261,7 @@ def fetch(repo, now=None):
 
 def last_comment(repo, number):
     """The issue's latest comment, for the detail view."""
-    comments = hp.gh_json("issue", "view", str(number), "--repo", repo,
+    comments = hl.gh_json("issue", "view", str(number), "--repo", repo,
                           "--json", "comments")["comments"]
     if not comments:
         return None
@@ -274,4 +270,4 @@ def last_comment(repo, number):
 
 
 def current_repo():
-    return hp.gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+    return hl.gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
