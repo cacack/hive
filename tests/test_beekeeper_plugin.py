@@ -96,6 +96,13 @@ class Board(unittest.TestCase):
         self.assertIn("${CLAUDE_PLUGIN_ROOT}/board/board.py", skill)
         self.assertTrue((BOARD / "board.py").is_file())
 
+    def test_skill_asks_before_opening_a_pane(self):
+        # A new tmux pane runs any program, so the skill never pre-approves it.
+        skill = (PLUGIN / "skills/board/SKILL.md").read_text()
+        allowed = re.search(r"^allowed-tools:(.*)$", skill, re.M).group(1)
+        self.assertNotIn("tmux", allowed)
+        self.assertNotIn("*", allowed)
+
     def test_mise_task_runs_the_plugin_copy(self):
         self.assertIn('run = "uv run plugins/beekeeper/board/board.py"',
                       (ROOT / "mise.toml").read_text())
