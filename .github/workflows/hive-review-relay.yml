@@ -15,7 +15,7 @@ permissions: {}
 jobs:
   relay:
     if: github.event.review.state == 'changes_requested' && startsWith(github.event.pull_request.head.ref, 'hive/issue-')
-    uses: cacack/hive/.github/workflows/review-relay.yml@ad082bf9ef99a0b05b2f54cd5b56d62ac8552f67 # v0.5.17
+    uses: cacack/hive/.github/workflows/review-relay.yml@922bd2d425393187755bae13405f6193890c3712 # v0.5.18
     permissions:
       contents: read
       issues: write
