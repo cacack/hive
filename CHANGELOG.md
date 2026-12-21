@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.18](https://github.com/cacack/hive/compare/v0.5.17...v0.5.18) (2026-12-21)
+
+
+### Features
+
+* add the Explorer's reusable workflow ([1a5d13b](https://github.com/cacack/hive/commit/1a5d13b7c2dde779d3896da41bd672d55dddd9ff))
+* defer issue events a bot caused to the reconciler ([67d0a08](https://github.com/cacack/hive/commit/67d0a08f1e0d0a59b43096171787bc25aa1b919c))
+
 ## [0.5.17](https://github.com/cacack/hive/compare/v0.5.16...v0.5.17) (2026-12-20)
 
 
