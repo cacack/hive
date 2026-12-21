@@ -32,6 +32,7 @@ MAX_AUTHOR_ISSUES = 3
 AUTHOR_WINDOW = dt.timedelta(hours=24)
 RATE_WINDOW = dt.timedelta(hours=1)
 SPAM_LABEL = "spam"
+BOT_EVENT = "a bot caused this event, so the reconciler will pick it up"
 
 # Zero-width, bidi, invisible operators, BOM, tag characters, and control
 # characters other than tab and newlines. Not emoji variation selectors.
@@ -106,12 +107,20 @@ def released_by_maintainer(setter):
                 and not setter.actor.endswith("[bot]"))
 
 
+def caused_by_bot(event, actor):
+    """True if a bot other than this repository's workflows caused an
+    issue event. The think job refuses that actor, so the run defers."""
+    return (event == "issues" and actor.endswith("[bot]")
+            and actor != ACTIONS_BOT)
+
+
 def screen(issue, texts, author, author_trusted, author_issues, spam_issues,
-           rank=None, max_per_hour=None):
+           rank=None, max_per_hour=None, bot_event=False):
     """The verdict and the checks that fired. Pure; no I/O.
 
     `texts` are (where, text, writer_trusted) triples. `rank` is set only
-    for runs started by a newly opened issue.
+    for runs started by a newly opened issue. `bot_event` is
+    `caused_by_bot` for this run.
     """
     fired = []
     for where, text, trusted in texts:
@@ -123,6 +132,8 @@ def screen(issue, texts, author, author_trusted, author_issues, spam_issues,
                                author_issues, spam_issues)
     if fired:
         return HOLD, fired
+    if bot_event:
+        return DEFER, [BOT_EVENT]
     if rank is not None and max_per_hour is not None and rank > max_per_hour:
         return DEFER, [f"{rank} issues opened in the hour up to this one; "
                        f"the limit is {max_per_hour}, so the reconciler "
@@ -180,6 +191,7 @@ def check(args):
     role_of = RoleCache(repo)
     issue = fetch_json(f"repos/{repo}/issues/{number}")
     labels = {label["name"] for label in issue.get("labels", [])}
+    bot_event = caused_by_bot(args.event, args.actor)
 
     if INTAKE_LABEL in labels:
         events = gh_lines("api", "--paginate",
@@ -188,6 +200,9 @@ def check(args):
         setter = setters_from_timeline(events, {INTAKE_LABEL},
                                        role_of).get(INTAKE_LABEL)
         if released_by_maintainer(setter):
+            # The release still stands; a bot's event only delays the run.
+            if bot_event:
+                return DEFER, [BOT_EVENT]
             return RUN, [f"{INTAKE_LABEL} added by a maintainer"]
 
     login = issue["user"]["login"]
@@ -206,7 +221,7 @@ def check(args):
                          fetch_recent_issues(repo))
     return screen(issue, fetch_issue_texts(repo, issue, role_of), author,
                   author_trusted, author_issues, spam, rank,
-                  args.max_new_per_hour)
+                  args.max_new_per_hour, bot_event)
 
 
 def main(argv=None):
@@ -217,6 +232,8 @@ def main(argv=None):
     c.add_argument("--issue", type=int, required=True)
     c.add_argument("--event", default="", help="the triggering event name")
     c.add_argument("--action", default="", help="the event's action")
+    c.add_argument("--actor", default="",
+                   help="the login that caused the event")
     c.add_argument("--max-new-per-hour", type=int, default=6)
     c.add_argument("--output", required=True,
                    help="file to append verdict= and reason= lines to")

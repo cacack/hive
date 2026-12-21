@@ -68,6 +68,7 @@ sequenceDiagram
 | Inspector | `in-review` added | The Builder App set it. Events an App causes start workflows; events `GITHUB_TOKEN` causes don't ([0006](../decisions/0006-app-identity-for-act-jobs.md)) | Manual dispatch |
 | Judge | `inspected` added | The Inspector App set it | Manual dispatch |
 | Reconciler | A schedule | — | Manual dispatch (a dry run by default) |
+| Explorer | A schedule | — | Manual dispatch |
 
 The relay's own `rework` is set with `GITHUB_TOKEN`, so it wakes
 nothing; the relay dispatches the Builder itself, and the Builder's gate
@@ -79,6 +80,14 @@ event is recovered by dispatching that role's caller by hand.
 
 Every gate re-reads the issue before going on, so a duplicate or late
 event does nothing ([0005](../decisions/0005-level-triggered.md)).
+
+The Explorer starts from no issue. Its reusable workflow has no trigger of
+its own: the caller holds the schedule
+([setup](../../USAGE.md#10-optional-add-the-explorer)). The Explorer App
+opens each recommendation as an issue. The Planner's gate defers that
+`issues.opened` event, because a bot caused it, and the reconciler
+dispatches the Planner on its next sweep
+([pre-screen](pre-screen.md#bot-events)).
 
 ### A pull request with no issue
 
@@ -188,8 +197,8 @@ sequenceDiagram
 ```
 
 The rule only passes a listed repository, on the default branch, on an
-`issues` or `workflow_dispatch` event, from a job inside one of hive's
-reusable workflows. Anything else gets no token
+`issues`, `workflow_dispatch` or `schedule` event, from a job inside one
+of hive's reusable workflows. `schedule` is there for the Explorer. Anything else gets no token
 ([0007](../decisions/0007-shared-federation-rule.md)). The workspace's
 spend limit is the ceiling on cost.
 
@@ -219,7 +228,8 @@ sequenceDiagram
 Gate and think jobs use the workflow's `GITHUB_TOKEN`, read-only. The
 Planner's act job uses it too, with `issues: write`, since nothing needs
 to wake after it. From the Builder on, each act job mints a token for its
-own App.
+own App. The Explorer's act job does too, so that the issues it opens
+start the Planner's workflow.
 
 ## Identities
 
@@ -238,6 +248,9 @@ own App.
 | Judge | gate | no | `GITHUB_TOKEN`, with `checks: read` | nothing | — |
 | | think | yes | `GITHUB_TOKEN` | nothing | federation |
 | | act | no | Judge App, `hive-judge` environment | contents (the merge), pull requests, issues | — |
+| Explorer | gate | no | `GITHUB_TOKEN` | nothing | — |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | act | no | Explorer App, `hive-explorer` environment | issues (opening them, with `source:explorer`) | — |
 | Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner and the Builder | — |
 | Review relay | relay | no | `GITHUB_TOKEN` | issues (`rework`), and dispatching the Builder | — |
 
@@ -247,7 +260,10 @@ merges. None of them belongs in a ruleset's bypass list. The Builder App
 has no Workflows permission, so GitHub refuses any push of its that
 changes a workflow. App act jobs also hold `GITHUB_TOKEN` with
 `issues: write`, used only to report a failure that happens before the
-App token exists.
+App token exists. The Explorer's act job is the exception: its
+`GITHUB_TOKEN` only reads (`contents` and `issues`), and its App token
+holds `issues: write` on the one repository and no other permission. A
+failed Explorer run labels nothing; the run fails.
 
 Dry runs replace the act job with a read-only `preview` job that prints
 what would have happened.
@@ -267,6 +283,8 @@ and where they run:
 | `needs-triage` as a retry | A person with triage access; that run skips the pre-screen | Planner gate |
 | The review the Judge weighs | The App the policy file names in `apps.inspector` | Judge gate |
 | A pull request is a dependency bump | The Dependabot App as its author, as GitHub reports it | Inspector gate |
+| An issue event that starts the Planner's AI | A person, or `github-actions[bot]`. A run that another bot's event started defers to the reconciler ([pre-screen](pre-screen.md#bot-events)) | Planner gate |
+| A recommendation that becomes an issue | The Explorer's act script, after its checks ([below](#the-explorers-issues)). The model's output opens nothing by itself | Explorer act job |
 | A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
 | A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
 
@@ -282,6 +300,40 @@ Two things follow that are easy to miss:
   maintainer's own tools may do is decided by that maintainer's local
   permissions, not by hive.
 
+### The Explorer's issues
+
+The Explorer is the only role that opens issues
+([0031](../decisions/0031-explorer-recommends-improvements.md)). Its model
+proposes recommendations as structured output and holds no write token.
+These checks are scripted:
+
+- **Gate.** The run skips when `hive-stop` or `hive-stop:explorer` exists,
+  or when 3 or more open issues carry `source:explorer`. The act job
+  checks both again before it writes.
+- **Validate.** The act script rejects the whole proposal if any field
+  fails: an unknown kind, a file that isn't a relative path, text with an
+  at sign, or text the pre-screen's content checks would hold. A rejection
+  opens nothing and fails the run.
+- **De-duplicate.** It drops a recommendation with the same normalized
+  title, or the same file and kind, as an open issue, an issue closed as
+  not planned, or one kept earlier in the run.
+- **Cap.** It opens the first 3 that remain and drops the rest.
+
+The script writes each issue from a fixed template and sets one label,
+`source:explorer`. That label grants nothing: it is not a state label,
+and the script sets no state label. The Planner triages the issue like
+any other, and only a maintainer sets `ready`.
+
+Two limits to know:
+
+- The think job sets no `allowed_bots`. A run whose actor is a bot fails
+  at the think job until a hive release allows that bot. The actor is
+  normally the person who set the schedule or started the run.
+- On the reconciler's dispatch, the pre-screen's author checks still run
+  against the Explorer App; it has no exemption. One check holds an
+  author's issue after more than 3 in 24 hours, so the caller's schedule
+  keeps runs more than 24 hours apart.
+
 ## Models
 
 | Role | Model | Why this one | Tools | Turn limit | Job timeout |
@@ -289,6 +341,7 @@ Two things follow that are easy to miss:
 | Planner | `claude-sonnet-5-5` | — | Read, Glob, Grep | 15 | 10 min |
 | Builder | `claude-sonnet-5-5` | — | Read, Glob, Grep, Edit, Write, Bash, Agent, Skill | 60 (`max-turns`) | 45 min |
 | Inspector | `claude-opus-5-5` | Different from the Builder's, so the review doesn't share its blind spots ([0013](../decisions/0013-inspector.md)) | Read, Glob, Grep | 30 | 20 min |
+| Explorer | `claude-sonnet-5-5` | — | Read, Glob, Grep | 30 | 20 min |
 | Judge | `claude-fable-5-2` | Different from both, so an automatic merge needs two independent models to agree ([0015](../decisions/0015-judge-rules-on-merge.md)) | Read, Glob, Grep | 30 | 20 min |
 
 The reconciler, the pre-screen and every gate and act job use no model.

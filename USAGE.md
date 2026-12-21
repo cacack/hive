@@ -15,6 +15,7 @@ checks between roles, and how to move to a newer release.
 | Builder | `ready`, `in-progress`, `in-review`, `rework` | Contents, Pull requests, Issues: write | `hive-builder`: `BUILDER_APP_ID`, `BUILDER_PRIVATE_KEY` | `hive-builder.yml`, plus `mise.toml` | 7 |
 | Inspector | `human-merge`, `inspected`, `rework` | Pull requests, Issues: write; Contents: read | `hive-inspector`: `INSPECTOR_APP_ID`, `INSPECTOR_PRIVATE_KEY` | `hive-inspector.yml` | 8 |
 | Judge | `inspected` (created in step 8) | Contents, Pull requests, Issues: write | `hive-judge`: `JUDGE_APP_ID`, `JUDGE_PRIVATE_KEY` | `hive-judge.yml` | 9 |
+| Explorer | `source:explorer` | Issues: write | `hive-explorer`: `EXPLORER_APP_ID`, `EXPLORER_PRIVATE_KEY` | `hive-explorer.yml` | 10 |
 
 Every role with an AI also needs the repository in the federation rule's
 list (step 1). Each environment allows deployments from the default
@@ -49,9 +50,10 @@ gh label create agent-stop   --repo OWNER/REPO --color 000000 --description "Hiv
 gh label create spam         --repo OWNER/REPO --color 000000 --description "The pre-screen holds this author's later issues"
 ```
 
-The later roles add their own labels (steps 7 to 9), and `released` is
-reserved. The Planner treats all of them as state labels and never
-proposes them, and the same goes for the `hive-stop` switch below.
+The later roles add their own labels (steps 7 to 10), and `released` is
+reserved. The Planner treats the labels from steps 7 to 9 as state labels
+and never proposes them, and the same goes for the `hive-stop` switch
+below. The Explorer's `source:explorer` (step 10) is not a state label.
 
 Give your other labels clear descriptions. The Planner chooses labels by
 their descriptions.
@@ -194,7 +196,7 @@ workflow on it. The run should end at the gate with nothing posted.
 
 To stop every role on the whole repository, create the `hive-stop`
 label; to stop one role, create `hive-stop:planner` (or `builder`,
-`inspector`, `judge`, `reconciler`). Deleting the label resumes. Only an
+`inspector`, `judge`, `reconciler`, `explorer`). Deleting the label resumes. Only an
 account with write access can create or delete a label. The
 [runbook](docs/operations/runbook.md#stop-the-hive-on-a-whole-repository)
 has the commands and how to check it is on.
@@ -385,7 +387,7 @@ allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
 workflows and never ships in your package, so a scoped exemption fits:
 
 ```yaml
-allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml, pkg:githubactions/cacack/hive/.github/workflows/review-relay.yml
+allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml, pkg:githubactions/cacack/hive/.github/workflows/review-relay.yml, pkg:githubactions/cacack/hive/.github/workflows/explorer.yml
 ```
 
 The list names every reusable workflow in `.github/workflows/` that
@@ -641,6 +643,99 @@ state labels they set, since they hold no repository role. `merge.ordinary`
 is your autonomy level for ordinary code: leave it at `"human"` and a merge
 ruling waits for a person.
 
+## 10. Optional: add the Explorer
+
+The Explorer reads the repository on a schedule and recommends tests it
+lacks. A script checks each recommendation and opens it as an ordinary
+issue labeled `source:explorer`, at most 3 per run
+([0031](docs/decisions/0031-explorer-recommends-improvements.md)). The
+Planner triages each issue like any other, and nothing is built until you
+mark one `ready`. A run opens nothing while 3 or more `source:explorer`
+issues are open, so close or build the ones you have to get more.
+
+It needs steps 1 to 4 (the reconciler starts the Planner on the
+Explorer's issues) and a hive release that contains `explorer.yml`. Move
+every caller's pin to that release first, the Planner's above all: an
+older Planner fails on an issue an App opened and leaves it in
+`needs-human`. From that release on, the Planner's gate defers any issue
+event a bot caused, whichever bot, and the issue waits for the reconciler
+([bot events](docs/architecture/pre-screen.md#bot-events)). It also needs:
+
+- **An Explorer App** with Issues write and nothing else, installed on
+  the repository, separate from the other roles' Apps. Issues an App
+  opens start the Planner's workflow; issues opened with `GITHUB_TOKEN`
+  would not.
+- **A `hive-explorer` environment** that only the default branch can
+  deploy to, holding `EXPLORER_APP_ID` (the App's numeric App ID, not its
+  client ID) and `EXPLORER_PRIVATE_KEY`.
+- **The `source:explorer` label.** The act job fails without it:
+
+  ```bash
+  gh label create source:explorer --repo OWNER/REPO --color C5DEF5 --description "Opened by the hive Explorer"
+  ```
+
+- **The `schedule` event on the federation rule**
+  ([guide](docs/guides/workload-identity-federation.md#the-rule)).
+  Without it the scheduled run's think job gets no Claude token.
+
+`.github/workflows/hive-explorer.yml`:
+
+```yaml
+name: Hive Explorer
+
+on:
+  schedule:
+    - cron: "43 9 * * 1,4"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  explorer:
+    uses: cacack/hive/.github/workflows/explorer.yml@<commit-sha> # vX.Y.Z
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    with:
+      anthropic-organization-id: <org-uuid>
+      anthropic-federation-rule-id: fdrl_...
+      anthropic-service-account-id: svac_...
+      anthropic-workspace-id: wrkspc_...
+    secrets:
+      EXPLORER_APP_ID: ${{ secrets.EXPLORER_APP_ID }}
+      EXPLORER_PRIVATE_KEY: ${{ secrets.EXPLORER_PRIVATE_KEY }}
+```
+
+Pass both secrets by name, as in step 7; left out, they arrive empty and
+the act job stops with an error.
+
+The schedule is 09:43 UTC on Monday and Thursday. Keep the runs more than
+24 hours apart. The [pre-screen](docs/architecture/pre-screen.md) holds
+an author's issue once that author has opened more than 3 in 24 hours,
+and it applies that check to the Explorer App. Two runs inside one window
+could open 6. The pre-screen also holds issues from an account newer than
+30 days. If it holds an Explorer issue, release it as you would any held
+issue ([release](docs/architecture/pre-screen.md#release)).
+
+Start a run by hand with:
+
+```bash
+gh workflow run hive-explorer.yml --repo OWNER/REPO
+```
+
+Start it yourself, from the default branch, not from another workflow: a
+run whose actor is a bot fails at the think job.
+
+To stop the Explorer alone, create the `hive-stop:explorer` label; delete
+it to resume (step 6). The Explorer App sets no state label, so it goes
+in no `[apps]` key of [the policy file](#the-policy-file).
+
+`.github/hive/explorer.md` is the Explorer's optional overlay, read from
+the default branch like the Planner's (step 5).
+[flows.md](docs/architecture/flows.md#the-explorers-issues) lists each
+job's token and the checks a recommendation passes.
+
 ## The beekeeper skill
 
 The `beekeeper` skill is the maintainer's status check: what is stuck,
@@ -688,7 +783,7 @@ columns and colors mean.
 
 `.github/hive/hive.toml` holds the repository's policy: which Apps are the
 hive's, what the Builder may not touch, and what merges without a person.
-Every role except the Planner reads it
+Every role except the Planner and the Explorer reads it
 ([0016](docs/decisions/0016-policy-file.md)). It needs hive pins at a
 release that reads the file; the caller examples in steps 7 to 9 assume one.
 

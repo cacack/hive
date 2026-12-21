@@ -14,13 +14,12 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Inspector | deciding | A Builder pull request reaches `in-review` | Reviews independently, read-only, on a different model; posts the review as its own App ([0013](../decisions/0013-inspector.md)) | v0.4 |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
 | Judge | deciding | A Builder pull request reaches `inspected` | Rules merge, rework or human on a third model; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | v0.5 |
+| Explorer | acting | A schedule | Recommends tests the repository lacks, as issues labeled `source:explorer`, at most 3 per run; a script checks each one and opens it ([0031](../decisions/0031-explorer-recommends-improvements.md)) | the next release |
 
-Three more roles are designed and not built. An **Explorer** (acting)
-scouts on a schedule. First it recommends test and documentation
-improvements to its own repository as issues labeled `source:explorer`, at
-most 3 per run ([0031](../decisions/0031-explorer-recommends-improvements.md)).
-Later it scouts for upstream changes and ideas, and hands survey issues to
-the Planner. An **Oracle** (deciding) answers whether a proposal
+The Explorer recommends test improvements today. Documentation
+improvements, then scouting for upstream changes and ideas, are planned.
+
+Two more roles are designed and not built. An **Oracle** (deciding) answers whether a proposal
 serves the maintainer's stated goals; it never adds to them. A
 **Chronicler** (acting) reads the [run records](#run-records) and proposes
 changes to charters, overlays and thresholds, which a maintainer approves.

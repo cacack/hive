@@ -1,0 +1,262 @@
+name: Explorer
+
+# Explorer: the repository in, at most three recommended issues out.
+#
+#   gate   no AI, read-only token      is there anything to do? stop switch, ceiling
+#   think  AI, read-only token         produce structured recommendations
+#   act    no AI, Explorer App token   validate them, then open issues or reject
+#
+# The AI never holds a write token. Every input, including the AI's own
+# output, is untrusted. The caller holds the timer; this file has no
+# trigger of its own. See docs/decisions/0031-explorer-recommends-improvements.md.
+
+on:
+  workflow_call:
+    inputs:
+      anthropic-organization-id:
+        description: Anthropic organization UUID (an identifier, not a secret).
+        type: string
+        required: true
+      anthropic-federation-rule-id:
+        description: Workload identity federation rule ID (fdrl_...).
+        type: string
+        required: true
+      anthropic-service-account-id:
+        description: Service account the federated token acts as (svac_...).
+        type: string
+        required: true
+      anthropic-workspace-id:
+        description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
+        type: string
+        required: false
+        default: ""
+    # Required by GitHub's rules even though the values live in the caller's
+    # hive-explorer environment: a reusable workflow gets environment secrets
+    # only when the caller passes them by name.
+    secrets:
+      EXPLORER_APP_ID:
+        description: Pass by name; the value comes from the hive-explorer environment.
+        required: false
+      EXPLORER_PRIVATE_KEY:
+        description: Pass by name; the value comes from the hive-explorer environment.
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: hive-explorer-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      run: ${{ steps.check.outputs.run || 'false' }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      # Exit 3: the role is stopped, or the ceiling of open Explorer issues
+      # is reached.
+      - name: Check the stop switch and the ceiling
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          python3 .hive/scripts/hive_explorer.py context --repo "$REPO" --out "$RUNNER_TEMP/context.json"
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+  think:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      id-token: write # Workload identity federation to the Claude API
+    outputs:
+      proposal: ${{ steps.claude.outputs.structured_output }}
+      usage: ${{ steps.usage.outputs.json }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      # The default branch, whatever ref a manual run was started from.
+      - name: Check out the repository (read-only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      # Exit 3 here means the ceiling was reached since the gate ran. The job
+      # fails, and the act job's own check writes the skip.
+      - name: Build context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p .hive-context
+          python3 .hive/scripts/hive_explorer.py context --repo "$REPO" --out .hive-context/context.json
+
+      - name: Load output schema
+        id: schema
+        run: echo "json=$(jq -c . .hive/schemas/explorer.schema.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Think
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          anthropic_organization_id: ${{ inputs.anthropic-organization-id }}
+          anthropic_federation_rule_id: ${{ inputs.anthropic-federation-rule-id }}
+          anthropic_service_account_id: ${{ inputs.anthropic-service-account-id }}
+          anthropic_workspace_id: ${{ inputs.anthropic-workspace-id }}
+          # This job's token can only read.
+          github_token: ${{ github.token }}
+          # No allowed_non_write_users: the action checks the actor's write
+          # access on issue and pull request events only, not on a schedule
+          # or a manual run. No allowed_bots: the actor is the maintainer who
+          # set the schedule or started the run, and nothing dispatches this
+          # role as a bot. A bot actor is refused, and the job fails.
+          prompt: |
+            Run the Explorer for this repository.
+            Context file: .hive-context/context.json
+            Overlay: .github/hive/explorer.md (may not exist)
+            The folders .hive and .hive-context are not part of this
+            repository; never read them for code to recommend a test for.
+            A file path that starts with a dot gets the output rejected.
+            Return the structured output.
+          # --setting-sources user: only the settings file the action writes on
+          # this runner, never the repository's .claude/ or CLAUDE.md. The
+          # action treats "" as unset and loads every source.
+          # --tools: the built-in tools that exist at all in this session.
+          claude_args: >-
+            --plugin-dir .hive/plugin
+            --agent hive:explorer
+            --append-system-prompt-file .hive/plugin/standards/writing.md
+            --model claude-sonnet-5-5
+            --max-turns 30
+            --setting-sources user
+            --strict-mcp-config
+            --tools Read,Glob,Grep
+            --allowedTools Read,Glob,Grep
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+      # Numbers only, for the act job's record, plus the session's error type
+      # (such as billing_error) when an API error ended it. Never message
+      # text: the execution file also holds the transcript, which never
+      # leaves this job. The act job re-checks the error type's shape.
+      - name: Read usage
+        id: usage
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true # a record must never change the run's outcome
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          # The error is the one on the session's last top-level assistant
+          # message: the one that ended it, not one it recovered from or a
+          # subagent's.
+          usage=$(jq -c '([.[] | select(.type == "assistant" and .parent_tool_use_id == null)] | last | .error) as $error
+            | [.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}
+            | if ($error | type) == "string" then . + {error: $error} else . end' "$EXECUTION_FILE")
+          echo "json=$usage" >> "$GITHUB_OUTPUT"
+
+  act:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: hive-explorer
+    permissions:
+      contents: read
+      issues: read # the stop switch and the duplicate check; the App token opens the issues
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Check the App secrets arrived
+        env:
+          APP_ID: ${{ secrets.EXPLORER_APP_ID }}
+          APP_KEY: ${{ secrets.EXPLORER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo "::error::EXPLORER_APP_ID or EXPLORER_PRIVATE_KEY is empty. The caller must pass both by name, and they must exist in its hive-explorer environment."
+            exit 1
+          fi
+
+      # Issues opened by the App start the Planner; ones opened with
+      # GITHUB_TOKEN would start no workflow.
+      - name: Explorer App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.EXPLORER_APP_ID }}
+          private-key: ${{ secrets.EXPLORER_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
+
+      # The proposal reaches the script through the environment only, never
+      # interpolated into a command line.
+      - name: Validate proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PROPOSAL: ${{ needs.think.outputs.proposal }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+        run: |
+          python3 .hive/scripts/hive_explorer.py plan --repo "$REPO" \
+            --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+
+      - name: Apply
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+        run: |
+          python3 .hive/scripts/hive_explorer.py apply --repo "$REPO" \
+            --plan "$RUNNER_TEMP/plan.json" --think-result "$THINK_RESULT"
