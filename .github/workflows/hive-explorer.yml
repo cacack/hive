@@ -1,0 +1,31 @@
+name: Hive Explorer
+
+# hive's own Explorer, on this repository (decisions 0018 and 0031). On
+# Monday and Thursday it reads the repository and recommends missing tests;
+# a script opens at most 3 as issues labeled source:explorer. Two runs are
+# never inside the pre-screen's 24-hour author window. Start a manual run
+# yourself: a run whose actor is a bot fails at the think job. Pinned to
+# the same release as the other hive-*.yml callers.
+
+on:
+  schedule:
+    - cron: "43 9 * * 1,4"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  explorer:
+    uses: cacack/hive/.github/workflows/explorer.yml@922bd2d425393187755bae13405f6193890c3712 # v0.5.18
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    with:
+      anthropic-organization-id: 1ad87528-1f7c-4f9c-bf30-7f02422df021
+      anthropic-federation-rule-id: fdrl_01R9AKTGnFJQn72FPYWxbDt8
+      anthropic-service-account-id: svac_01ADe242CbdQh5ReeoKruKJA
+      anthropic-workspace-id: wrkspc_01A9j6yLVqFZQREwhgaYEWqy
+    secrets:
+      EXPLORER_APP_ID: ${{ secrets.EXPLORER_APP_ID }}
+      EXPLORER_PRIVATE_KEY: ${{ secrets.EXPLORER_PRIVATE_KEY }}

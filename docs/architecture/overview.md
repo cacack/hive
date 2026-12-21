@@ -14,7 +14,7 @@ about *what* gets done or *whether* it ships answers to a maintainer.
 | Inspector | deciding | A Builder pull request reaches `in-review` | Reviews independently, read-only, on a different model; posts the review as its own App ([0013](../decisions/0013-inspector.md)) | v0.4 |
 | Sentinel | acting | A schedule; sensitive changes | Security overwatch; checks roles stay inside their charters; canary injection tests | planned |
 | Judge | deciding | A Builder pull request reaches `inspected` | Rules merge, rework or human on a third model; scripts keep a veto it can't override ([0015](../decisions/0015-judge-rules-on-merge.md)) | v0.5 |
-| Explorer | acting | A schedule | Recommends tests the repository lacks, as issues labeled `source:explorer`, at most 3 per run; a script checks each one and opens it ([0031](../decisions/0031-explorer-recommends-improvements.md)) | the next release |
+| Explorer | acting | A schedule | Recommends tests the repository lacks, as issues labeled `source:explorer`, at most 3 per run; a script checks each one and opens it ([0031](../decisions/0031-explorer-recommends-improvements.md)) | v0.5 |
 
 The Explorer recommends test improvements today. Documentation
 improvements, then scouting for upstream changes and ideas, are planned.
