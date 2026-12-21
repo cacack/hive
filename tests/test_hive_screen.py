@@ -207,6 +207,37 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.check("issues", "hive-explorer[bot]",
                                     body="a\u200bb")[0], hs.HOLD)
 
+    def check_app_issue(self, event, actor):
+        """An issue the Explorer App wrote: an untrusted author, so the
+        author checks run too."""
+        app = "hive-explorer[bot]"
+        issue = dict(ISSUE, title="A test to add", body="A plain report.",
+                     user={"login": app}, author_association="NONE", labels=[])
+        args = mock.Mock(repo="o/r", issue=7, event=event, action="opened",
+                         actor=actor, max_new_per_hour=6)
+
+        def fetch_json(path):
+            if path.startswith("users/"):
+                return {"created_at": "2020-01-01T00:00:00Z"}
+            return issue
+
+        with mock.patch.object(hs, "RoleCache",
+                               return_value=lambda login: "none"), \
+                mock.patch.object(hs, "fetch_json", side_effect=fetch_json), \
+                mock.patch.object(hs, "fetch_author_issues", return_value=[]), \
+                mock.patch.object(hs, "fetch_spam_issues", return_value=[]), \
+                mock.patch.object(hs, "fetch_recent_issues", return_value=[]), \
+                mock.patch.object(hs, "gh_lines", return_value=[]):
+            return hs.check(args)
+
+    def test_an_app_issue_defers_on_its_own_event(self):
+        self.assertEqual(self.check_app_issue("issues", "hive-explorer[bot]"),
+                         (hs.DEFER, [hs.BOT_EVENT]))
+
+    def test_an_app_issue_runs_on_the_reconcilers_dispatch(self):
+        self.assertEqual(self.check_app_issue("workflow_dispatch",
+                                              hr.ACTIONS_BOT)[0], hs.RUN)
+
     def test_release_runs_for_a_person(self):
         verdict, fired = self.check("issues", "maintainer", released=True,
                                     body="a\u200bb")
