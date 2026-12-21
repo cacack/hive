@@ -127,3 +127,18 @@ slice.
 - The Explorer is the first role to open issues. The act script, not the
   model, holds that authority.
 - The Explorer's upstream scouting remains planned and separate.
+
+## Notes
+
+2026-12-20. Building the Explorer's workflow (cacack/hive#184) settled two
+things this record left open:
+
+- **The federation rule gains the `schedule` event.** The Explorer's think
+  job runs on a schedule and needs a Claude token.
+  [0007](0007-shared-federation-rule.md) calls a new event a decision;
+  this note records it.
+- **The Planner defers issue events a bot caused.** The Explorer App opens
+  the issues, and the think job refuses a bot actor. The Planner's gate
+  defers an `issues` event whose actor is a bot other than
+  `github-actions[bot]`, and the reconciler dispatches the Planner
+  ([pre-screen](../architecture/pre-screen.md#bot-events)).

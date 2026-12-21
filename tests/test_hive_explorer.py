@@ -311,14 +311,32 @@ class PreScreen(unittest.TestCase):
             self.MONDAY + dt.timedelta(hours=12))
         self.assertEqual(self.screen(times[-1], times)[0], hs.HOLD)
 
-    def test_the_workflow_schedule_matches(self):
-        workflow = ROOT / ".github/workflows/explorer.yml"
-        if not workflow.exists():
-            self.skipTest("the Explorer's workflow is not built yet (#184)")
-        crons = re.findall(r"cron:\s*['\"]([^'\"]+)['\"]", workflow.read_text())
+    def assert_one_matching_cron(self, text):
+        crons = re.findall(r"cron:\s*['\"]([^'\"]+)['\"]", text)
         self.assertEqual(len(crons), 1)
         weekdays = {int(d) for d in crons[0].split()[4].split(",")}
         self.assertEqual(weekdays, set(he.CRON_WEEKDAYS))
+
+    def test_the_workflow_schedule_matches(self):
+        workflow = ROOT / ".github/workflows/hive-explorer.yml"
+        if not workflow.exists():
+            self.skipTest("hive's own caller waits for a release that "
+                          "contains explorer.yml")
+        self.assert_one_matching_cron(workflow.read_text())
+
+    def test_the_documented_schedule_matches(self):
+        """Adopters copy USAGE's caller, so its cron is checked too."""
+        usage = (ROOT / "USAGE.md").read_text()
+        example = re.search(r"^name: Hive Explorer$.*?^```$", usage,
+                            re.M | re.S)
+        self.assertIsNotNone(example)
+        self.assert_one_matching_cron(example.group(0))
+
+    def test_the_reusable_workflow_holds_no_schedule(self):
+        """The caller holds the schedule; the reusable workflow has none."""
+        workflow = ROOT / ".github/workflows/explorer.yml"
+        self.assertTrue(workflow.exists())
+        self.assertNotIn("cron:", workflow.read_text())
 
 
 class StopSwitch(unittest.TestCase):

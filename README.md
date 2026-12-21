@@ -20,7 +20,7 @@ including the maintainer's own issues and the hive's own output.
 
 ## Status
 
-Early. Four roles are available, plus two scripted helpers (the reconciler
+Early. Five roles are available, plus two scripted helpers (the reconciler
 and the pre-screen) that run no AI:
 
 | Role | What it does | Status |
@@ -31,6 +31,7 @@ and the pre-screen) that run no AI:
 | Builder | On `ready`: implements the issue in a container with no GitHub credentials, tests and reviews it once, then a script checks the patch and opens a pull request. On `rework`: addresses the review, at most twice | v0.3, rework v0.4 |
 | Inspector | On a Builder pull request: reviews it independently, read-only, on a different model; requests a rework on serious findings and marks human-merge paths | v0.4 |
 | Judge | On a reviewed pull request: weighs the claims, the review and CI on a third model and rules merge, rework or a person decides; scripted checks can stop a merge, never force one | v0.5 |
+| Explorer | On a schedule: recommends tests the repository lacks, as issues labeled `source:explorer`, at most 3 per run; a script checks each recommendation and opens the issue | the next release |
 
 Other roles are designed but not built. See
 [the architecture overview](docs/architecture/overview.md).

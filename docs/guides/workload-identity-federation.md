@@ -49,7 +49,7 @@ list; removing it cuts that repository off without touching the others.
 ```
 claims.repository in ["OWNER/REPO-A", "OWNER/REPO-B"] &&
 claims.ref == "refs/heads/main" &&
-claims.event_name in ["issues", "workflow_dispatch"] &&
+claims.event_name in ["issues", "workflow_dispatch", "schedule"] &&
 claims.job_workflow_ref.startsWith("cacack/hive/.github/workflows/")
 ```
 
@@ -57,15 +57,18 @@ claims.job_workflow_ref.startsWith("cacack/hive/.github/workflows/")
   has. Each one opts in on purpose. A typo fails closed: that repository
   gets no token.
 - **Events:** roles run on issue events and `workflow_dispatch` (retries
-  and the reconciler). Pull-request events, including from forks, never
-  get a token. Add an event only when a role that needs it ships.
+  and the reconciler). The Explorer runs on a schedule, so `schedule` is
+  listed too; leave it out if no listed repository runs the Explorer.
+  Pull-request events, including from forks, never get a token. Add an
+  event only when a role that needs it ships.
 - **Workflow:** `job_workflow_ref` is a standard GitHub OIDC claim for jobs
   in a reusable workflow; it names the reusable workflow and the ref the
   caller pinned. Matching hive's workflows directory covers every role, so
   another workflow in a listed repository can't get a token, even on
   `main`. The one exception is
   [hive's own repository](#hives-own-repository).
-- Issue and manual-dispatch events run on the default branch, so `ref` is
+- Issue and manual-dispatch events run on the default branch, and a
+  scheduled run always uses the default branch, so `ref` is
   `refs/heads/main`.
 
 A separate rule and workspace for one repository is only worth it when it
@@ -83,7 +86,8 @@ claims.repository in ["cacack/hive", "OWNER/REPO-A", "OWNER/REPO-B"] &&
 The rest of the condition is unchanged, and on this one repository it
 checks less. Every workflow file in hive lives under
 `cacack/hive/.github/workflows/`, so any of them on `main` passes the
-workflow check on an issue or dispatch event, not only the roles. What
+workflow check on an issue, dispatch or schedule event, not only the
+roles. What
 stands in for it there is the ruleset on `main`: a workflow gets there
 only through a maintainer's merge, and the Builder can't push anything
 under `.github/`.
