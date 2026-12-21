@@ -99,10 +99,12 @@ jobs:
           ISSUE: ${{ inputs.issue-number }}
           EVENT: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
+          ACTOR: ${{ github.actor }}
           MAX_NEW: ${{ inputs.max-new-issues-per-hour }}
         run: |
           python3 .hive/scripts/hive_screen.py check --repo "$REPO" --issue "$ISSUE" \
-            --event "$EVENT" --action "$EVENT_ACTION" --max-new-per-hour "$MAX_NEW" \
+            --event "$EVENT" --action "$EVENT_ACTION" --actor "$ACTOR" \
+            --max-new-per-hour "$MAX_NEW" \
             --output "$GITHUB_OUTPUT"
 
   think:
@@ -178,7 +180,8 @@ jobs:
           # The reconciler dispatches the caller with GITHUB_TOKEN, so that run's
           # actor is github-actions[bot], and the action refuses bot actors it
           # isn't told about. Only a workflow in this repository can act as that
-          # bot; issue events from any other App are still refused.
+          # bot. An issue event from any other App never gets here: the gate
+          # defers it, and the reconciler's dispatch runs it instead.
           allowed_bots: github-actions
           prompt: |
             Run the Planner for issue #${{ inputs.issue-number }}.

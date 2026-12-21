@@ -4,6 +4,7 @@ import datetime as dt
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -21,9 +22,10 @@ def before(**kw):
 
 def screen(texts=(("body", "A plain bug report.", False),),
            author=OLD_ACCOUNT, trusted=False, author_issues=(), spam=(),
-           rank=None, limit=None):
+           rank=None, limit=None, bot_event=False):
     return hs.screen(ISSUE, list(texts), author, trusted,
-                     list(author_issues) or [CREATED], list(spam), rank, limit)
+                     list(author_issues) or [CREATED], list(spam), rank, limit,
+                     bot_event)
 
 
 class ContentTest(unittest.TestCase):
@@ -135,6 +137,90 @@ class RateTest(unittest.TestCase):
 
     def test_no_rank_means_no_limit(self):
         self.assertEqual(screen(rank=None, limit=6)[0], hs.RUN)
+
+
+class BotEventTest(unittest.TestCase):
+    def test_app_actor_on_an_issue_event(self):
+        self.assertTrue(hs.caused_by_bot("issues", "hive-explorer[bot]"))
+
+    def test_actors_that_do_not_defer(self):
+        for actor in (hr.ACTIONS_BOT, "maintainer", ""):
+            self.assertFalse(hs.caused_by_bot("issues", actor), actor)
+
+    def test_dispatch_is_unaffected(self):
+        for actor in ("hive-explorer[bot]", hr.ACTIONS_BOT, "maintainer"):
+            self.assertFalse(hs.caused_by_bot("workflow_dispatch", actor),
+                             actor)
+
+    def test_bot_event_defers(self):
+        verdict, fired = screen(bot_event=True)
+        self.assertEqual(verdict, hs.DEFER)
+        self.assertIn("a bot caused this event", fired[0])
+        self.assertIn("reconciler", fired[0])
+        self.assertEqual(screen(trusted=True, bot_event=True)[0], hs.DEFER)
+
+    def test_no_bot_event_runs(self):
+        self.assertEqual(screen(bot_event=False), (hs.RUN, []))
+
+    def test_hold_wins_over_bot_deferral(self):
+        self.assertEqual(screen([("body", "a\u200bb", False)],
+                                bot_event=True)[0], hs.HOLD)
+        self.assertEqual(screen(spam=[3], bot_event=True)[0], hs.HOLD)
+
+    def test_bot_reason_wins_over_the_rate_limit(self):
+        self.assertEqual(screen(rank=7, limit=6, bot_event=True),
+                         (hs.DEFER, [hs.BOT_EVENT]))
+
+
+class CheckTest(unittest.TestCase):
+    """check() with GitHub stubbed out: a clean issue by a maintainer."""
+
+    def check(self, event, actor, released=False, body="A plain bug report."):
+        issue = dict(ISSUE, title="A bug", body=body,
+                     user={"login": "maintainer"},
+                     labels=[{"name": hs.INTAKE_LABEL}] if released else [])
+        setter = hr.Setter(actor="maintainer", trusted=True, at=CREATED)
+        args = mock.Mock(repo="o/r", issue=7, event=event, action="labeled",
+                         actor=actor, max_new_per_hour=6)
+        with mock.patch.object(hs, "RoleCache",
+                               return_value=lambda login: "admin"), \
+                mock.patch.object(hs, "fetch_json", return_value=issue), \
+                mock.patch.object(hs, "gh_lines", return_value=[]), \
+                mock.patch.object(hs, "setters_from_timeline",
+                                  return_value={hs.INTAKE_LABEL: setter}):
+            return hs.check(args)
+
+    def test_bot_event_defers(self):
+        self.assertEqual(self.check("issues", "hive-explorer[bot]"),
+                         (hs.DEFER, [hs.BOT_EVENT]))
+
+    def test_other_actors_run(self):
+        for actor in (hr.ACTIONS_BOT, "maintainer", ""):
+            self.assertEqual(self.check("issues", actor)[0], hs.RUN, actor)
+
+    def test_dispatch_runs_whoever_the_actor_is(self):
+        for actor in ("hive-explorer[bot]", hr.ACTIONS_BOT, "maintainer"):
+            self.assertEqual(self.check("workflow_dispatch", actor)[0],
+                             hs.RUN, actor)
+
+    def test_hold_wins_over_bot_deferral(self):
+        self.assertEqual(self.check("issues", "hive-explorer[bot]",
+                                    body="a\u200bb")[0], hs.HOLD)
+
+    def test_release_runs_for_a_person(self):
+        verdict, fired = self.check("issues", "maintainer", released=True,
+                                    body="a\u200bb")
+        self.assertEqual(verdict, hs.RUN)
+        self.assertIn("added by a maintainer", fired[0])
+
+    def test_release_waits_when_a_bot_caused_the_event(self):
+        self.assertEqual(self.check("issues", "hive-explorer[bot]",
+                                    released=True, body="a\u200bb"),
+                         (hs.DEFER, [hs.BOT_EVENT]))
+
+    def test_release_runs_on_dispatch(self):
+        self.assertEqual(self.check("workflow_dispatch", "hive-explorer[bot]",
+                                    released=True)[0], hs.RUN)
 
 
 class ReleaseTest(unittest.TestCase):

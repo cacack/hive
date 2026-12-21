@@ -10,7 +10,7 @@ token. It has three verdicts:
 |---|---|---|
 | run | Nothing fired | The think job runs as usual. A clean screen grants nothing |
 | hold | Any check fired | No think job. The act job labels `needs-human` and comments which checks fired |
-| defer | Too many new issues this hour | Nothing now. The issue has no state label, so the [reconciler](reconciler.md) picks it up after its grace period |
+| defer | Too many new issues this hour, or a bot caused the event | Nothing now. The [reconciler](reconciler.md) picks the issue up after its grace period |
 
 No screen result, and nothing about the author, reaches the model.
 
@@ -45,6 +45,18 @@ answer. Runs from the reconciler, a dispatch or a maintainer's
 A batch of 50 new issues runs 6 at once and drains through the reconciler
 at `max-dispatch` per sweep.
 
+## Bot events
+
+The think job refuses a run whose actor is a bot other than
+`github-actions[bot]`, so an issue opened by a GitHub App would fail and
+land in `needs-human`. The gate defers instead: when the event is `issues`
+(any action) and the actor's login ends in `[bot]` and isn't
+`github-actions[bot]`, the run defers. The reconciler then dispatches the
+Planner, and that run's actor is `github-actions[bot]`.
+
+A hold still wins: the checks run first. Dispatched runs (the reconciler's
+or a manual retry) are never deferred for their actor.
+
 ## Release
 
 A maintainer releases a held issue by removing `needs-human` and adding
@@ -52,6 +64,10 @@ A maintainer releases a held issue by removing `needs-human` and adding
 triage access (not a bot), the screen stands aside for that run: the
 release is the decision. A `needs-triage` added by the reconciler doesn't
 count.
+
+If a bot caused the event on a released issue, the run defers without
+re-screening. The release still stands, and the reconciler's dispatch
+runs it.
 
 If the screen can't read GitHub, it holds.
 
