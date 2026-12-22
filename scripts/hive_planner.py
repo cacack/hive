@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 
-VERSION = "0.5.19"  # x-release-please-version
+VERSION = "0.5.20"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
 FOOTER = "<sub>Automated · a maintainer decides · [Workflow run]({run_url})</sub>"
 
