@@ -1,6 +1,8 @@
 # 0030: The Product owner ranks the backlog in one comment and never sets `ready`
 
-Status: accepted, 2026-12-16. Answers cacack/hive#135.
+Status: accepted, 2026-12-16. Answers cacack/hive#135. Partly replaced by
+[0033](0033-product-owner-keeps-state-on-issues.md): where the proposal
+appears, what the act job may write, and the comparison. The rest stands.
 
 ## Context
 
