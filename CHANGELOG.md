@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.19](https://github.com/cacack/hive/compare/v0.5.18...v0.5.19) (2026-12-22)
+
+
+### Features
+
+* **product-owner:** add the scheduled workflow and its policy key ([23cc7b9](https://github.com/cacack/hive/commit/23cc7b9f500217da3800831170d86adb5f0fcdd6))
+
 ## [0.5.18](https://github.com/cacack/hive/compare/v0.5.17...v0.5.18) (2026-12-21)
 
 
