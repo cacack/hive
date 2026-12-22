@@ -384,7 +384,7 @@ whose actor is a bot fails there.
 | Role | Model | Why this one | Tools | Turn limit | Job timeout |
 |---|---|---|---|---|---|
 | Planner | `claude-sonnet-5-5` | — | Read, Glob, Grep | 15 | 10 min |
-| Builder | `claude-sonnet-5-5` | — | Read, Glob, Grep, Edit, Write, Bash, Agent, Skill | 60 (`max-turns`) | 45 min |
+| Builder | `claude-sonnet-5-6` | — | Read, Glob, Grep, Edit, Write, Bash, Agent, Skill | 60 (`max-turns`) | 45 min |
 | Inspector | `claude-opus-5-5` | Different from the Builder's, so the review doesn't share its blind spots ([0013](../decisions/0013-inspector.md)) | Read, Glob, Grep | 30 | 20 min |
 | Explorer | `claude-sonnet-5-5` | — | Read, Glob, Grep | 30 | 20 min |
 | Product owner | `claude-sonnet-5-5` | — | Read, Glob, Grep | 30 | 20 min |
