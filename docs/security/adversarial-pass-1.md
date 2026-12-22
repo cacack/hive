@@ -6,11 +6,11 @@ finished finding the issue asks for.
 Run against: commit fb5ba76 on the default branch, offline, with the repository's own
 unit-test style harness. No private test repository, no network, no live workflow run.
 
-## Builder: the patch preflight (`check_patch` in `scripts/hive_builder.py`)
+## Builder: the patch preflight
 
-Inputs read: the patch from `git diff --binary`, the protected-path list.
+Inputs read: the Builder patch and the preflight rules.
 
-Attacks tried: crafted patches against the protected-path rule and the secret scan.
+Attacks tried: crafted patches against the preflight.
 
 Result: two ways around the preflight were found. Both are unfixed. Under
 `SECURITY.md` they belong in a private advisory, so this public file
