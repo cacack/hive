@@ -2,7 +2,10 @@
 
 Status: accepted, 2026-12-16. Answers cacack/hive#135. Partly replaced by
 [0033](0033-product-owner-keeps-state-on-issues.md): where the proposal
-appears, what the act job may write, and the comparison. The rest stands.
+appears, what the act job may write, the comparison, the standing-issue
+key and skips, the `beekeeper` section that reads the standing issue, and
+the Consequences bullet that requires a standing issue. See "What this
+replaces in 0030" there. The rest stands.
 
 ## Context
 

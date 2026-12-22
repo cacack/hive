@@ -61,7 +61,9 @@ the whole run with no write. The comment follows
   gate, the Planner and the reconciler ignore it, and the reconciler's
   check of who set a state label doesn't cover it.
 - **Who may add it.** The Product owner's App, which the policy file names
-  in a new key, `apps.product_owner`, and a maintainer. No other role.
+  in a new key, `apps.product_owner`, and a maintainer. No other role. The
+  Planner never proposes it: `next` joins the labels the Planner may not
+  add, as the state labels are.
 - **Who may remove it.** The Product owner's App, as above, and anyone
   with triage access. A person's removal stands: the role doesn't add
   `next` again until its view of that issue changes.
@@ -85,9 +87,10 @@ by nothing else. A label alone notifies nobody.
   view. The act script compares against the last comment its own App
   wrote on that issue. The reason text is not compared, so wording that
   varies between runs posts nothing.
-- A first run adds `next` to at most the free slots, so at most 3
-  comments land on it; the rest are posted on later runs. This bounds the
-  comments per issue per run to 1, and per run to 3.
+- The cap is its own rule, not a result of the free slots, which can reach
+  5. A run posts at most 3 comments and at most 1 per issue. Views that
+  changed beyond the cap wait for the next run, oldest change first. The
+  labels are still applied in the same run.
 - A removal of `next` for a closed or `ready` issue posts nothing: the
   issue's own events already say it.
 
@@ -133,7 +136,9 @@ Replaced:
   `next` issues, and the same view per issue.
 - **The standing issue,** the policy key `product_owner.standing_issue`,
   the reconciler's skip of that issue, and the Planner's skip of it.
-  The first slice removes them.
+  The first slice removes them, in the order set under First slice.
+- **The `beekeeper` section** that reads the standing issue's latest
+  comment, and the Consequences bullet that requires a standing issue.
 
 Kept as written: the role is scheduled, at most daily; what it reads; the
 stop switches; the input filter (build limit, unanswered Planner
@@ -188,9 +193,15 @@ Issue to file, "Product owner marks `next` and comments per issue":
   per run, each with a hash marker. A test covers a change in blockers and
   a change in reason text only.
 - [ ] A person removing `next` is respected until the view changes.
-- [ ] `product_owner.standing_issue` and `apps.product_owner` are
-  handled in the policy validator: the first is removed, the second is
-  accepted. Both paths have tests.
+- [ ] The Planner's label picker never offers `next`. A test covers it.
+- [ ] Removal of `product_owner.standing_issue` is ordered so no role
+  breaks: first the validator accepts and ignores the key and the code
+  stops reading it; then the key is deleted from `.github/hive/hive.toml`
+  (a person merges it); only then does the validator reject it. Adopters
+  get the accept-and-ignore release first. `apps.product_owner` is
+  accepted. Each step has a test.
+- [ ] Ties in order are broken by issue number, so the same labels give the
+  same set on every run.
 - [ ] The act job re-checks `hive-stop`, `hive-stop:product-owner` and
   `agent-stop` before each write.
 - [ ] flows.md, USAGE.md, the overview label table and the runbook are
