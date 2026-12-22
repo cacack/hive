@@ -69,6 +69,7 @@ sequenceDiagram
 | Judge | `inspected` added | The Inspector App set it | Manual dispatch |
 | Reconciler | A schedule | — | Manual dispatch (a dry run by default) |
 | Explorer | A schedule | — | Manual dispatch |
+| Product owner | A schedule | — | Manual dispatch |
 
 The relay's own `rework` is set with `GITHUB_TOKEN`, so it wakes
 nothing; the relay dispatches the Builder itself, and the Builder's gate
@@ -88,6 +89,11 @@ opens each recommendation as an issue. The Planner's gate defers that
 `issues.opened` event, because a bot caused it, and the reconciler
 dispatches the Planner on its next sweep
 ([pre-screen](pre-screen.md#bot-events)).
+
+The Product owner starts the same way: its caller holds the schedule
+([setup](../../USAGE.md#11-optional-add-the-product-owner)). It opens no
+issue. Its comment on the standing issue is posted with `GITHUB_TOKEN`,
+so it wakes nothing.
 
 ### A pull request with no issue
 
@@ -198,7 +204,8 @@ sequenceDiagram
 
 The rule only passes a listed repository, on the default branch, on an
 `issues`, `workflow_dispatch` or `schedule` event, from a job inside one
-of hive's reusable workflows. `schedule` is there for the Explorer. Anything else gets no token
+of hive's reusable workflows. `schedule` is there for the Explorer and
+the Product owner. Anything else gets no token
 ([0007](../decisions/0007-shared-federation-rule.md)). The workspace's
 spend limit is the ceiling on cost.
 
@@ -227,9 +234,10 @@ sequenceDiagram
 
 Gate and think jobs use the workflow's `GITHUB_TOKEN`, read-only. The
 Planner's act job uses it too, with `issues: write`, since nothing needs
-to wake after it. From the Builder on, each act job mints a token for its
-own App. The Explorer's act job does too, so that the issues it opens
-start the Planner's workflow.
+to wake after it. The Product owner's act job does the same, since
+nothing needs to wake after its comment. From the Builder on, each act
+job mints a token for its own App. The Explorer's act job does too, so
+that the issues it opens start the Planner's workflow.
 
 ## Identities
 
@@ -251,6 +259,9 @@ start the Planner's workflow.
 | Explorer | gate | no | `GITHUB_TOKEN` | nothing | — |
 | | think | yes | `GITHUB_TOKEN` | nothing | federation |
 | | act | no | Explorer App, `hive-explorer` environment | issues (opening them, with `source:explorer`) | — |
+| Product owner | gate | no | `GITHUB_TOKEN` | nothing | — |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | act | no | `GITHUB_TOKEN` | issues (the ranking comment on the standing issue) | — |
 | Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner and the Builder | — |
 | Review relay | relay | no | `GITHUB_TOKEN` | issues (`rework`), and dispatching the Builder | — |
 
@@ -285,6 +296,7 @@ and where they run:
 | A pull request is a dependency bump | The Dependabot App as its author, as GitHub reports it | Inspector gate |
 | An issue event that starts the Planner's AI | A person, or `github-actions[bot]`. A run that another bot's event started defers to the reconciler ([pre-screen](pre-screen.md#bot-events)) | Planner gate |
 | A recommendation that becomes an issue | The Explorer's act script, after its checks ([below](#the-explorers-issues)). The model's output opens nothing by itself | Explorer act job |
+| A ranking that becomes a comment | The Product owner's act script, after its checks ([below](#the-product-owners-ranking)). The model's output posts nothing by itself | Product owner act job |
 | A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
 | A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
 
@@ -334,6 +346,39 @@ Two limits to know:
   author's issue after more than 3 in 24 hours, so the caller's schedule
   keeps runs more than 24 hours apart.
 
+### The Product owner's ranking
+
+The Product owner ranks the `triaged` issues and proposes the order in one
+comment on a standing issue; it never sets `ready`
+([0030](../decisions/0030-product-owner.md)). Its model returns the
+ranking as structured output and holds no write token. These checks are
+scripted:
+
+- **Gate.** The run skips when `hive-stop` or `hive-stop:product-owner`
+  exists, when the policy file names no standing issue, when that issue
+  is closed or has `agent-stop`, or when no issue is there to rank. A
+  number that names no issue fails the run.
+- **Re-check.** The act script reads the stop switch and the standing
+  issue again before it writes, and skips on the same conditions.
+- **Validate.** It checks the ranking against issues it fetches itself,
+  not the ones the model saw. Each entry must name an open issue that is
+  `triaged` and in no other state, and is not the standing issue, once
+  only. Text with an @-mention, a link, HTML or a line break is refused.
+  Any failure rejects the whole ranking: nothing is posted and the run
+  fails.
+- **Order.** Labels set the order: `value:`, then `effort:`, with blocked
+  issues last. The model's order only breaks ties. An issue the model
+  left out is still listed.
+- **Compare.** A ranking that lists the same issues in the same order as
+  the role's last comment posts nothing.
+
+The one write is that comment, built from a fixed frame
+([posts](posts.md#product-owner-posts)). The script sets no label and
+touches no other issue. The reconciler skips the standing issue.
+
+As with the Explorer, the think job sets no `allowed_bots`, so a run
+whose actor is a bot fails there.
+
 ## Models
 
 | Role | Model | Why this one | Tools | Turn limit | Job timeout |
@@ -342,6 +387,7 @@ Two limits to know:
 | Builder | `claude-sonnet-5-5` | — | Read, Glob, Grep, Edit, Write, Bash, Agent, Skill | 60 (`max-turns`) | 45 min |
 | Inspector | `claude-opus-5-5` | Different from the Builder's, so the review doesn't share its blind spots ([0013](../decisions/0013-inspector.md)) | Read, Glob, Grep | 30 | 20 min |
 | Explorer | `claude-sonnet-5-5` | — | Read, Glob, Grep | 30 | 20 min |
+| Product owner | `claude-sonnet-5-5` | — | Read, Glob, Grep | 30 | 20 min |
 | Judge | `claude-fable-5-2` | Different from both, so an automatic merge needs two independent models to agree ([0015](../decisions/0015-judge-rules-on-merge.md)) | Read, Glob, Grep | 30 | 20 min |
 
 The reconciler, the pre-screen and every gate and act job use no model.
@@ -429,6 +475,7 @@ that, per kind of action, in its policy file, `.github/hive/hive.toml`
 | `merge.human_merge_paths` (Inspector) | Paths whose changes only a person merges, whatever the Judge rules ([0014](../decisions/0014-human-merge-paths.md)) |
 | `builder.protected_paths` (Builder) | Paths the Builder may never push at all |
 | `builder.max_in_flight` (Builder, Reconciler) | How many issues may be between claim and merge at once ([0028](../decisions/0028-build-limit.md)) |
+| `product_owner.standing_issue` (Product owner, Reconciler) | The issue the Product owner posts its ranking on. Left out, the role posts nothing ([0030](../decisions/0030-product-owner.md)) |
 
 The file is read from the default branch only, so a pull request can't
 change the rules it is judged by.

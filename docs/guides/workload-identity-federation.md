@@ -57,8 +57,9 @@ claims.job_workflow_ref.startsWith("cacack/hive/.github/workflows/")
   has. Each one opts in on purpose. A typo fails closed: that repository
   gets no token.
 - **Events:** roles run on issue events and `workflow_dispatch` (retries
-  and the reconciler). The Explorer runs on a schedule, so `schedule` is
-  listed too; leave it out if no listed repository runs the Explorer.
+  and the reconciler). The Explorer and the Product owner run on a
+  schedule, so `schedule` is listed too; leave it out if no listed
+  repository runs either.
   Pull-request events, including from forks, never get a token. Add an
   event only when a role that needs it ships.
 - **Workflow:** `job_workflow_ref` is a standard GitHub OIDC claim for jobs

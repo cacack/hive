@@ -38,6 +38,7 @@ HOST_MAX = 253
 # is empty, which protects nothing extra (see LOOSE_WHEN_EMPTY). For the
 # setup hosts empty is the strict end: no egress beyond the Builder's fixed
 # list. The build limit's default, 0, is no limit, as before the key existed.
+# The standing issue's default, 0, is no standing issue.
 SCHEMA = {
     "apps": {"builder": (str, ""), "inspector": (str, ""), "judge": (str, "")},
     "builder": {"protected_paths": (list, ()),  # beyond hb.PROTECTED_FLOOR
@@ -49,6 +50,7 @@ SCHEMA = {
                "dependency_bumps": (bool, False)},  # review Dependabot bumps
     "merge": {"ordinary": (MERGE_MODES, "human"),
               "human_merge_paths": (list, ())},
+    "product_owner": {"standing_issue": (int, 0)},  # the issue it ranks on
 }
 
 
@@ -137,7 +139,7 @@ def parse(text):
                 value = given[key]
             elif kind is int:
                 # Only a TOML integer: true and "2" are not one. 0 would read
-                # as no limit, so leave the key out for that.
+                # as no limit or no issue, so leave the key out for that.
                 if (not isinstance(given[key], int)
                         or isinstance(given[key], bool) or given[key] < 1):
                     raise PolicyError(f"{where} is not a whole number of 1 "
@@ -231,6 +233,14 @@ ROLES = {
     "reconciler": {
         "trusted-apps": lambda p: join(s for s in p["apps"].values() if s),
         "max-in-flight": lambda p: str(p["builder"]["max_in_flight"]),
+        "standing-issue": lambda p: str(p["product_owner"]["standing_issue"]),
+    },
+    "product-owner": {
+        "standing-issue": lambda p: str(p["product_owner"]["standing_issue"]),
+        "max-in-flight": lambda p: str(p["builder"]["max_in_flight"]),
+        # The Builder's paths, for the ranking. Never a caller input here.
+        "builder-protected-paths": lambda p: join(
+            p["builder"]["protected_paths"]),
     },
 }
 
@@ -238,7 +248,8 @@ ROLES = {
 # a file each one is its schema default.
 POLICY_ONLY = frozenset({"human-prs", "dependency-bumps", "setup-hosts",
                          "max-in-flight",
-                         "pr-title"})
+                         "pr-title", "standing-issue",
+                         "builder-protected-paths"})
 
 # LEGACY: the caller inputs these three tables describe are deprecated
 # (cacack/hive#39). When the inputs are removed from the workflows, delete

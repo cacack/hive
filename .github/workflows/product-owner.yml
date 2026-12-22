@@ -1,0 +1,263 @@
+name: Product owner
+
+# Product owner: the triaged backlog in, one ranking comment out.
+#
+#   gate   no AI, read-only token      is there anything to do? stop switch, standing issue
+#   think  AI, read-only token         produce a structured ranking
+#   act    no AI, issues-write token   validate it, then post the ranking or reject
+#
+# The AI never holds a write token. Every input, including the AI's own
+# output, is untrusted. The caller holds the timer; this file has no
+# trigger of its own. See docs/decisions/0030-product-owner.md.
+
+on:
+  workflow_call:
+    inputs:
+      anthropic-organization-id:
+        description: Anthropic organization UUID (an identifier, not a secret).
+        type: string
+        required: true
+      anthropic-federation-rule-id:
+        description: Workload identity federation rule ID (fdrl_...).
+        type: string
+        required: true
+      anthropic-service-account-id:
+        description: Service account the federated token acts as (svac_...).
+        type: string
+        required: true
+      anthropic-workspace-id:
+        description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: hive-product-owner-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read # open pull requests that would conflict
+    outputs:
+      run: ${{ steps.check.outputs.run || 'false' }}
+      standing-issue: ${{ steps.policy.outputs.standing-issue }}
+      max-in-flight: ${{ steps.policy.outputs.max-in-flight }}
+      builder-protected-paths: ${{ steps.policy.outputs.builder-protected-paths }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      # Once per run, from the default branch at one fixed commit. An invalid
+      # file fails the job here (scripts/hive_policy.py).
+      - name: Policy
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 .hive/scripts/hive_policy.py resolve --role product-owner --repo "$REPO" \
+            --output "$GITHUB_OUTPUT"
+
+      # Exit 3: the role is stopped, no open standing issue is named, or
+      # there is nothing to rank. A number that names no issue fails the job.
+      - name: Check the stop switch and the standing issue
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          STANDING_ISSUE: ${{ steps.policy.outputs.standing-issue }}
+          MAX_IN_FLIGHT: ${{ steps.policy.outputs.max-in-flight }}
+          PROTECTED_PATHS: ${{ steps.policy.outputs.builder-protected-paths }}
+        run: |
+          set +e
+          python3 .hive/scripts/hive_product_owner.py context --repo "$REPO" \
+            --standing-issue "$STANDING_ISSUE" --max-in-flight "$MAX_IN_FLIGHT" \
+            --protected-paths "$PROTECTED_PATHS" --out "$RUNNER_TEMP/context.json"
+          status=$?
+          set -e
+          case "$status" in
+            0) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+  think:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write # Workload identity federation to the Claude API
+    outputs:
+      ranking: ${{ steps.claude.outputs.structured_output }}
+      usage: ${{ steps.usage.outputs.json }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      # The default branch, whatever ref a manual run was started from.
+      - name: Check out the repository (read-only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      # Exit 3 here means the role was stopped, the standing issue closed or
+      # the backlog emptied since the gate ran. The job fails. The act job's
+      # own check writes the skip for the first two, and rejects an emptied
+      # backlog as a failed think job.
+      - name: Build context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          STANDING_ISSUE: ${{ needs.gate.outputs.standing-issue }}
+          MAX_IN_FLIGHT: ${{ needs.gate.outputs.max-in-flight }}
+          PROTECTED_PATHS: ${{ needs.gate.outputs.builder-protected-paths }}
+        run: |
+          mkdir -p .hive-context
+          python3 .hive/scripts/hive_product_owner.py context --repo "$REPO" \
+            --standing-issue "$STANDING_ISSUE" --max-in-flight "$MAX_IN_FLIGHT" \
+            --protected-paths "$PROTECTED_PATHS" --out .hive-context/context.json
+
+      - name: Load output schema
+        id: schema
+        run: echo "json=$(jq -c . .hive/schemas/product-owner.schema.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Think
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          anthropic_organization_id: ${{ inputs.anthropic-organization-id }}
+          anthropic_federation_rule_id: ${{ inputs.anthropic-federation-rule-id }}
+          anthropic_service_account_id: ${{ inputs.anthropic-service-account-id }}
+          anthropic_workspace_id: ${{ inputs.anthropic-workspace-id }}
+          # This job's token can only read.
+          github_token: ${{ github.token }}
+          # No allowed_non_write_users: the action checks the actor's write
+          # access on issue and pull request events only, not on a schedule
+          # or a manual run. No allowed_bots: the actor is the maintainer who
+          # set the schedule or started the run, and nothing dispatches this
+          # role as a bot. A bot actor is refused, and the job fails.
+          prompt: |
+            Run the Product owner for this repository.
+            Context file: .hive-context/context.json
+            Overlay: .github/hive/product-owner.md (may not exist)
+            The folders .hive and .hive-context are not part of this
+            repository; never read them as the repository's own code.
+            Return the structured output.
+          # --setting-sources user: only the settings file the action writes on
+          # this runner, never the repository's .claude/ or CLAUDE.md. The
+          # action treats "" as unset and loads every source.
+          # --tools: the built-in tools that exist at all in this session.
+          claude_args: >-
+            --plugin-dir .hive/plugin
+            --agent hive:product-owner
+            --append-system-prompt-file .hive/plugin/standards/writing.md
+            --model claude-sonnet-5-5
+            --max-turns 30
+            --setting-sources user
+            --strict-mcp-config
+            --tools Read,Glob,Grep
+            --allowedTools Read,Glob,Grep
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+      # Numbers only, for the act job's record, plus the session's error type
+      # (such as billing_error) when an API error ended it. Never message
+      # text: the execution file also holds the transcript, which never
+      # leaves this job. The act job re-checks the error type's shape.
+      - name: Read usage
+        id: usage
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true # a record must never change the run's outcome
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          # The error is the one on the session's last top-level assistant
+          # message: the one that ended it, not one it recovered from or a
+          # subagent's.
+          usage=$(jq -c '([.[] | select(.type == "assistant" and .parent_tool_use_id == null)] | last | .error) as $error
+            | [.[] | select(.type == "result")] | last
+            | {cost_usd: .total_cost_usd, turns: .num_turns, duration_ms: .duration_ms}
+            | if ($error | type) == "string" then . + {error: $error} else . end' "$EXECUTION_FILE")
+          echo "json=$usage" >> "$GITHUB_OUTPUT"
+
+  act:
+    needs: [gate, think]
+    if: always() && needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # the one write is the ranking comment on the standing issue
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      # The ranking reaches the script through the environment only, never
+      # interpolated into a command line. The comment posts with this job's
+      # GITHUB_TOKEN, so its author is github-actions[bot].
+      - name: Validate ranking
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          STANDING_ISSUE: ${{ needs.gate.outputs.standing-issue }}
+          MAX_IN_FLIGHT: ${{ needs.gate.outputs.max-in-flight }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RANKING: ${{ needs.think.outputs.ranking }}
+          THINK_RESULT: ${{ needs.think.result }}
+        run: |
+          python3 .hive/scripts/hive_product_owner.py plan --repo "$REPO" \
+            --standing-issue "$STANDING_ISSUE" --max-in-flight "$MAX_IN_FLIGHT" \
+            --app-login "github-actions[bot]" --run-url "$RUN_URL" \
+            --think-result "$THINK_RESULT" --out "$RUNNER_TEMP/plan.json"
+
+      - name: Apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          THINK_RESULT: ${{ needs.think.result }}
+          THINK_USAGE: ${{ needs.think.outputs.usage }}
+        run: |
+          python3 .hive/scripts/hive_product_owner.py apply --repo "$REPO" \
+            --plan "$RUNNER_TEMP/plan.json" --think-result "$THINK_RESULT"

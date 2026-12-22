@@ -16,6 +16,7 @@ checks between roles, and how to move to a newer release.
 | Inspector | `human-merge`, `inspected`, `rework` | Pull requests, Issues: write; Contents: read | `hive-inspector`: `INSPECTOR_APP_ID`, `INSPECTOR_PRIVATE_KEY` | `hive-inspector.yml` | 8 |
 | Judge | `inspected` (created in step 8) | Contents, Pull requests, Issues: write | `hive-judge`: `JUDGE_APP_ID`, `JUDGE_PRIVATE_KEY` | `hive-judge.yml` | 9 |
 | Explorer | `source:explorer` | Issues: write | `hive-explorer`: `EXPLORER_APP_ID`, `EXPLORER_PRIVATE_KEY` | `hive-explorer.yml` | 10 |
+| Product owner | — | — | — | `hive-product-owner.yml`, plus a standing issue | 11 |
 
 Every role with an AI also needs the repository in the federation rule's
 list (step 1). Each environment allows deployments from the default
@@ -196,7 +197,7 @@ workflow on it. The run should end at the gate with nothing posted.
 
 To stop every role on the whole repository, create the `hive-stop`
 label; to stop one role, create `hive-stop:planner` (or `builder`,
-`inspector`, `judge`, `reconciler`, `explorer`). Deleting the label resumes. Only an
+`inspector`, `judge`, `reconciler`, `explorer`, `product-owner`). Deleting the label resumes. Only an
 account with write access can create or delete a label. The
 [runbook](docs/operations/runbook.md#stop-the-hive-on-a-whole-repository)
 has the commands and how to check it is on.
@@ -387,7 +388,7 @@ allowlist, note that hive is AGPL-3.0. It runs only as CI reusable
 workflows and never ships in your package, so a scoped exemption fits:
 
 ```yaml
-allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml, pkg:githubactions/cacack/hive/.github/workflows/review-relay.yml, pkg:githubactions/cacack/hive/.github/workflows/explorer.yml
+allow-dependencies-licenses: pkg:githubactions/cacack/hive/.github/workflows/planner.yml, pkg:githubactions/cacack/hive/.github/workflows/reconciler.yml, pkg:githubactions/cacack/hive/.github/workflows/builder.yml, pkg:githubactions/cacack/hive/.github/workflows/inspector.yml, pkg:githubactions/cacack/hive/.github/workflows/judge.yml, pkg:githubactions/cacack/hive/.github/workflows/review-relay.yml, pkg:githubactions/cacack/hive/.github/workflows/explorer.yml, pkg:githubactions/cacack/hive/.github/workflows/product-owner.yml
 ```
 
 The list names every reusable workflow in `.github/workflows/` that
@@ -736,6 +737,95 @@ the default branch like the Planner's (step 5).
 [flows.md](docs/architecture/flows.md#the-explorers-issues) lists each
 job's token and the checks a recommendation passes.
 
+## 11. Optional: add the Product owner
+
+The Product owner reads the `triaged` issues on a schedule and ranks them.
+A script checks the ranking and posts it as one comment on a standing
+issue ([0030](docs/decisions/0030-product-owner.md)). You read a short
+list and add `ready` yourself. The role never sets `ready`, sets no other
+label, and writes nothing but that comment. A run whose ranking lists the
+same issues in the same order as its last comment posts nothing.
+
+It needs steps 1 to 4 and a hive release that contains
+`product-owner.yml`. It needs no App, environment or secret: the comment
+is posted with the workflow's own token, as `github-actions[bot]`. It
+also needs:
+
+- **The `schedule` event on the federation rule**
+  ([guide](docs/guides/workload-identity-federation.md#the-rule)).
+  Without it the scheduled run's think job gets no Claude token.
+- **A standing issue.** Open an ordinary issue for the rankings, such as
+  "Product owner: what to build next", and keep it open. The Planner
+  triages it once when you open it; remove that `triaged` label if you
+  like. The reconciler leaves the issue alone once the policy file names
+  it.
+- **The `[product_owner]` table** in [the policy file](#the-policy-file),
+  with the standing issue's number:
+
+  ```toml
+  [product_owner]
+  standing_issue = 123
+  ```
+
+  Move every caller's hive pin to that release before you add the key. A
+  role pinned to an older release rejects the key and stops.
+
+`.github/workflows/hive-product-owner.yml`:
+
+```yaml
+name: Hive Product owner
+
+on:
+  schedule:
+    - cron: "43 11 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  product-owner:
+    uses: cacack/hive/.github/workflows/product-owner.yml@<commit-sha> # vX.Y.Z
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    with:
+      anthropic-organization-id: <org-uuid>
+      anthropic-federation-rule-id: fdrl_...
+      anthropic-service-account-id: svac_...
+      anthropic-workspace-id: wrkspc_...
+```
+
+The schedule is 11:43 UTC every day. The caller grants `issues: write`
+because the act job posts the comment; the gate and think jobs only read.
+`pull-requests: read` lets every job see the open pull requests a ranked
+issue would conflict with.
+
+Start a run by hand with:
+
+```bash
+gh workflow run hive-product-owner.yml --repo OWNER/REPO
+```
+
+Start it yourself, from the default branch, not from another workflow: a
+run whose actor is a bot fails at the think job.
+
+A run ends at the gate, with the reason in its log, when the policy file
+names no standing issue, when the standing issue is closed or has
+`agent-stop`, or when no `triaged` issue waits. A `standing_issue` number
+that names no issue fails the run.
+
+To stop the Product owner alone, create the `hive-stop:product-owner`
+label; delete it to resume (step 6).
+
+`.github/hive/product-owner.md` is the Product owner's optional overlay,
+read from the default branch like the Planner's (step 5).
+[flows.md](docs/architecture/flows.md#the-product-owners-ranking) lists
+each job's token and the checks a ranking passes, and
+[posts.md](docs/architecture/posts.md#product-owner-posts) shows the
+comment's shape.
+
 ## The beekeeper skill
 
 The `beekeeper` skill is the maintainer's status check: what is stuck,
@@ -807,28 +897,33 @@ dependency_bumps = false
 [merge]
 ordinary = "human"
 human_merge_paths = ["pyproject.toml", "uv.lock"]
+
+[product_owner]
+standing_issue = 123
 ```
 
 Every key is optional. A missing key grants nothing: no App is trusted
 and merges wait for a person. The two path lists default to empty, which
 adds no paths beyond the floor, so list every path you rely on. The host
 list defaults to empty too, which opens no host beyond hive's fixed ones.
-Without a build limit, every `ready` issue starts at once:
+Without a build limit, every `ready` issue starts at once. Without a
+standing issue, the Product owner posts nothing:
 
 | Key | Type | Default | Read by | What it sets |
 |---|---|---|---|---|
 | `apps.builder` | string | `""` | Inspector, Reconciler | The Builder App's slug. Its `in-review` label may start the Inspector, and the reconciler trusts the state labels it sets |
 | `apps.inspector` | string | `""` | Builder, Inspector, Judge, Reconciler | The Inspector App's slug. The Builder accepts its `rework`, the Inspector skips commits it already reviewed, its `inspected` label may start the Judge, the Judge weighs its review, and the reconciler trusts its state labels |
 | `apps.judge` | string | `""` | Builder, Judge, Reconciler | The Judge App's slug. The Builder accepts its `rework`, the Judge rules once per commit, and the reconciler trusts its state labels |
-| `builder.protected_paths` | list of strings | `[]` | Builder | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`) |
+| `builder.protected_paths` | list of strings | `[]` | Builder, Product owner | Paths the Builder may never push, beyond the floor (`.github/`, `.claude/`, `mise.toml`, `.mise.toml`, `.mcp.json`). The Product owner reads them to name an issue the Builder can't build |
 | `builder.setup_hosts` | list of strings | `[]` | Builder | Hosts the Builder's runner may reach over HTTPS while it sets up the toolchain, beyond hive's fixed ones ([0019](docs/decisions/0019-setup-hosts.md)) |
-| `builder.max_in_flight` | whole number, 1 or more | no limit | Builder, Reconciler | How many issues may be in flight at once: open issues with `in-progress`, `rework`, `in-review` or `inspected`, from claim to merge. A new build waits at the limit with `ready`, and the reconciler starts the oldest waiting issue when a slot frees ([0028](docs/decisions/0028-build-limit.md)) |
+| `builder.max_in_flight` | whole number, 1 or more | no limit | Builder, Reconciler, Product owner | How many issues may be in flight at once: open issues with `in-progress`, `rework`, `in-review` or `inspected`, from claim to merge. A new build waits at the limit with `ready`, and the reconciler starts the oldest waiting issue when a slot frees ([0028](docs/decisions/0028-build-limit.md)) |
 | `builder.pr_title` | `"any"` or `"plain"` | `"any"` | Builder | Whether the Builder's pull request title is used as given (`"any"`) or has a conventional-commit prefix stripped and its first letter capitalized (`"plain"`). The run's log names each rewrite |
 | `review.dependency_lockfile` | string | `""` | Inspector, Judge | Path to a `uv.lock` whose wheels are unpacked for the reviewer to read. Empty: off |
 | `review.human_prs` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-pull-request-on-request), a pull request that has no hive issue ([0017](docs/decisions/0017-human-pr-review.md)) |
 | `review.dependency_bumps` | boolean | `false` | Inspector | Whether the Inspector reviews, [on request](#review-a-dependency-bump), a Dependabot pull request against the repository's controls ([0029](docs/decisions/0029-dependency-bump-review.md)) |
 | `merge.ordinary` | `"human"` or `"auto"` | `"human"` | Judge | Whether a merge ruling on ordinary code merges (`"auto"`) or waits for a person (`"human"`) |
 | `merge.human_merge_paths` | list of strings | `[]` | Inspector | Paths whose changes only a person merges ([0014](docs/decisions/0014-human-merge-paths.md)) |
+| `product_owner.standing_issue` | whole number, 1 or more | none | Product owner, Reconciler | The number of the open issue the Product owner posts its ranking on ([step 11](#11-optional-add-the-product-owner)). The reconciler skips that issue. Left out, the Product owner's gate skips every run ([0030](docs/decisions/0030-product-owner.md)) |
 
 - An App's slug is its name as it appears in the App's URL: letters,
   digits and hyphens, without `[bot]`. hive adds `[bot]` where it needs

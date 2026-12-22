@@ -391,6 +391,34 @@ class PlannerAndReconcilerLeaveTheStandingIssueAlone(unittest.TestCase):
         self.assertEqual(hr.decide(issue, {}, now, cfg),
                          hr.Decision(hr.SKIP, "the Product owner's standing issue"))
 
+    def test_the_reconciler_workflow_names_it(self):
+        workflow = (ROOT / ".github/workflows/reconciler.yml").read_text()
+        self.assertIn('--standing-issue "$STANDING_ISSUE"', workflow)
+        self.assertIn(
+            "STANDING_ISSUE: ${{ steps.policy.outputs.standing-issue }}",
+            workflow)
+
+
+class Schedule(unittest.TestCase):
+    """0030: the role runs once a day at most."""
+
+    def test_the_documented_schedule_is_at_most_daily(self):
+        """Adopters copy USAGE's caller, so its cron is checked."""
+        usage = (ROOT / "USAGE.md").read_text()
+        example = re.search(r"^name: Hive Product owner$.*?^```$", usage,
+                            re.M | re.S)
+        self.assertIsNotNone(example)
+        crons = re.findall(r"cron:\s*['\"]([^'\"]+)['\"]", example.group(0))
+        self.assertEqual(len(crons), 1)
+        minute, hour = crons[0].split()[:2]
+        self.assertTrue(minute.isdigit() and hour.isdigit(), crons[0])
+
+    def test_the_reusable_workflow_holds_no_schedule(self):
+        """The caller holds the schedule; the reusable workflow has none."""
+        workflow = ROOT / ".github/workflows/product-owner.yml"
+        self.assertTrue(workflow.exists())
+        self.assertNotIn("cron:", workflow.read_text())
+
 
 SNAPSHOTS = ROOT / "tests" / "snapshots"
 
