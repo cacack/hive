@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.20](https://github.com/cacack/hive/compare/v0.5.19...v0.5.20) (2026-12-22)
+
+
+### Features
+
+* **builder:** move the Builder to Sonnet 5.6 ([d6c69da](https://github.com/cacack/hive/commit/d6c69da1b27368861997463389c77f0dd9969131))
+
 ## [0.5.19](https://github.com/cacack/hive/compare/v0.5.18...v0.5.19) (2026-12-22)
 
 
