@@ -38,6 +38,9 @@ dependency_bumps = true
 [merge]
 ordinary = "auto"
 human_merge_paths = ["pyproject.toml", "src/pkg/commands*.py"]
+
+[product_owner]
+standing_issue = 7
 """
 STRICT = '[merge]\nordinary = "human"\nhuman_merge_paths = ["src/"]\n'
 LOOSE = '[merge]\nordinary = "auto"\n'
@@ -51,6 +54,7 @@ LEGACY = {
               "judge-login": "old-judge[bot]", "auto-merge": "true",
               "dependency-lockfile": "uv.lock"},
     "reconciler": {"trusted-apps": "old-app,other-app"},
+    "product-owner": {},
 }
 
 
@@ -104,7 +108,8 @@ class Parse(unittest.TestCase):
             "review": {"dependency_lockfile": "uv.lock", "human_prs": True,
                        "dependency_bumps": True},
             "merge": {"ordinary": "auto", "human_merge_paths": (
-                "pyproject.toml", "src/pkg/commands*.py")}})
+                "pyproject.toml", "src/pkg/commands*.py")},
+            "product_owner": {"standing_issue": 7}})
 
     def test_an_empty_file_is_all_defaults(self):
         self.assertEqual(hpol.parse(""), {
@@ -113,7 +118,8 @@ class Parse(unittest.TestCase):
                         "max_in_flight": 0, "pr_title": "any"},
             "review": {"dependency_lockfile": "", "human_prs": False,
                        "dependency_bumps": False},
-            "merge": {"ordinary": "human", "human_merge_paths": ()}})
+            "merge": {"ordinary": "human", "human_merge_paths": ()},
+            "product_owner": {"standing_issue": 0}})
 
     def test_a_partial_table_keeps_the_other_defaults(self):
         policy = hpol.parse('[apps]\njudge = "hive-judge"\n')
@@ -182,6 +188,33 @@ class Parse(unittest.TestCase):
                 self.assert_invalid(
                     f"[builder]\nmax_in_flight = {value}\n",
                     "builder.max_in_flight is not a whole number of 1 or more")
+
+    def test_reads_the_standing_issue(self):
+        for value in (1, 7, 183):
+            with self.subTest(value=value):
+                policy = hpol.parse(
+                    f"[product_owner]\nstanding_issue = {value}\n")
+                self.assertEqual(policy["product_owner"]["standing_issue"],
+                                 value)
+
+    def test_the_standing_issue_defaults_to_none(self):
+        for text in ("", "[product_owner]\n"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    hpol.parse(text)["product_owner"]["standing_issue"], 0)
+
+    def test_rejects_a_standing_issue_that_is_not_a_whole_number_of_1_or_more(
+            self):
+        for value in ("0", "-1", '"7"', "true", "false", "1.5", "[7]"):
+            with self.subTest(value=value):
+                self.assert_invalid(
+                    f"[product_owner]\nstanding_issue = {value}\n",
+                    "product_owner.standing_issue is not a whole number of 1 "
+                    "or more")
+
+    def test_rejects_an_unknown_product_owner_key(self):
+        self.assert_invalid("[product_owner]\nstanding_isue = 7\n",
+                            "unknown key product_owner.'standing_isue'")
 
     def test_rejects_a_list_with_a_non_string_item(self):
         self.assert_invalid('[merge]\nhuman_merge_paths = ["a", 1]\n',
@@ -428,6 +461,14 @@ class ResolveWithoutAFile(unittest.TestCase):
              "setup-hosts": "", "max-in-flight": "0", "pr-title": "any"},
             []))
 
+    def test_the_standing_issue_is_none_without_a_file(self):
+        self.assertEqual(hpol.resolve("product-owner", None, {}), (
+            {"standing-issue": "0", "max-in-flight": "0",
+             "builder-protected-paths": ""}, []))
+        for inputs in ({}, LEGACY["reconciler"]):
+            settings, _ = hpol.resolve("reconciler", None, inputs)
+            self.assertEqual(settings["standing-issue"], "0")
+
     def test_every_role_resolves_the_legacy_input_names(self):
         self.assertEqual(
             {r: set(o) - hpol.POLICY_ONLY for r, o in hpol.ROLES.items()},
@@ -507,10 +548,33 @@ class ResolveWithAFile(unittest.TestCase):
     def test_reconciler(self):
         self.assertEqual(hpol.resolve("reconciler", hpol.parse(FULL), {}), (
             {"trusted-apps": "hive-builder,hive-inspector,hive-judge",
-             "max-in-flight": "2"}, []))
+             "max-in-flight": "2", "standing-issue": "7"}, []))
+
+    def test_product_owner(self):
+        self.assertEqual(hpol.resolve("product-owner", hpol.parse(FULL), {}), (
+            {"standing-issue": "7", "max-in-flight": "2",
+             "builder-protected-paths": "infra/,Makefile"}, []))
+
+    def test_the_standing_issue_is_none_unless_the_file_names_it(self):
+        for text, value in (("", "0"), ("[product_owner]\n", "0"),
+                            ("[builder]\nmax_in_flight = 2\n", "0"),
+                            ("[product_owner]\nstanding_issue = 7\n", "7")):
+            for role in ("product-owner", "reconciler"):
+                with self.subTest(text=text, role=role):
+                    settings, warnings = hpol.resolve(
+                        role, hpol.parse(text), {})
+                    self.assertEqual(settings["standing-issue"], value)
+                    self.assertEqual(warnings, [])
+
+    def test_the_standing_issue_has_no_input(self):
+        for role in ("product-owner", "reconciler"):
+            for policy in (None, hpol.parse(FULL)):
+                with self.subTest(role=role, policy=policy):
+                    with self.assertRaises(ValueError):
+                        hpol.resolve(role, policy, {"standing-issue": "7"})
 
     def test_the_build_limit_has_no_input(self):
-        for role in ("builder", "reconciler"):
+        for role in ("builder", "product-owner", "reconciler"):
             for policy in (None, hpol.parse(FULL)):
                 with self.subTest(role=role, policy=policy):
                     with self.assertRaises(ValueError):
@@ -527,7 +591,10 @@ class ResolveWithAFile(unittest.TestCase):
                           "human-prs": "false", "dependency-bumps": "false"},
             "judge": {"inspector-login": "", "judge-login": "",
                       "auto-merge": "false", "dependency-lockfile": ""},
-            "reconciler": {"trusted-apps": "", "max-in-flight": "0"},
+            "reconciler": {"trusted-apps": "", "max-in-flight": "0",
+                           "standing-issue": "0"},
+            "product-owner": {"standing-issue": "0", "max-in-flight": "0",
+                              "builder-protected-paths": ""},
         }
         for role, settings in expected.items():
             with self.subTest(role=role):

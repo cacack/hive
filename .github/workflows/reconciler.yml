@@ -110,11 +110,13 @@ jobs:
           TRUSTED_APPS: ${{ steps.policy.outputs.trusted-apps }}
           BUILDER_WORKFLOW: ${{ inputs.builder-workflow }}
           MAX_IN_FLIGHT: ${{ steps.policy.outputs.max-in-flight }}
+          STANDING_ISSUE: ${{ steps.policy.outputs.standing-issue }}
         run: |
           args=(sweep --repo "$REPO" --planner-workflow "$PLANNER_WORKFLOW"
                 --since "$SINCE" --max-dispatch "$MAX_DISPATCH"
                 --builder-workflow "$BUILDER_WORKFLOW" --max-in-flight "$MAX_IN_FLIGHT"
                 --grace-minutes "$GRACE_MINUTES" --stuck-hours "$STUCK_HOURS"
-                --trusted-apps "$TRUSTED_APPS" --summary "$GITHUB_STEP_SUMMARY")
+                --trusted-apps "$TRUSTED_APPS" --standing-issue "$STANDING_ISSUE"
+                --summary "$GITHUB_STEP_SUMMARY")
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           python3 .hive/scripts/hive_reconcile.py "${args[@]}"
