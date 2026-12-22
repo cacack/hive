@@ -16,7 +16,7 @@ permissions: {}
 
 jobs:
   explorer:
-    uses: cacack/hive/.github/workflows/explorer.yml@922bd2d425393187755bae13405f6193890c3712 # v0.5.18
+    uses: cacack/hive/.github/workflows/explorer.yml@6bbcf6c2e904cf743cd094707f54bba2cc7f4633 # v0.5.19
     permissions:
       contents: read
       issues: read
