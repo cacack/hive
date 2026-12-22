@@ -40,3 +40,8 @@ human_prs = true
 # 0029: the Inspector reviews a Dependabot bump against hive's controls
 # when a maintainer asks (`gh workflow run hive-inspector.yml -f pr=N`).
 dependency_bumps = true
+
+[product_owner]
+# 0030: the Product owner posts its ranking on this issue, and the
+# reconciler leaves it alone.
+standing_issue = 222
