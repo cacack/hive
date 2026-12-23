@@ -85,7 +85,9 @@ inside a container:
   pull request's branch for rework, with the base SHA recorded on the
   runner. A first container run, with network, does `mise install` and
   `mise run setup`. Tool and package caches live in volumes, so the AI's
-  run needs no network for them.
+  run needs no network for them. The image trusts the workspace's
+  `mise.toml` for both runs, and a check before the AI starts fails the
+  run if the session couldn't load it.
 - **Network:** the AI's container sits on an internal Docker network with
   no route out and no DNS. Its only peer is hive's egress proxy (a short
   script), which allows HTTPS `CONNECT` to the Claude API and refuses
