@@ -208,7 +208,10 @@ The Builder turns an issue a maintainer marks `ready` into a pull request
 ([0011](docs/decisions/0011-builder-container-and-handoff.md)). It needs:
 
 - **`mise.toml`** with `setup` (install dependencies) and `test` (run the
-  tests with no network) tasks. CI should run the same tasks. The Builder
+  tests with no network) tasks. Add a `lint` task if CI lints: the Builder
+  runs it before it reports, so lint errors don't cost a rework round. It
+  too must run with no network, so pin the linter in `[tools]`, which
+  setup installs. CI should run the same tasks. The Builder
   can never change `mise.toml`, `.mcp.json`, or anything under `.github/`
   or `.claude/`.
 

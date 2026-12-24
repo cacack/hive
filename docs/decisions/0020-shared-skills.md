@@ -80,8 +80,8 @@ candidate:
 - `preflight-checks` runs Make targets and needs Bash, so a read-only role
   can't use it. Only the Builder qualifies, and it would have to run the
   repository's `mise run` tasks (0011), not Make. 0011 declares only
-  `setup` and `test`, so lint and security tasks would need a change to
-  0011 first.
+  `setup`, `test` and an optional `lint`, so security tasks would need a
+  change to 0011 first.
 - The result still reaches the repository only through the role's
   structured output and the act script (0002). A skill's output is the
   role's claim, not a check.
