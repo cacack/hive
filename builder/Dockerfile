@@ -16,7 +16,11 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION"
 COPY --chown=builder mise /home/builder/.local/bin/mise
 # Named volumes take these directories' ownership on first mount.
 RUN mkdir -p /home/builder/.local/share/mise /home/builder/.cache
+# mise ignores a repository's mise.toml until it is trusted. `mise trust`
+# writes to ~/.local/state/mise, which setup and the session don't share, so
+# trust the workspace here, for both.
 ENV PATH=/home/builder/.local/bin:/home/builder/.local/share/mise/shims:$PATH \
+    MISE_TRUSTED_CONFIG_PATHS=/work \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     GIT_AUTHOR_NAME=hive-builder GIT_AUTHOR_EMAIL=hive-builder@users.noreply.github.com \

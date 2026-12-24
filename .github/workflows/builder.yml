@@ -386,7 +386,19 @@ jobs:
         run: |
           docker run --rm -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
-            bash -c 'mise trust && mise install && mise run setup'
+            bash -c 'mise install && mise run setup'
+
+      # The session's own mounts and no network: an untrusted mise.toml would
+      # leave it without the repository's tools and [env] values.
+      - name: Check that the session can use mise.toml
+        run: |
+          docker run --rm --network none \
+            -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+            -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
+            bash -c 'mise env > /dev/null' || {
+            echo "::error::The Builder's session could not load mise.toml. The mise error is above."
+            exit 1
+          }
 
       # The block must still hold with the policy's hosts added (decision
       # 0019). Same image and network as the setup; no workspace, no volumes,
