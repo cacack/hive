@@ -92,7 +92,7 @@ No single limit is trusted to hold alone. From outermost in:
 
 | Layer | Bounds | Status |
 |---|---|---|
-| Workspace spend limit | Total model cost, whatever goes wrong | v0.1 |
+| Workspace spend limit (on a Claude Code seat, its usage limits) | Total model cost, whatever goes wrong | v0.1 |
 | [Pre-screen](pre-screen.md) | Spends nothing on issues that look abusive | v0.2 |
 | Event-path rate limit | Planner runs per repository per hour from newly opened issues, so a flood queues instead of running | v0.2 |
 | `max-dispatch` | Planner runs the reconciler starts per sweep | v0.2 |

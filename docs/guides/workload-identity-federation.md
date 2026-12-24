@@ -2,7 +2,8 @@
 
 hive authenticates to the Claude API by exchanging the workflow's GitHub
 OIDC token for a short-lived Anthropic token. No API key is stored, so
-there is none for a prompt injection to steal.
+there is none for a prompt injection to steal. To run on a Claude Code
+subscription instead, see [the seat guide](claude-code-seat.md).
 
 Reference: Anthropic's
 [workload identity federation docs](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)

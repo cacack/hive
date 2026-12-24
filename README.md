@@ -58,7 +58,9 @@ jobs:
 ```
 
 Claude access uses workload identity federation, so there is no API key to
-store or leak. Full setup is in [USAGE.md](USAGE.md).
+store or leak. A repository can run on a
+[Claude Code seat](docs/guides/claude-code-seat.md) instead, which does
+store a token. Full setup is in [USAGE.md](USAGE.md).
 
 ## Documentation
 
@@ -70,6 +72,7 @@ store or leak. Full setup is in [USAGE.md](USAGE.md).
 - [docs/decisions/](docs/decisions/): why it's built this way
 - [docs/brand/](docs/brand/README.md): the marks and colors for hive and its roles
 - [docs/guides/workload-identity-federation.md](docs/guides/workload-identity-federation.md): Claude Console setup
+- [docs/guides/claude-code-seat.md](docs/guides/claude-code-seat.md): running on a Claude Code subscription instead
 - [docs/operations/runbook.md](docs/operations/runbook.md): stopping, retrying, reading rejections
 - [docs/operations/rollout.md](docs/operations/rollout.md): bringing a repository onto hive, and moving it to a newer release
 - [CONTRIBUTING.md](CONTRIBUTING.md): development and releases

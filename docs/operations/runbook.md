@@ -100,7 +100,8 @@ and add `ready` again to rebuild it.
 
 To stop the hive on every repository at once, disable the federation rule
 in the Claude Console. That stops every think job, though not the scripts
-around them.
+around them. For a repository on a Claude Code seat, delete its
+`CLAUDE_CODE_OAUTH_TOKEN` secret instead; its gates then fail.
 
 ## An issue got `needs-human`
 
@@ -135,7 +136,10 @@ comment says why and links the run.
 - **"the Claude session ended with `…`"**: Claude Code's error type for
   the message that ended the session. `rate_limit`, `overloaded` and
   `server_error` usually pass: wait, then retry. `authentication_failed`
-  points at the workspace's keys or federation. `invalid_request` or
+  points at the workspace's keys or federation, or at an expired
+  [seat token](../guides/claude-code-seat.md#renewing-and-revoking). On a
+  seat, `rate_limit` can also mean its session or weekly limit is used
+  up; retry after it resets. `invalid_request` or
   `model_not_found` points at the configured model.
 - **"purchased credit balance is too low"** (`billing_error`): every role
   stops at once, using no tokens. The Claude workspace needs purchased
@@ -268,7 +272,16 @@ Each role has a turn limit and a job timeout
 ([the table](../architecture/flows.md#models)). The workspace spend limit
 is the hard ceiling; check usage in the Console by workspace. Every run's
 cost is also in its `hive-record:` line, including runs whose act job
-failed.
+failed. On a [Claude Code seat](../guides/claude-code-seat.md) the ceiling
+is the seat's usage limits, and the recorded cost is an estimate at API
+prices, not a charge.
+
+## A gate failed at "Check the Claude credential"
+
+The caller workflow passes both the federation identifiers and a seat
+token, neither, or only some of the identifiers. The step's error names
+which. A secret that is unset or misspelled counts as not passed. Fix the
+caller, then dispatch the role again; no label was changed.
 
 ## A pull request got `human-merge`
 
