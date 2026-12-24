@@ -18,9 +18,9 @@ checks between roles, and how to move to a newer release.
 | Explorer | `source:explorer` | Issues: write | `hive-explorer`: `EXPLORER_APP_ID`, `EXPLORER_PRIVATE_KEY` | `hive-explorer.yml` | 10 |
 | Product owner | — | — | — | `hive-product-owner.yml`, plus a standing issue | 11 |
 
-Every role with an AI also needs the repository in the federation rule's
-list (step 1). Each environment allows deployments from the default
-branch only, and no App goes in a ruleset's bypass list.
+Every role with an AI also needs Claude access (step 1). Each environment
+allows deployments from the default branch only, and no App goes in a
+ruleset's bypass list.
 
 The roles name each other, and the repository sets how much they may do,
 in one place: [the policy file](#the-policy-file),
@@ -31,7 +31,17 @@ pieces connect.
 
 ## 1. Set up Claude access
 
-Follow [the workload identity federation guide](docs/guides/workload-identity-federation.md).
+There are two ways, and a caller workflow uses exactly one:
+
+- **The Claude API, through workload identity federation** (recommended).
+  Nothing is stored, and a workspace spend limit caps the cost.
+- **A Claude Code seat** (Pro, Max, Team or Enterprise). It uses your
+  subscription, but stores a token that lasts a year. Follow
+  [the seat guide](docs/guides/claude-code-seat.md). In every caller
+  workflow below, leave out the `anthropic-*` lines and pass the
+  `CLAUDE_CODE_OAUTH_TOKEN` secret instead.
+
+For federation, follow [the workload identity federation guide](docs/guides/workload-identity-federation.md).
 You'll come away with four identifiers: organization ID, federation rule
 ID (`fdrl_...`), service account ID (`svac_...`) and, optionally, workspace
 ID (`wrkspc_...`). They are identifiers, not secrets.
@@ -1001,4 +1011,5 @@ runs a six-reviewer panel, and a small feature cost about $1 in testing. An
 Inspector review of that change cost about $0.25 and the Judge's ruling
 about $0.30. Put
 the service account in a dedicated workspace with a spend limit, so a flood
-of issues has a hard ceiling.
+of issues has a hard ceiling. On a [Claude Code seat](docs/guides/claude-code-seat.md)
+these runs count against the seat's usage limits instead.

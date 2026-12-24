@@ -37,3 +37,4 @@ record that names the one it supersedes.
 | [0030](0030-product-owner.md) | The Product owner ranks the backlog in one comment and never sets `ready` |
 | [0031](0031-explorer-recommends-improvements.md) | The Explorer recommends improvements to its own repository |
 | [0032](0032-bump-verdict-check-run.md) | A dependency bump review posts its verdict as a check run, with a token that can't write a pull request |
+| [0033](0033-claude-code-seat.md) | A repository may run its roles on a Claude Code seat; the Builder's session never holds the token |

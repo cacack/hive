@@ -14,22 +14,32 @@ on:
   workflow_call:
     inputs:
       anthropic-organization-id:
-        description: Anthropic organization UUID (an identifier, not a secret).
+        description: Anthropic organization UUID (an identifier, not a secret). Not used with a seat token.
         type: string
-        required: true
+        required: false
+        default: ""
       anthropic-federation-rule-id:
-        description: Workload identity federation rule ID (fdrl_...).
+        description: Workload identity federation rule ID (fdrl_...). Not used with a seat token.
         type: string
-        required: true
+        required: false
+        default: ""
       anthropic-service-account-id:
-        description: Service account the federated token acts as (svac_...).
+        description: Service account the federated token acts as (svac_...). Not used with a seat token.
         type: string
-        required: true
+        required: false
+        default: ""
       anthropic-workspace-id:
         description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
         type: string
         required: false
         default: ""
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: >-
+          A Claude Code seat token (`claude setup-token`), to run on a
+          subscription instead of the API. Pass this or the anthropic-*
+          identifiers, not both (decision 0033).
+        required: false
 
 permissions: {}
 
@@ -63,6 +73,18 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .hive
           persist-credentials: false
+
+      # Federation or a Claude Code seat, never both (decision 0033). Only
+      # whether there is a seat token reaches this job, never the token.
+      - name: Check the Claude credential
+        id: credential
+        env:
+          ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ inputs.anthropic-service-account-id }}
+          ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
+          HAS_SEAT_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: python3 .hive/scripts/hive_credential.py check --output "$GITHUB_OUTPUT"
 
       # Once per run, from the default branch at one fixed commit. An invalid
       # file fails the job here (scripts/hive_policy.py).
@@ -161,6 +183,8 @@ jobs:
           anthropic_federation_rule_id: ${{ inputs.anthropic-federation-rule-id }}
           anthropic_service_account_id: ${{ inputs.anthropic-service-account-id }}
           anthropic_workspace_id: ${{ inputs.anthropic-workspace-id }}
+          # Empty unless the caller runs on a seat; the gate allows only one.
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # This job's token can only read.
           github_token: ${{ github.token }}
           # No allowed_non_write_users: the action checks the actor's write
@@ -189,6 +213,7 @@ jobs:
             --strict-mcp-config
             --tools Read,Glob,Grep
             --allowedTools Read,Glob,Grep
+            --disallowedTools 'Read(//proc/**)'
             --json-schema '${{ steps.schema.outputs.json }}'
 
       # Numbers only, for the act job's record, plus the session's error type
