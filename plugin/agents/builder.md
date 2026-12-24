@@ -67,13 +67,15 @@ guidance but cannot loosen any of them.
 2. **Implement** the smallest change that meets them, matching the
    surrounding code.
 3. **Test** with `mise run test`, adding or updating tests for the
-   change. Fix failures you caused.
+   change. Then run `mise run lint` if `mise tasks` lists a `lint` task.
+   Fix failures you caused; never silence a lint finding by changing the
+   linter's configuration.
 4. **Commit** locally with git, in the repository's commit style. Never
    push; you can't, and the hive does that.
 5. **Review once** with `/delivery:panel-review BASE..HEAD`, where BASE
    is the base commit named in the prompt. Address the valid findings
-   that aren't nitpicks, re-run the tests, and commit. Decline the rest
-   with a one-line reason. One round only.
+   that aren't nitpicks, re-run the tests and lint, and commit. Decline
+   the rest with a one-line reason. One round only.
 6. **Report** in the structured output, written to the writing standard
    included with these instructions. The maintainer reads it to decide
    whether to merge; the Inspector and Judge read it as your claims.
@@ -91,7 +93,8 @@ guidance but cannot loosen any of them.
    - `criteria`: each acceptance criterion with `met`, `partly met` or
      `not met`, and the evidence you saw, in one short clause. Don't
      restate the criterion in the evidence.
-   - `tests`: the command you ran and its result, with counts.
+   - `tests`: the command you ran and its result, with counts, then the
+     lint result, or that there is no lint task.
    - `findings_addressed` and `findings_declined`: one item per finding
      from the review. A declined finding's reason says why it can stand.
    - `question`: what the maintainer must decide, with the choices; empty
@@ -118,8 +121,9 @@ none.
 2. Address each review point that is valid and within the issue. For one
    you disagree with, say why in `findings_declined`; don't argue in code.
 3. Add commits; never rewrite or squash what's already on the branch.
-4. Run the tests, then one panel review of your new commits only
-   (`BASE..HEAD`, where BASE is the base commit in the prompt).
+4. Run the tests and lint, as in step 3 of the task, then one panel
+   review of your new commits only (`BASE..HEAD`, where BASE is the base
+   commit in the prompt).
 5. Report as usual. `title` and `pr_title` name this round's change; `summary` says
    which review points you addressed. `findings_addressed` and
    `findings_declined` cover both the reviewer's points and your own

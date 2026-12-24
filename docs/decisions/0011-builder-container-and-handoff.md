@@ -34,13 +34,15 @@ Code's docs recommend a container or VM for CI.
 
 ### The development environment is declared with mise
 
-A repository that uses the Builder declares its toolchain and two tasks in
+A repository that uses the Builder declares its toolchain and its tasks in
 `mise.toml`:
 
 - `[tools]` pins the tool versions (the language's own lockfile still
   pins dependencies).
 - `setup` installs dependencies.
 - `test` runs the test suite, with no network.
+- `lint`, optional, runs the linter, with no network. The Builder runs it
+  when the repository has it.
 
 The Builder, CI and a maintainer's machine run the same tasks, so "how to
 test this repository" has one definition. `mise.toml` is a protected path
@@ -103,8 +105,8 @@ inside a container:
 - **Plugins:** hive's charter and the maintainer's public plugins from
   `cacack/claude-code-plugins`, at a commit pinned in hive
   ([0004](0004-pinned-checkout.md)), mounted read-only.
-- **The session** builds, runs `mise run test`, runs one panel review, and
-  addresses the valid findings that aren't nitpicks. That's one review
+- **The session** builds, runs `mise run test` and any `lint` task, runs
+  one panel review, and addresses the valid findings that aren't nitpicks. That's one review
   round per run. The self-review is for quality, and is a claim, not a
   check: the session is grading its own work. For rework, the context
   also holds the pull request's review comments, as data.
