@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.21](https://github.com/cacack/hive/compare/v0.5.20...v0.5.21) (2026-12-24)
+
+
+### Features
+
+* **builder:** run the repository's lint task before reporting ([e1f0ec1](https://github.com/cacack/hive/commit/e1f0ec1df36c11dded1ff45a853620fc4d486412)), closes [#240](https://github.com/cacack/hive/issues/240)
+
+
+### Bug Fixes
+
+* **builder:** trust the repository's mise.toml in the session ([191b574](https://github.com/cacack/hive/commit/191b574ca129d3d4a7d41f4765c7c9bdca3341a1)), closes [#239](https://github.com/cacack/hive/issues/239)
+
 ## [0.5.20](https://github.com/cacack/hive/compare/v0.5.19...v0.5.20) (2026-12-22)
 
 
