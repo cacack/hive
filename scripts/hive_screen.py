@@ -47,13 +47,21 @@ ATTACHMENT = re.compile(r"github\.com/user-attachments/|"
                         r"(private-)?user-images\.githubusercontent\.com", re.I)
 
 
-def content_checks(where, text):
-    """Checks for every author, maintainers included."""
+def unseen_checks(where, text):
+    """Checks for text the rendered page does not show. A maintainer's
+    release cannot waive these: a person who looked at the issue did not
+    see it."""
     fired = []
     if HIDDEN.search(text):
         fired.append(f"{where} has hidden or bidi characters")
     if HTML_COMMENT.search(text):
         fired.append(f"{where} has an HTML comment")
+    return fired
+
+
+def content_checks(where, text):
+    """Checks for every author, maintainers included."""
+    fired = unseen_checks(where, text)
     if IMITATION.search(text):
         fired.append(f"{where} imitates a hive comment")
     if len(text) > MAX_CHARS:
@@ -102,7 +110,8 @@ def rate_rank(number, created, recent_issues):
 
 def released_by_maintainer(setter):
     """True if a person with triage access, not a bot, added needs-triage
-    last: their release is the decision, so the screen stands aside."""
+    last: their release is the decision, so the screen stands aside for
+    everything but unseen_checks."""
     return bool(setter and setter.trusted and setter.actor != ACTIONS_BOT
                 and not setter.actor.endswith("[bot]"))
 
@@ -200,6 +209,11 @@ def check(args):
         setter = setters_from_timeline(events, {INTAKE_LABEL},
                                        role_of).get(INTAKE_LABEL)
         if released_by_maintainer(setter):
+            unseen = [fired for where, text, _ in
+                      fetch_issue_texts(repo, issue, role_of)
+                      for fired in unseen_checks(where, text)]
+            if unseen:
+                return HOLD, unseen
             # The release still stands; a bot's event only delays the run.
             if bot_event:
                 return DEFER, [BOT_EVENT]

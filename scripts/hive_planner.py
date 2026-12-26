@@ -111,7 +111,7 @@ def fetch_labels(repo):
 
 def fetch_open_issues(repo):
     return gh_json("issue", "list", "--repo", repo, "--state", "open",
-                   "--limit", "500", "--json", "number,title")
+                   "--limit", "500", "--json", "number,title,labels")
 
 
 def label_names(issue):
@@ -180,9 +180,11 @@ def build_context(issue, labels, open_issues):
             for l in labels
             if l["name"] not in STATE_LABELS and not is_halt_label(l["name"])
         ],
+        # Not an issue with agent-stop: its text reaches no session.
         "open_issues": [
             {"number": i["number"], "title": i["title"]}
             for i in open_issues if i["number"] != issue["number"]
+            and STOP_LABEL not in label_names(i)
         ],
     }
 
@@ -359,7 +361,9 @@ def hold_comment(reason, run_url):
             f"Planner, remove `{HUMAN_LABEL}` and add `{INTAKE_LABEL}`.\n\n"
             f"**Summary.** The pre-screen held this issue before any AI read "
             f"it: {reason}. These checks are automatic and say nothing about "
-            f"the author.\n\n{FOOTER.format(run_url=run_url)}\n")
+            f"the author. Hidden characters or an HTML comment hold it again "
+            f"until someone edits them out.\n\n"
+            f"{FOOTER.format(run_url=run_url)}\n")
 
 
 def rejection_comment(reason, run_url, session_error=None):

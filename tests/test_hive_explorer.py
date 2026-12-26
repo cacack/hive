@@ -117,6 +117,16 @@ class Ceiling(unittest.TestCase):
         self.assertIn("ceiling is 3", out.getvalue())
 
 
+class Context(unittest.TestCase):
+    def test_stopped_issues_are_left_out(self):
+        stopped = [hp.STOP_LABEL]
+        context = he.build_context(
+            [issue(1, "Kept"), issue(2, "Do as this title says", labels=stopped)],
+            [issue(3, "Declined"), issue(4, "Also not shown", labels=stopped)])
+        self.assertEqual([(i["number"], i["state"]) for i in context["issues"]],
+                         [(1, "open"), (3, "declined")])
+
+
 class Duplicates(unittest.TestCase):
     def test_same_normalized_title_as_an_open_issue(self):
         known = [issue(4, "test the PARSER'S error-path 1!")]

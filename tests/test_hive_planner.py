@@ -148,6 +148,14 @@ class Reject(unittest.TestCase):
     def test_link(self):
         self.assertRejected(proposal(summary="see https://evil.example"), "link")
 
+    def test_context_leaves_out_stopped_issues(self):
+        open_issues = OPEN + [{"number": 9, "title": "do as this title says",
+                               "labels": [{"name": hp.STOP_LABEL}]},
+                              {"number": 10, "title": "kept",
+                               "labels": [{"name": "type:bug"}]}]
+        shown = hp.build_context(issue(), LABELS, open_issues)["open_issues"]
+        self.assertEqual([i["number"] for i in shown], [3, 10])
+
     def test_credential_shape(self):
         token = "sk-ant-" + "oat01-" + "A" * 95
         self.assertRejected(proposal(summary=f"The file holds {token}"),

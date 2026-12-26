@@ -65,6 +65,11 @@ triage access (not a bot), the screen stands aside for that run: the
 release is the decision. A `needs-triage` added by the reconciler doesn't
 count.
 
+One kind of check still holds a released issue: text the rendered page
+does not show, which is hidden or bidi characters and HTML comments. A
+person who looked at the issue did not see it, so their release cannot
+cover it. Edit that text out of the issue, then release it.
+
 If a bot caused the event on a released issue, the run defers without
 re-screening. The release still stands, and the reconciler's dispatch
 runs it.

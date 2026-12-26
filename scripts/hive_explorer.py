@@ -90,11 +90,15 @@ def ceiling(open_issues):
 
 
 def build_context(open_issues, declined):
+    """The titles the Explorer reads. Not an issue with agent-stop: its text
+    reaches no session. The duplicate check in `select` still knows it."""
+    def shown(issues):
+        return [i for i in issues if hp.STOP_LABEL not in i.get("labels", [])]
     return {"issues": (
         [{"number": i["number"], "title": i["title"], "state": "open"}
-         for i in open_issues]
+         for i in shown(open_issues)]
         + [{"number": i["number"], "title": i["title"], "state": "declined"}
-           for i in declined])}
+           for i in shown(declined)])}
 
 
 def normalize(title):

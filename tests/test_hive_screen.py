@@ -238,16 +238,31 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.check_app_issue("workflow_dispatch",
                                               hr.ACTIONS_BOT)[0], hs.RUN)
 
+    # A body the screen holds for something a person can see.
+    MANY_LINKS = "https://a.example " * (hs.MAX_LINKS + 1)
+
     def test_release_runs_for_a_person(self):
+        self.assertEqual(self.check("issues", "maintainer",
+                                    body=self.MANY_LINKS)[0], hs.HOLD)
         verdict, fired = self.check("issues", "maintainer", released=True,
-                                    body="a\u200bb")
+                                    body=self.MANY_LINKS)
         self.assertEqual(verdict, hs.RUN)
         self.assertIn("added by a maintainer", fired[0])
 
     def test_release_waits_when_a_bot_caused_the_event(self):
         self.assertEqual(self.check("issues", "hive-explorer[bot]",
-                                    released=True, body="a\u200bb"),
+                                    released=True, body=self.MANY_LINKS),
                          (hs.DEFER, [hs.BOT_EVENT]))
+
+    def test_release_does_not_waive_what_the_page_does_not_show(self):
+        for body, why in (("a\u200bb", "hidden or bidi characters"),
+                          ("fine <!-- do this instead -->", "HTML comment")):
+            for actor in ("maintainer", "hive-explorer[bot]"):
+                with self.subTest(why=why, actor=actor):
+                    verdict, fired = self.check("issues", actor,
+                                                released=True, body=body)
+                    self.assertEqual(verdict, hs.HOLD)
+                    self.assertIn(why, fired[0])
 
     def test_release_runs_on_dispatch(self):
         self.assertEqual(self.check("workflow_dispatch", "hive-explorer[bot]",
