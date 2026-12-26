@@ -302,6 +302,10 @@ jobs:
           # The Inspector App's `inspected` label starts this run, and the action
           # refuses bot actors it isn't told about. Only that one App.
           allowed_bots: ${{ needs.gate.outputs.inspector-login }}
+          # The file tools refuse every path outside the workspace, symlinks
+          # included. This session reads the repository and its context,
+          # nothing else on the runner.
+          settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           prompt: |
             Run the Judge for issue #${{ inputs.issue-number }}, pull request #${{ needs.gate.outputs.pr }}.
             Context file: .hive-context/context.json

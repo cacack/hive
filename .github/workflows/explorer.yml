@@ -150,6 +150,10 @@ jobs:
           # or a manual run. No allowed_bots: the actor is the maintainer who
           # set the schedule or started the run, and nothing dispatches this
           # role as a bot. A bot actor is refused, and the job fails.
+          # The file tools refuse every path outside the workspace, symlinks
+          # included. This session reads the repository and its context,
+          # nothing else on the runner.
+          settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           prompt: |
             Run the Explorer for this repository.
             Context file: .hive-context/context.json

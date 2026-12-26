@@ -398,6 +398,10 @@ jobs:
           # The Builder App's `in-review` label starts this run, and the action
           # refuses bot actors it isn't told about. Only that one App.
           allowed_bots: ${{ needs.gate.outputs.builder-login }}
+          # The file tools refuse every path outside the workspace, symlinks
+          # included. This session reads the repository and its context,
+          # nothing else on the runner.
+          settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           prompt: |
             Run the Inspector for ${{ needs.gate.outputs.mode == 'bump' && format('pull request #{0}, a Dependabot dependency bump with no issue (the bump lens)', needs.gate.outputs.pr) || needs.gate.outputs.mode == 'pr' && format('pull request #{0}, which has no issue', needs.gate.outputs.pr) || format('issue #{0}, pull request #{1}', needs.gate.outputs.subject-number, needs.gate.outputs.pr) }}.
             Context file: .hive-context/context.json

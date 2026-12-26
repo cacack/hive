@@ -183,6 +183,10 @@ jobs:
           # bot. An issue event from any other App never gets here: the gate
           # defers it, and the reconciler's dispatch runs it instead.
           allowed_bots: github-actions
+          # The file tools refuse every path outside the workspace, symlinks
+          # included. This session reads the repository and its context,
+          # nothing else on the runner.
+          settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           prompt: |
             Run the Planner for issue #${{ inputs.issue-number }}.
             Context file: .hive-context/context.json
