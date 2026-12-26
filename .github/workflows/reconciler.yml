@@ -59,12 +59,51 @@ on:
 
 permissions: {}
 
+# One sweep at a time. A label event's run gets a group of its own, so a
+# waiting sweep never takes its place in the queue.
 concurrency:
-  group: hive-reconciler-${{ github.repository }}
+  group: hive-reconciler-${{ github.repository }}-${{ github.event_name == 'label' && github.run_id || 'sweep' }}
   cancel-in-progress: false
 
 jobs:
+  # A caller that also starts on `label` events gets a record of every
+  # change to the stop switch: which label, what happened to it, and who
+  # did it. GitHub starts no workflow for a change made with a workflow's
+  # own GITHUB_TOKEN, so this sees people and Apps only.
+  stop-switch:
+    if: github.event_name == 'label'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out hive at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive
+          persist-credentials: false
+
+      - name: Record a change to the stop switch
+        env:
+          REPO: ${{ github.repository }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          WAS: ${{ github.event.changes.name.from }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          python3 .hive/scripts/hive_reconcile.py switch --repo "$REPO" \
+            --action "$ACTION" --label "$LABEL" --was "$WAS" --actor "$ACTOR" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
   sweep:
+    if: github.event_name != 'label'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

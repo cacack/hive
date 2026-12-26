@@ -63,6 +63,13 @@ there with `--view po`.
 Add `agent-stop`. Every role checks it at the gate and again before
 acting. Remove it to allow runs again.
 
+To quarantine an issue for good, such as one written to steer the hive:
+add `agent-stop` and `spam`, then close and lock it. While `agent-stop`
+is on, no role acts on the issue, a retry with `needs-triage` does
+nothing, and its title is left out of what the Planner and the Explorer
+read about other issues. `spam` makes the pre-screen hold the author's
+later issues. Locking stops new comments. The issue stays as a record.
+
 ## Stop the hive on a whole repository
 
 Create the `hive-stop` label
@@ -97,6 +104,17 @@ fails, and its failure report may still add `needs-human`.
 Resume with `gh label delete hive-stop --repo OWNER/REPO --yes`. An issue
 the Builder had claimed when it stopped keeps `in-progress`; remove that
 and add `ready` again to rebuild it.
+
+Who can remove the switch: anyone with write access to the repository,
+and any token with `issues: write`, which hive gives only to jobs that
+run no AI. A read-only token cannot (GitHub answers 403).
+
+A caller whose reconciler workflow also starts on `label` events
+([USAGE](../../USAGE.md#4-add-the-reconciler)) gets a run for every
+change to the switch. Its summary and record say which label, what
+happened and who did it, with a warning on the run. GitHub starts no
+workflow for a change made with a workflow's own `GITHUB_TOKEN`, so the
+record covers people and Apps only.
 
 To stop the hive on every repository at once, disable the federation rule
 in the Claude Console. That stops every think job, though not the scripts

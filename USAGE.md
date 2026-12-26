@@ -124,6 +124,9 @@ name: Hive Reconciler
 on:
   schedule:
     - cron: "17 * * * *"
+  # Records every change to the stop switch (`hive-stop`): what and who.
+  label:
+    types: [created, edited, deleted]
   workflow_dispatch:
     inputs:
       dry-run:
