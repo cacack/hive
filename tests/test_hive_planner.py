@@ -148,6 +148,14 @@ class Reject(unittest.TestCase):
     def test_link(self):
         self.assertRejected(proposal(summary="see https://evil.example"), "link")
 
+    def test_credential_shape(self):
+        token = "sk-ant-" + "oat01-" + "A" * 95
+        self.assertRejected(proposal(summary=f"The file holds {token}"),
+                            "summary contains what looks like a Claude API key")
+        pasted = json.dumps({"token": token})
+        self.assertRejected(proposal(questions=[pasted]),
+                            "looks like a Claude API key")
+
     def test_mention(self):
         self.assertRejected(proposal(questions=["ping @someone"]), "@-mention")
 

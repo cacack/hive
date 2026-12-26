@@ -117,7 +117,7 @@ jobs:
       issues: read
       id-token: write # Workload identity federation to the Claude API
     outputs:
-      proposal: ${{ steps.claude.outputs.structured_output }}
+      proposal: ${{ steps.screen.outputs.json }}
       usage: ${{ steps.usage.outputs.json }}
     steps:
       - name: Harden Runner
@@ -208,6 +208,15 @@ jobs:
             --tools Read,Glob,Grep
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'
+
+      # The model's output leaves this job only through this step. If it
+      # holds a credential shape it is withheld and the job fails. Read from
+      # the execution file, never through `env:`, which the log echoes.
+      - name: Screen the output
+        id: screen
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: python3 .hive/scripts/hive_secrets.py screen --execution-file "$EXECUTION_FILE" --output "$GITHUB_OUTPUT"
 
       # Numbers only, for the act job's record, plus the session's error type
       # (such as billing_error) when an API error ended it. Never message

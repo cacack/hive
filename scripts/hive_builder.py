@@ -33,6 +33,7 @@ import subprocess
 import sys
 
 import hive_planner as hp
+import hive_secrets
 
 MARKER = f"<!-- hive:builder v{hp.VERSION} -->"
 READY_LABEL = "ready"
@@ -70,19 +71,6 @@ MAX_ITEMS = {"criteria": 10, "addressed": 10, "declined": 10}
 CRITERION_STATUS = ("met", "partly met", "not met")
 # A conventional-commit prefix: `type: `, `type(scope): ` or `type!: `.
 COMMIT_PREFIX = re.compile(r"[a-z]+(?:\([^()\n]*\))?!?: +(?=\S)")
-
-# Credentials this job handles or could reach, plus common key shapes. A hit
-# in an added line stops the push: the patch would carry it to a public
-# pull request. The pinned scanner in the workflow covers the long tail.
-SECRET_PATTERNS = [
-    (re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), "a Claude API key or token"),
-    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
-     "a JWT"),
-    (re.compile(r"\bgh[opsur]_[A-Za-z0-9]{30,}"), "a GitHub token"),
-    (re.compile(r"github_pat_[A-Za-z0-9_]{30,}"), "a GitHub token"),
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "an AWS access key"),
-]
 
 
 def gh_json(*args):
@@ -381,10 +369,13 @@ def check_patch(patch, protected):
             return "the patch has a path outside the repository"
         if is_protected(path, protected):
             return f"the patch touches a protected path ({path})"
+    # A credential shape in an added line stops the push: the patch would
+    # carry it to a public pull request. The pinned scanner in the workflow
+    # covers the long tail.
     for line in parsed["added"]:
-        for pattern, what in SECRET_PATTERNS:
-            if pattern.search(line):
-                return f"the patch adds what looks like {what}"
+        what = hive_secrets.find_secret(line)
+        if what:
+            return f"the patch adds what looks like {what}"
     return None
 
 

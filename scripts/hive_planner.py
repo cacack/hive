@@ -22,6 +22,8 @@ import re
 import subprocess
 import sys
 
+import hive_secrets
+
 VERSION = "0.5.21"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
 FOOTER = "<sub>Automated · a maintainer decides · [Workflow run]({run_url})</sub>"
@@ -218,6 +220,9 @@ def check_text(field, value, max_len, code_spans=False):
         raise Rejected(f"{field} is not a string")
     if len(value) > max_len:
         raise Rejected(f"{field} is longer than {max_len} characters")
+    secret = hive_secrets.find_secret(value)
+    if secret:
+        raise Rejected(f"{field} contains what looks like {secret}")
     for pattern, why in FORBIDDEN:
         if pattern.search(value):
             raise Rejected(f"{field} {why}")

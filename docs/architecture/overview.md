@@ -159,6 +159,12 @@ Controls enforced outside the prompt:
 - `permissions.blockReadsOutsideWorkingDirectories` on every think job
   that runs `claude-code-action`: the file tools refuse paths outside the
   workspace, symlinks included. A test holds every such step to it.
+- The model's output leaves a think job only through a screen
+  (`hive_secrets.py`) that withholds it and fails the job if it holds a
+  credential shape, so the act job's log, which echoes that output, never
+  shows one. Every role's validator rejects the same shapes, from the same
+  list. This is a backstop: it catches a credential pasted as it is, not
+  one the model was talked into encoding.
 - The reviewers replace the head's `CLAUDE.md`, `CLAUDE.local.md` and
   `AGENTS.md` with the default branch's copies before the model starts,
   in every mode; the list grows if Claude Code loads another name
