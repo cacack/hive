@@ -3,7 +3,8 @@ name: Reconciler
 # A scheduled sweep that restarts work events missed: it reads every open
 # issue's labels, dispatches the Planner where it is due, dispatches the
 # Builder for issues waiting with `ready` under builder.max_in_flight, and flags stuck or
-# invalid issues for a person. One job, no AI. See
+# invalid issues for a person. A second job records changes to the stop
+# switch. No AI. See
 # docs/architecture/reconciler.md.
 
 on:
@@ -99,7 +100,7 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           python3 .hive/scripts/hive_reconcile.py switch --repo "$REPO" \
-            --action "$ACTION" --label "$LABEL" --was "$WAS" --actor "$ACTOR" \
+            --action "$ACTION" --label="$LABEL" --was="$WAS" --actor="$ACTOR" \
             --summary "$GITHUB_STEP_SUMMARY"
 
   sweep:

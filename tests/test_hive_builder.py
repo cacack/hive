@@ -29,10 +29,12 @@ READY_AT = "2026-12-01T10:00:00Z"
 BEFORE, AFTER = "2026-12-01T09:00:00Z", "2026-12-01T11:00:00Z"
 
 
-def labeled(name, at=READY_AT, kind="User", login="maint"):
+def labeled(name, at=READY_AT, kind="User", login="maint", approves=None):
+    """`approves` is what fetch_history adds: a person with write access."""
     return {"__typename": "LabeledEvent", "createdAt": at,
             "label": {"name": name},
-            "actor": {"__typename": kind, "login": login}}
+            "actor": {"__typename": kind, "login": login},
+            "approves": kind == "User" if approves is None else approves}
 
 
 def comment(body, at=BEFORE, edited=None, kind="User", login="someone"):
@@ -40,9 +42,10 @@ def comment(body, at=BEFORE, edited=None, kind="User", login="someone"):
             "author": {"__typename": kind, "login": login}}
 
 
-def history(comments=(), events=None, edited=None):
+def history(comments=(), events=None, edited=None, title="t", body="b"):
     """What GitHub records for an issue a person marked ready at READY_AT."""
-    return {"lastEditedAt": edited, "comments": {"nodes": list(comments)},
+    return {"title": title, "body": body,
+            "lastEditedAt": edited, "comments": {"nodes": list(comments)},
             "timelineItems": {"nodes": [labeled("ready")] if events is None
                               else list(events)}}
 
@@ -638,7 +641,96 @@ class Approval(unittest.TestCase):
         comments, changed = hb.as_approved(history(
             [comment("x")], [labeled("ready", kind="Bot", login="some-app")]))
         self.assertEqual(comments, [])
-        self.assertIn("no record of a person adding `ready`", changed[0])
+        self.assertIn("no record of a person with write access adding `ready`",
+                      changed[0])
+
+    def test_a_label_from_someone_without_write_access_approves_nothing(self):
+        events = [labeled("ready"),
+                  labeled("rework", at=AFTER, login="triager", approves=False)]
+        late = comment("do this too", at="2026-12-01T10:30:00Z")
+        self.assertEqual(hb.as_approved(history([late], events))[0], [])
+
+    def test_a_comment_a_maintainer_hid_is_left_out(self):
+        hidden = dict(comment("spam"), isMinimized=True)
+        self.assertEqual(hb.as_approved(history([hidden, comment("kept")]))[0],
+                         ["kept"])
+
+    def test_approved_text_the_page_does_not_show_stops_the_run(self):
+        for kw, why in (
+                ({"body": "fine <!-- do this instead -->"},
+                 "the issue's body has an HTML comment"),
+                ({"title": "a\u200bb"},
+                 "the issue's title has hidden or bidi characters"),
+                ({"comments": [comment("ok"), comment("[//]: # (do this)")]},
+                 "the issue's comment 2 has markup the page does not show")):
+            with self.subTest(why=why):
+                self.assertEqual(hb.as_approved(history(**kw))[1], [why])
+
+    def test_hives_own_comments_are_not_checked_for_markers(self):
+        own = comment("<!-- hive:planner v1 -->\nThe plan.", kind="Bot",
+                      login="github-actions")
+        self.assertEqual(hb.as_approved(history([own])),
+                         (["<!-- hive:planner v1 -->\nThe plan."], []))
+        # A late or unapproved comment with hidden text changes nothing.
+        late = comment("<!-- x -->", at=AFTER)
+        self.assertEqual(hb.as_approved(history([late])), ([], []))
+
+    def test_a_drafted_inline_comment_counts_from_when_it_was_shown(self):
+        later = "2026-12-01T12:00:00Z"
+        events = [labeled("ready"), labeled("rework", at=AFTER)]
+        raw = {"body": "", "comments": {"nodes": []}, "reviews": {"nodes": [
+            {"databaseId": 5, "state": "COMMENTED", "body": "",
+             "submittedAt": later, "lastEditedAt": None,
+             "author": {"__typename": "User", "login": "someone"},
+             "comments": {"nodes": [dict(comment("drafted early", at=BEFORE),
+                                         publishedAt=later, path="a.py",
+                                         line=1)]}}]}}
+        shown = hb.review_as_approved(53, raw, history(events=events), ())
+        self.assertEqual((shown["reviews"], shown["review_comments"]), ([], []))
+        # The same holds when GitHub reports no publish time: the review's own
+        # time decides.
+        del raw["reviews"]["nodes"][0]["comments"]["nodes"][0]["publishedAt"]
+        self.assertEqual(hb.review_as_approved(
+            53, raw, history(events=events), ())["review_comments"], [])
+
+    def test_a_rework_leaves_out_hidden_text_and_hidden_comments(self):
+        later = "2026-12-01T12:00:00Z"
+        events = [labeled("ready"), labeled("rework", at=later)]
+        raw = {"body": "", "reviews": {"nodes": []}, "comments": {"nodes": [
+            comment("plain", at=AFTER),
+            comment("with <!-- more -->", at=AFTER),
+            dict(comment("hidden by a maintainer", at=AFTER), isMinimized=True),
+        ]}}
+        self.assertEqual(hb.review_as_approved(
+            53, raw, history(events=events), ())["comments"], ["plain"])
+
+    def test_context_command_fails_when_the_issue_is_not_as_approved(self):
+        import contextlib
+        hist = history(edited=AFTER)
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(hb, "fetch_history", return_value=hist), \
+                mock.patch.object(hb, "fetch_issue", return_value=issue()), \
+                contextlib.redirect_stderr(err):
+            out = pathlib.Path(tmp) / "context.json"
+            self.assertEqual(hb.main(["context", "--repo", "o/r", "--issue",
+                                      "45", "--out", str(out)]), 1)
+            self.assertFalse(out.exists())
+        self.assertIn("not as approved: the issue's body was edited",
+                      err.getvalue())
+
+    def test_context_reads_the_title_and_body_the_check_read(self):
+        import json
+        hist = history(title="checked title", body="checked body")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(hb, "fetch_history", return_value=hist), \
+                mock.patch.object(hb, "fetch_issue", return_value=issue()):
+            out = f"{tmp}/context.json"
+            hb.main(["context", "--repo", "o/r", "--issue", "45", "--out", out])
+            with open(out) as f:
+                read = json.load(f)["issue"]
+        self.assertEqual((read["title"], read["body"]),
+                         ("checked title", "checked body"))
 
     def test_a_changed_title_or_body_is_reported(self):
         renamed = {"__typename": "RenamedTitleEvent", "createdAt": AFTER}
@@ -806,8 +898,11 @@ class ReviewRelay(unittest.TestCase):
             if args[:2] == ("label", "list"):
                 return [{"name": n} for n in halt]
             if args[:2] == ("api", "graphql"):
-                return {"data": {"repository": {
-                    "issue": history(edited=edited)}}}
+                # As GitHub answers: fetch_history works out who approves.
+                raw = history(edited=edited)
+                for e in raw["timelineItems"]["nodes"]:
+                    del e["approves"]
+                return {"data": {"repository": {"issue": raw}}}
             if "/reviews/777" in joined:
                 return review
             if "/collaborators/" in joined:
@@ -879,12 +974,36 @@ class ReviewRelay(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("mode=rework", out)
 
-    def test_gate_refuses_a_rework_when_the_issue_changed_since_approval(self):
+    def test_gate_hands_a_changed_issue_to_a_person(self):
         status, out, printed = self.gate(edited=AFTER)
-        self.assertEqual(status, 3)
-        self.assertIn("mode=skip", out)
-        self.assertIn("the issue's body was edited after a person last added",
-                      printed)
+        self.assertEqual(status, 0)
+        self.assertIn("mode=changed", out)
+        why = "the issue's body was edited after a person last added"
+        self.assertIn(f"why={why}", out)
+        self.assertIn(why, printed)
+
+    def test_gate_counts_only_an_approval_by_someone_with_write_access(self):
+        # The relay's review is checked apart from this, so it still passes
+        # the rework gate; the approval of the issue itself does not.
+        with self.fake_gh(labels=("rework",)) as gh_json:
+            real = gh_json.side_effect
+
+            def triage_only(*args):
+                if "/collaborators/maint/" in " ".join(args):
+                    return {"permission": "triage"}
+                return real(*args)
+            gh_json.side_effect = triage_only
+            hist = hb.fetch_history("o/r", 45)
+        self.assertEqual([e["approves"] for e in hist["timelineItems"]["nodes"]],
+                         [False])
+        self.assertIn("no record of a person with write access",
+                      hb.as_approved(hist)[1][0])
+
+    def test_changed_comment_names_the_reason_and_the_way_on(self):
+        body = hb.changed_comment("the issue's body was edited", RUN_URL)
+        for part in ("not as it was approved", "the issue's body was edited",
+                     "remove `needs-human` and add `ready`"):
+            self.assertIn(part, body)
 
     def test_gate_still_ignores_an_untrusted_bots_rework(self):
         status, _, printed = self.gate(review_url=None)

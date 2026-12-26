@@ -691,7 +691,7 @@ class ContextCommand(unittest.TestCase):
                     "timelineItems": {"nodes": [{
                         "__typename": "LabeledEvent",
                         "createdAt": "2026-12-01T10:00:00Z",
-                        "label": {"name": "ready"},
+                        "label": {"name": "ready"}, "approves": True,
                         "actor": {"__typename": "User", "login": "maint"}}]}}), \
                 redirect_stderr(err):
             out = pathlib.Path(tmp) / "context.json"

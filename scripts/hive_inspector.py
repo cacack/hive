@@ -908,10 +908,14 @@ def main(argv=None):
             issue = None
             pr = fetch_pr(args.repo, args.pr)
         else:
-            issue = hb.fetch_issue(args.repo, args.issue)
+            history = hb.fetch_history(args.repo, args.issue)
+            issue = hb.as_read(hb.fetch_issue(args.repo, args.issue), history)
             pr = fetch_builder_pr(args.repo, args.issue)
-            comments = hb.as_approved(
-                hb.fetch_history(args.repo, args.issue))[0]
+            comments, stops = hb.as_approved(history)
+            if stops:
+                print(f"the issue is not as approved: {'; '.join(stops)}",
+                      file=sys.stderr)
+                return 1
         if pr is None:
             print("no such pull request" if human_pr
                   else "no open Builder pull request", file=sys.stderr)

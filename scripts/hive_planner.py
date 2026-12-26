@@ -114,6 +114,34 @@ def fetch_open_issues(repo):
                    "--limit", "500", "--json", "number,title,labels")
 
 
+# Zero-width, bidi, invisible operators, BOM, tag characters, and control
+# characters other than tab and newlines, the variation selectors that
+# can carry bytes, and the blank Hangul and Mongolian fillers. Not emoji
+# variation selectors.
+HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f­​-‏"
+                    "‪-‮⁠-⁤⁦-⁩﻿"
+                    "\U000e0000-\U000e007f\U000e0100-\U000e01ef"
+                    "\u115f\u1160\u180e\u3164\uffa0]")
+HTML_COMMENT = re.compile(r"<!--")
+# Other markup a rendered page shows nothing of: declarations, processing
+# instructions, and a link definition used as a comment.
+UNSEEN_MARKUP = re.compile(
+    r"<![A-Za-z\[]|<\?|^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<>|#)(?=\s|$)", re.M)
+
+
+def unseen_checks(where, text):
+    """Checks for text the rendered page does not show. No approval covers
+    these: a person who looked at the issue did not see it."""
+    fired = []
+    if HIDDEN.search(text):
+        fired.append(f"{where} has hidden or bidi characters")
+    if HTML_COMMENT.search(text):
+        fired.append(f"{where} has an HTML comment")
+    elif UNSEEN_MARKUP.search(text):
+        fired.append(f"{where} has markup the page does not show")
+    return fired
+
+
 def label_names(issue):
     return {label["name"] for label in issue.get("labels", [])}
 

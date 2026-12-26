@@ -404,11 +404,16 @@ def main(argv=None):
         if pr is None:
             print("no open Builder pull request", file=sys.stderr)
             return 1
-        ctx = build_context(issue, pr, fetch_reviews(args.repo, pr["number"]),
+        history = hb.fetch_history(args.repo, args.issue)
+        comments, stops = hb.as_approved(history)
+        if stops:
+            print(f"the issue is not as approved: {'; '.join(stops)}",
+                  file=sys.stderr)
+            return 1
+        ctx = build_context(hb.as_read(issue, history), pr,
+                            fetch_reviews(args.repo, pr["number"]),
                             args.inspector_login,
-                            fetch_checks(args.repo, pr["number"]),
-                            hb.as_approved(
-                                hb.fetch_history(args.repo, args.issue))[0])
+                            fetch_checks(args.repo, pr["number"]), comments)
         with open(args.out, "w") as f:
             json.dump(ctx, f, indent=2)
         return 0

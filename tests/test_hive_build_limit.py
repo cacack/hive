@@ -93,7 +93,7 @@ class BuilderLimit(unittest.TestCase):
                     "timelineItems": {"nodes": [{
                         "__typename": "LabeledEvent",
                         "createdAt": "2026-12-01T10:00:00Z",
-                        "label": {"name": "ready"},
+                        "label": {"name": "ready"}, "approves": True,
                         "actor": {"__typename": "User", "login": "maint"}}]}}),
                 ("has_mise_config", True)):
             patcher = mock.patch.object(hb, name, return_value=value)

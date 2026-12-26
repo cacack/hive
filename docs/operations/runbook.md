@@ -180,7 +180,9 @@ comment says why and links the run.
   `inspected` otherwise.
 
 To retry or release: remove `needs-human`, add `needs-triage`. Added by
-a person with triage access, that also skips the pre-screen for the run.
+a person with triage access, that also skips the pre-screen for the run,
+except its checks for text the page does not show
+([pre-screen](../architecture/pre-screen.md#release)).
 
 ### From the Builder ("stopped before pushing")
 
@@ -225,11 +227,16 @@ a person last added `ready` or `rework`
 or edited after that is left out, yours included. To have it read, add
 `rework` once the pull request is open, or `ready` before it is.
 
-If the title or body changed after that approval, the Builder's gate
-skips the run and says so in its log (`skip: the issue's body was edited
-after a person last added ...`), and the Judge holds a merge ruling with
-the same words. Read the change, then add `ready` or `rework` again, or
-merge the pull request yourself.
+If the title or body changed after that approval, or the approved text
+holds something the page does not show (hidden characters, an HTML
+comment, a link definition used as a comment), the Builder stops with
+"the issue is not as it was approved" and adds `needs-human`. The
+comment names what it found. Read the issue as it is now, edit out what
+should not be there, then remove `needs-human` and add `ready`, or
+`rework` if the pull request is open. A person adding `rework` counts as
+a rework round. If the change lands after a gate has passed, that role's
+"Build context" step fails with the same reason, and the Judge holds a
+merge ruling.
 
 ### "won't start another rework"
 

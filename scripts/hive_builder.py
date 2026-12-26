@@ -102,8 +102,11 @@ ISSUE_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
-      lastEditedAt
-      comments(first: 100) { nodes { body createdAt lastEditedAt } }
+      title body lastEditedAt
+      comments(first: 100) {
+        nodes { body createdAt lastEditedAt isMinimized
+                author { __typename login } }
+      }
       timelineItems(last: 100, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
         nodes {
           __typename
@@ -122,15 +125,16 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       body
       comments(first: 100) {
-        nodes { body createdAt lastEditedAt author { __typename login } }
+        nodes { body createdAt lastEditedAt isMinimized
+                author { __typename login } }
       }
       reviews(first: 100) {
         nodes {
           databaseId state body submittedAt lastEditedAt
           author { __typename login }
           comments(first: 100) {
-            nodes { path line body createdAt lastEditedAt
-                    author { __typename login } }
+            nodes { path line body createdAt publishedAt lastEditedAt
+                    isMinimized author { __typename login } }
           }
         }
       }
@@ -148,9 +152,22 @@ def graphql(query, repo, number):
 
 
 def fetch_history(repo, number):
-    """The issue's comments with their times, when its body was last edited,
-    and its label and title events."""
-    return graphql(ISSUE_QUERY, repo, number)["issue"]
+    """The issue's title, body and comments with their times, and its label
+    and title events. Each label event gains `approves`: true when a person
+    with write access added it, as the gate asks of `ready`."""
+    history = graphql(ISSUE_QUERY, repo, number)["issue"]
+    events = [e for e in history["timelineItems"]["nodes"]
+              if e["__typename"] == "LabeledEvent"]
+    people = {e["actor"]["login"] for e in events
+              if e["label"]["name"] in APPROVAL_LABELS
+              and (e.get("actor") or {}).get("__typename") == "User"}
+    writers = {login for login in sorted(people)
+               if fetch_permission(repo, login) in WRITE_PERMISSIONS}
+    for e in events:
+        actor = e.get("actor") or {}
+        e["approves"] = (actor.get("__typename") == "User"
+                         and actor.get("login") in writers)
+    return history
 
 
 def fetch_review(repo, pr):
@@ -160,34 +177,52 @@ def fetch_review(repo, pr):
 
 
 def approved_at(history, labels):
-    """When a person last added one of `labels`, or None. That moment is
-    the approval: what the issue said then is what was approved."""
+    """When a person with write access last added one of `labels`, or
+    None. That moment is the approval: what the issue said then is what was
+    approved."""
     times = [e["createdAt"] for e in history["timelineItems"]["nodes"]
              if e["__typename"] == "LabeledEvent"
-             and e["label"]["name"] in labels
-             and (e.get("actor") or {}).get("__typename") == "User"]
+             and e["label"]["name"] in labels and e.get("approves")]
     return max(times) if times else None
 
 
 def late(item, pin):
-    """True unless `item` was written, and last edited, by `pin`. GitHub's
-    times are UTC in one format, so they compare as text."""
+    """True unless `item` was written, shown and last edited by `pin`. A
+    review's inline comment is created when it is drafted, where only its
+    writer sees it, so its `publishedAt` counts too. GitHub's times are UTC
+    in one format, so they compare as text."""
     written = item.get("createdAt") or item.get("submittedAt")
     if not pin or not written:
         return True
-    return max(written, item.get("lastEditedAt") or "") > pin
+    return max(written, item.get("publishedAt") or "",
+               item.get("lastEditedAt") or "") > pin
+
+
+def is_bot(item):
+    return (item.get("author") or {}).get("__typename") == "Bot"
 
 
 def as_approved(history):
-    """(comments, changed). The issue's comments as they stood when a person
-    last added `ready` or `rework`: later ones, and ones edited since, are
-    left out, whoever wrote them. `changed` says what could not be left out:
-    a title or body changed after the approval. Pure; no I/O."""
+    """(comments, stops). The issue's comments as they stood when a person
+    last added `ready` or `rework`: later ones, ones edited since and ones
+    a maintainer hid are left out, whoever wrote them. `stops` says what
+    could not be left out, and so stops the run for a person: a title or
+    body changed after the approval, or text in what was approved that the
+    rendered page does not show. An App's comments are not checked for
+    that: hive's own start with an HTML comment. Pure; no I/O."""
     pin = approved_at(history, APPROVAL_LABELS)
     if pin is None:
-        return [], [f"there is no record of a person adding `{READY_LABEL}`"]
-    comments = [c.get("body") or "" for c in history["comments"]["nodes"]
-                if not late(c, pin)]
+        return [], [f"there is no record of a person with write access "
+                    f"adding `{READY_LABEL}`"]
+    kept = [(n, c) for n, c in enumerate(history["comments"]["nodes"], start=1)
+            if not late(c, pin) and not c.get("isMinimized")]
+    comments = [c.get("body") or "" for _, c in kept]
+    unseen = [fired for where, text in
+              [("title", history.get("title") or ""),
+               ("body", history.get("body") or "")]
+              + [(f"comment {n}", c.get("body") or "") for n, c in kept
+                 if not is_bot(c)]
+              for fired in hp.unseen_checks(where, text)]
     changed = []
     if (history.get("lastEditedAt") or "") > pin:
         changed.append("body was edited")
@@ -196,7 +231,15 @@ def as_approved(history):
         changed.append("title was changed")
     return comments, [f"the issue's {what} after a person last added "
                       f"`{READY_LABEL}` or `{REWORK_LABEL}`"
-                      for what in changed]
+                      for what in changed] + [f"the issue's {what}"
+                                              for what in unseen]
+
+
+def as_read(issue, history):
+    """`issue` with the title and body from the same answer as their edit
+    times, so what is checked is what is read."""
+    return dict(issue, title=history.get("title", issue.get("title")),
+                body=history.get("body", issue.get("body")))
 
 
 def review_as_approved(number, review, history, own=(), review_id=None):
@@ -207,10 +250,17 @@ def review_as_approved(number, review, history, own=(), review_id=None):
     Pure; no I/O."""
     pin = approved_at(history, (REWORK_LABEL,))
 
-    def shown(item):
-        author = item.get("author") or {}
-        return (author.get("__typename") == "Bot"
-                and author.get("login") in own) or not late(item, pin)
+    def ours(item):
+        return is_bot(item) and item["author"].get("login") in own
+
+    def shown(item, parent=None):
+        """Hive's own, or approved: there by the pin, not hidden by a
+        maintainer, and with no text the page does not show."""
+        if ours(item):
+            return True
+        return not (late(item, pin) or (parent and late(parent, pin))
+                    or item.get("isMinimized")
+                    or hp.unseen_checks("it", item.get("body") or ""))
 
     reviews, inline = [], []
     for r in review["reviews"]["nodes"]:
@@ -219,7 +269,7 @@ def review_as_approved(number, review, history, own=(), review_id=None):
             reviews.append({"state": r.get("state"), "body": r.get("body") or ""})
         inline += [{"path": c.get("path"), "line": c.get("line"),
                     "body": c.get("body") or ""}
-                   for c in r["comments"]["nodes"] if named or shown(c)]
+                   for c in r["comments"]["nodes"] if named or shown(c, r)]
     return {
         "number": number,
         "body": review.get("body") or "",
@@ -700,6 +750,17 @@ def rejection_comment(reason, run_url, retry_label=READY_LABEL,
             f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
+def changed_comment(reason, run_url):
+    return (f"{MARKER}\n**Builder: stopped, the issue is not as it was "
+            f"approved.**\n\n"
+            f"**Action needed (maintainer).** Read the issue as it is now, "
+            f"and edit out anything that should not be there. To go on, "
+            f"remove `{hp.HUMAN_LABEL}` and add `{READY_LABEL}`, or "
+            f"`{REWORK_LABEL}` if its pull request is open. "
+            f"The reason: {reason}.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
+
+
 def cap_comment(reason, run_url):
     return (f"{MARKER}\n**Builder: won't start another rework.**\n\n"
             f"**Action needed (maintainer).** Decide what happens next. "
@@ -953,9 +1014,10 @@ def run_gate(args):
                                     bool(args.review_url) and not review_bad)
             if mode == "skip" and review_bad:
                 why = f"{why}; the review doesn't count: {review_bad}"
-            changed = as_approved(fetch_history(args.repo, args.issue))[1]
-            if mode == "rework" and changed:
-                mode, why = "skip", "; ".join(changed)
+            if mode == "rework":
+                stops = as_approved(fetch_history(args.repo, args.issue))[1]
+                if stops:
+                    mode, why = "changed", "; ".join(stops)
     elif args.dry_run:
         mode, why = ("build", None) if issue.get("state") == "OPEN" else (
             "skip", "issue is not open")
@@ -963,14 +1025,28 @@ def run_gate(args):
         events = fetch_label_events(args.repo, args.issue, READY_LABEL)
         by = events[-1] if events else None
         why = gate(issue, by, permission_of(args.repo, by), prs,
-                   has_mise_config(args.repo)) or "; ".join(as_approved(
-                       fetch_history(args.repo, args.issue))[1]
-                   ) or fetch_limit_reason(
-                       args.repo, args.issue, args.max_in_flight)
+                   has_mise_config(args.repo))
         mode = "skip" if why else "build"
+        if not why:
+            why = "; ".join(as_approved(
+                fetch_history(args.repo, args.issue))[1])
+            if why:
+                mode = "changed"
+            else:
+                why = fetch_limit_reason(args.repo, args.issue,
+                                         args.max_in_flight)
+                mode = "skip" if why else "build"
     if args.output:
         with open(args.output, "a") as f:
             f.write(f"mode={mode}\npr={pr or ''}\nround={rounds}\n")
+            if mode == "changed":
+                f.write(f"why={why}\n")
+    if mode == "changed":
+        # Not a quiet skip: the claim job moves the issue to a person.
+        print(f"changed: {why}")
+        hp.emit_record("run", args.repo, plan_record(
+            {"action": "changed", "reason": why}, args.issue, "gate"))
+        return 0
     if mode == "skip":
         print(f"skip: {why}")
         hp.emit_record("run", args.repo, plan_record(
@@ -1084,7 +1160,9 @@ def main(argv=None):
                    "which may name a session error")
     p.add_argument("--out", required=True)
     o = sub.add_parser("post", help="print a post the workflow writes itself")
-    o.add_argument("--kind", required=True, choices=("cap", "failed"))
+    o.add_argument("--kind", required=True,
+                   choices=("cap", "changed", "failed"))
+    o.add_argument("--reason", default="", help="for changed: the gate's why")
     o.add_argument("--run-url", required=True)
     o.add_argument("--think-result", default=None,
                    help="a session error is named only if this isn't success")
@@ -1176,6 +1254,8 @@ def main(argv=None):
     if args.command == "post":
         if args.kind == "cap":
             body = cap_comment(CAP_REASON, args.run_url)
+        elif args.kind == "changed":
+            body = changed_comment(args.reason, args.run_url)
         else:
             body = failed_comment(args.run_url, hp.post_session_error(
                 args.think_result, os.environ.get(args.usage_env)))
@@ -1208,10 +1288,16 @@ def main(argv=None):
             review = review_as_approved(
                 args.pr, fetch_review(args.repo, args.pr), history,
                 read_list(args.trusted_apps), named)
+        comments, stops = as_approved(history)
+        if stops:
+            # The gate checked this too; the issue changed since.
+            print(f"the issue is not as approved: {'; '.join(stops)}",
+                  file=sys.stderr)
+            return 1
         with open(args.out, "w") as f:
-            json.dump(build_context(fetch_issue(args.repo, args.issue),
-                                    as_approved(history)[0], review),
-                      f, indent=2)
+            json.dump(build_context(
+                as_read(fetch_issue(args.repo, args.issue), history),
+                comments, review), f, indent=2)
         return 0
 
     if args.command == "preflight":

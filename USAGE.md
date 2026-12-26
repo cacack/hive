@@ -125,6 +125,8 @@ on:
   schedule:
     - cron: "17 * * * *"
   # Records every change to the stop switch (`hive-stop`): what and who.
+  # Add this only once the pin below is at a release whose reconciler has
+  # the stop-switch job; before that, each label change runs a full sweep.
   label:
     types: [created, edited, deleted]
   workflow_dispatch:
@@ -944,7 +946,7 @@ standing issue, the Product owner posts nothing:
   each. Don't list `example.com`: the Builder uses it to check that
   unlisted hosts are refused. The
   hosts stay open to the runner for the whole think job; the session's
-  container still reaches only the Claude API.
+  container still reaches only the credential proxy.
 - A list item may not be empty or contain a comma (give each path or host
   its own item), and no string may contain a line break.
 

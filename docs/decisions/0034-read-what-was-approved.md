@@ -29,21 +29,32 @@ Three answers were weighed and set aside:
 Authority is a person's approval, and an approval covers what the issue
 said at that moment.
 
-- **The approval is a person adding `ready` or `rework`,** per the
-  issue's events. A bot's label approves nothing.
+- **The approval is a person with write access adding `ready` or
+  `rework`,** per the issue's events. A bot's label approves nothing, and
+  neither does one from an account with less than write access.
 - **The three roles read the issue's comments as they stood then.** A
-  comment written later, or edited later, is left out, whoever wrote it,
-  the maintainer included. Adding the label again approves what is there
-  now.
+  comment written later, edited later, or hidden by a maintainer is left
+  out, whoever wrote it, the maintainer included. Adding the label again
+  approves what is there now.
 - **A title or body changed after the approval can't be left out,** so
-  it stops the chain at its two scripted points: the Builder's gate
-  refuses to build or rework, and the Judge's veto holds a merge ruling
-  for a person.
+  it stops the run for a person. The Builder's gate moves the issue to
+  `needs-human` with a comment that says why. Each role's context step
+  fails if the change came after its gate, and reads the title and body
+  from the same answer as their edit times. The Judge's veto holds a
+  merge ruling as a last check.
+- **An approval does not cover text the rendered page hides.** Hidden
+  characters, an HTML comment and the like in the title, the body or an
+  approved comment stop the run the same way: the person who approved
+  did not see them. An App's comments are not checked: hive's own posts
+  start with an HTML comment, and only an App installed on the
+  repository can comment as one.
 - **A rework reads three kinds of text from the pull request:** what
   hive's own reviewer Apps wrote (`apps.inspector`, `apps.judge`), the
   one review a maintainer's request named
   ([0025](0025-review-relay.md)), and, when a person added `rework`,
-  what stood on the pull request then.
+  what stood on the pull request then. An inline comment counts from
+  when its review was submitted, not from when it was drafted, and one
+  with hidden text is left out.
 
 GitHub records when each comment, review and body was written and last
 edited, and when each label was added and by what kind of account. The
@@ -59,5 +70,8 @@ scripts compare those times. Nothing is stored.
   nothing, and holding on it would let anyone stall a merge by
   commenting.
 - Past 100 comments, reviews or label events, the rest are left out.
+- A person adding `rework` again after a stop counts as a rework round.
+- An App installed on the repository that repeats outside text in its
+  own comments is read as written.
 - Not covered: text written into the issue before the approval. That
   rests on the person who approves, the Inspector, the Judge and CI.

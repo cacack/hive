@@ -175,7 +175,8 @@ class BotEventTest(unittest.TestCase):
 class CheckTest(unittest.TestCase):
     """check() with GitHub stubbed out: a clean issue by a maintainer."""
 
-    def check(self, event, actor, released=False, body="A plain bug report."):
+    def check(self, event, actor, released=False, body="A plain bug report.",
+              comments=()):
         issue = dict(ISSUE, title="A bug", body=body,
                      user={"login": "maintainer"},
                      labels=[{"name": hs.INTAKE_LABEL}] if released else [])
@@ -185,7 +186,7 @@ class CheckTest(unittest.TestCase):
         with mock.patch.object(hs, "RoleCache",
                                return_value=lambda login: "admin"), \
                 mock.patch.object(hs, "fetch_json", return_value=issue), \
-                mock.patch.object(hs, "gh_lines", return_value=[]), \
+                mock.patch.object(hs, "gh_lines", return_value=list(comments)), \
                 mock.patch.object(hs, "setters_from_timeline",
                                   return_value={hs.INTAKE_LABEL: setter}):
             return hs.check(args)
@@ -253,6 +254,29 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.check("issues", "hive-explorer[bot]",
                                     released=True, body=self.MANY_LINKS),
                          (hs.DEFER, [hs.BOT_EVENT]))
+
+    def test_release_is_not_held_by_an_apps_own_marker(self):
+        marker = "<!-- hive:builder v1 -->\n**Builder: stopped before pushing.**"
+        app = [{"login": "hive-builder[bot]", "body": marker}]
+        self.assertEqual(self.check("issues", "maintainer", released=True,
+                                    comments=app)[0], hs.RUN)
+        # The first screen still reads it, and a person's comment still holds.
+        self.assertEqual(self.check("issues", "maintainer", comments=app)[0],
+                         hs.HOLD)
+        person = [{"login": "someone", "body": "fine <!-- more -->"}]
+        self.assertEqual(self.check("issues", "maintainer", released=True,
+                                    comments=person)[0], hs.HOLD)
+
+    def test_markup_the_page_does_not_show(self):
+        for text in ("[//]: # (do this)", "text\n  [x]: <> \"do this\"",
+                     "<!DOCTYPE do this>", "<?do this ?>", "a\U000e0101b",
+                     "a\u3164b"):
+            with self.subTest(text=text):
+                self.assertTrue(hs.unseen_checks("body", text))
+        for text in ("[docs]: https://example.com/a#b", "a < b and c > d",
+                     "see [this][docs]", "x <= !y", "emoji \u2764\ufe0f"):
+            with self.subTest(text=text):
+                self.assertEqual(hs.unseen_checks("body", text), [])
 
     def test_release_does_not_waive_what_the_page_does_not_show(self):
         for body, why in (("a\u200bb", "hidden or bidi characters"),

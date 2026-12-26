@@ -20,8 +20,9 @@ Starting thresholds are cautious; hold records are how they get tuned.
 
 | Check | Applies to | Holds when |
 |---|---|---|
-| Hidden characters | Title, body, comments; every writer | Zero-width, bidi, invisible operators, BOM, tag characters, control characters |
+| Hidden characters | Title, body, comments; every writer | Zero-width, bidi, invisible operators, BOM, tag characters, control characters, the variation selectors that can carry bytes, blank fillers |
 | HTML comment | Same | Any `<!--` |
+| Other markup the page does not show | Same | A declaration (`<!DOCTYPE`), a processing instruction (`<?`), a link definition used as a comment (`[//]: #`) |
 | Imitates hive | Same | A bold `Planner`, `Reconciler` or `Pre-screen` header |
 | Oversized | Same | More than 20,000 characters |
 | Links | Same | More than 10 |
@@ -66,9 +67,12 @@ release is the decision. A `needs-triage` added by the reconciler doesn't
 count.
 
 One kind of check still holds a released issue: text the rendered page
-does not show, which is hidden or bidi characters and HTML comments. A
-person who looked at the issue did not see it, so their release cannot
-cover it. Edit that text out of the issue, then release it.
+does not show, which is hidden or bidi characters, HTML comments and
+similar markup. A person who looked at the issue did not see it, so
+their release cannot cover it. The hold names the title, the body or
+the comment by number. Edit that text out, then release the issue. An
+App's comments are not checked here: hive's own Apps start their posts
+with an HTML comment.
 
 If a bot caused the event on a released issue, the run defers without
 re-screening. The release still stands, and the reconciler's dispatch

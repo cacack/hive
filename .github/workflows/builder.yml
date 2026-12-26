@@ -9,8 +9,9 @@ name: Builder
 #   act    no AI, Builder App token     PR preflight, then push and open the
 #                                       pull request, or flag a human
 #
-# Claude runs only inside a container with no GitHub credentials, behind a
-# proxy that allows only the Claude API. See docs/decisions/0011.
+# Claude runs only inside a container with no GitHub credentials and no
+# Claude token. Its one way out is a proxy that adds the token and forwards
+# only Messages API calls. See docs/decisions/0011 and 0033.
 
 on:
   workflow_call:
@@ -117,7 +118,8 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
-      mode: ${{ steps.gate.outputs.mode }} # build, rework or cap
+      mode: ${{ steps.gate.outputs.mode }} # build, rework, cap or changed
+      why: ${{ steps.gate.outputs.why }} # for changed
       pr: ${{ steps.gate.outputs.pr }}
       round: ${{ steps.gate.outputs.round }}
       protected-paths: ${{ steps.policy.outputs.protected-paths }}
@@ -238,6 +240,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
           MODE: ${{ needs.gate.outputs.mode }}
+          WHY: ${{ needs.gate.outputs.why }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           case "$MODE" in
@@ -248,12 +251,20 @@ jobs:
               python3 .hive/scripts/hive_builder.py post --kind cap --run-url "$RUN_URL" \
                 | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
               ;;
+            # The issue is not as a person approved it (decision 0034).
+            changed)
+              gh issue edit "$ISSUE" --repo "$TARGET" --remove-label ready --remove-label rework \
+                --remove-label triaged --add-label needs-human
+              python3 .hive/scripts/hive_builder.py post --kind changed --reason="$WHY" --run-url "$RUN_URL" \
+                | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+              ;;
           esac
 
   think:
     needs: [gate, claim]
     if: >-
       always() && needs.gate.outputs.run == 'true' && needs.gate.outputs.mode != 'cap' &&
+      needs.gate.outputs.mode != 'changed' &&
       ((needs.claim.result == 'success' && needs.claim.outputs.stopped != 'true') ||
        (inputs.dry-run && needs.claim.result == 'skipped'))
     runs-on: ubuntu-latest
@@ -261,6 +272,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read # a rework's reviews and comments
       id-token: write # federation; exchanged on the runner, never in the container
     outputs:
       usage: ${{ steps.result.outputs.usage }}
@@ -365,6 +377,13 @@ jobs:
           branch=$(gh api "repos/$TARGET" --jq .default_branch)
           python3 .hive/scripts/hive_builder.py merge --workdir work \
             --ref "origin/$branch" --out out
+
+      # Every container below mounts work/ and can write work/.git, and git
+      # runs the programs a repository's own config names. The runner keeps
+      # a copy no container can reach, and puts it back before it runs git
+      # there again.
+      - name: Keep the git data out of the containers' reach
+        run: cp -a work/.git "$RUNNER_TEMP/hive-git"
 
       - name: Install mise (copied into the image)
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -509,6 +528,9 @@ jobs:
         if: always()
         run: |
           base=$(cat out/patch-base)
+          # Not the .git the containers could write: the copy from before.
+          rm -rf work/.git
+          cp -a "$RUNNER_TEMP/hive-git" work/.git
           git -C work add -A
           git -C work diff --cached --binary "$base" > out/builder.patch
           git -C work diff --cached --stat "$base"
