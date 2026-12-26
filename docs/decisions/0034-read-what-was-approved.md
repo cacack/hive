@@ -1,7 +1,7 @@
 # 0034: The Builder, the Inspector and the Judge read what a person approved
 
 Status: accepted, 2026-12-25. Extends
-[0001](0001-zero-trust.md) and [0012](0012-rework-loop.md).
+[0001](0001-zero-trust.md) and [0012](0012-rework-is-an-issue-state.md).
 
 ## Context
 
