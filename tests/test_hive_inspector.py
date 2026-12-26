@@ -21,6 +21,18 @@ HUMAN_MERGE = ("pyproject.toml", "uv.lock", "src/pkg/commands*.py")
 PR = {"number": 53, "headRefOid": "abc1234", "title": "t", "body": "b",
       "files": [{"path": "src/pkg/client.py"}]}
 
+def setUpModule():
+    """No test calls GitHub's renderer: it answers with the text in a
+    paragraph."""
+    import html
+    import hive_shown
+    patcher = mock.patch.object(
+        hive_shown, "fetch_rendered",
+        side_effect=lambda text: f"<p>{html.escape(text)}</p>")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 
 def issue(labels=("in-review",), state="OPEN"):
     return {"number": 34, "title": "t", "body": "b", "state": state,

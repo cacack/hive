@@ -123,22 +123,29 @@ HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f­​-‏"
                     "\U000e0000-\U000e007f\U000e0100-\U000e01ef"
                     "\u115f\u1160\u180e\u3164\uffa0]")
 HTML_COMMENT = re.compile(r"<!--")
-# Other markup a rendered page shows nothing of: declarations, processing
-# instructions, and a link definition used as a comment.
-UNSEEN_MARKUP = re.compile(
-    r"<![A-Za-z\[]|<\?|^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<>|#)(?=\s|$)", re.M)
+# A zero-width joiner between two emoji makes one emoji of them, which the
+# page shows. Anywhere else it is hidden.
+EMOJI = "\u2600-\u27bf\U0001f000-\U0001faff"
+EMOJI_JOINER = re.compile(f"(?<=[{EMOJI}\ufe0f\U0001f3fb-\U0001f3ff])\u200d(?=[{EMOJI}])")
+KEPT = "\ue000"  # a private-use character, standing in for a kept joiner
+
+
+def without_hidden(text):
+    """`text` without the characters a page shows nothing of."""
+    text = EMOJI_JOINER.sub(KEPT, text.replace(KEPT, ""))
+    return HIDDEN.sub("", text).replace(KEPT, "\u200d")
 
 
 def unseen_checks(where, text):
-    """Checks for text the rendered page does not show. No approval covers
-    these: a person who looked at the issue did not see it."""
+    """Checks for text the rendered page does not show: a maintainer's
+    release does not cover these. They are a first net, not the control.
+    The roles that act on an approval read each text as its page shows it
+    (hive_shown)."""
     fired = []
-    if HIDDEN.search(text):
+    if without_hidden(text) != text:
         fired.append(f"{where} has hidden or bidi characters")
     if HTML_COMMENT.search(text):
         fired.append(f"{where} has an HTML comment")
-    elif UNSEEN_MARKUP.search(text):
-        fired.append(f"{where} has markup the page does not show")
     return fired
 
 
@@ -263,6 +270,9 @@ def check_text(field, value, max_len, code_spans=False):
         raise Rejected(f"{field} contains HTML")
     if LINE_BREAK.search(value.strip()):
         raise Rejected(f"{field} has a line break")
+    if without_hidden(value) != value:
+        # hive's own posts are read as approved text later on.
+        raise Rejected(f"{field} has hidden characters")
     return value.strip()
 
 

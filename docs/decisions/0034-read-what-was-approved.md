@@ -42,23 +42,30 @@ said at that moment.
   fails if the change came after its gate, and reads the title and body
   from the same answer as their edit times. The Judge's veto holds a
   merge ruling as a last check.
-- **An approval does not cover text the rendered page hides.** Hidden
-  characters, an HTML comment and the like in the title, the body or an
-  approved comment stop the run the same way: the person who approved
-  did not see them. An App's comments are not checked: hive's own posts
-  start with an HTML comment, and only an App installed on the
-  repository can comment as one.
+- **The three roles read each text as its page shows it.** A person
+  approves by reading the page, and Markdown and HTML can hold text the
+  page shows nothing of: comments, link definitions, attributes,
+  character references. Patterns can't find every form, and the same
+  characters are ordinary inside a code block. So each context step
+  asks GitHub's own renderer for the HTML of every body and comment and
+  keeps what a reader of it sees (`scripts/hive_shown.py`): text, code,
+  a link's address when the link has text, and no attributes. Hidden
+  characters are dropped from that and from the title. If the renderer
+  can't be asked, the step fails.
 - **A rework reads three kinds of text from the pull request:** what
   hive's own reviewer Apps wrote (`apps.inspector`, `apps.judge`), the
   one review a maintainer's request named
   ([0025](0025-review-relay.md)), and, when a person added `rework`,
   what stood on the pull request then. An inline comment counts from
-  when its review was submitted, not from when it was drafted, and one
-  with hidden text is left out.
+  when its review was submitted, not from when it was drafted.
 
 GitHub records when each comment, review and body was written and last
 edited, and when each label was added and by what kind of account. The
-scripts compare those times. Nothing is stored.
+scripts compare those times, which are to the second: text written in
+the same second as the approval counts as later. Nothing is stored.
+
+A Builder dry run is started by a person and writes nothing, so it reads
+the issue as it is, approved or not, still as the page shows it.
 
 ## Consequences
 
@@ -73,5 +80,10 @@ scripts compare those times. Nothing is stored.
 - A person adding `rework` again after a stop counts as a rework round.
 - An App installed on the repository that repeats outside text in its
   own comments is read as written.
+- The roles read a plainer text than the source: an image is `[image]`,
+  an ordered list loses its numbers, and what sits folded in a
+  `<details>` block is read like the rest.
+- Each context step calls the renderer once per body and comment, with
+  the job's own read-only token.
 - Not covered: text written into the issue before the approval. That
   rests on the person who approves, the Inspector, the Judge and CI.

@@ -267,14 +267,14 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.check("issues", "maintainer", released=True,
                                     comments=person)[0], hs.HOLD)
 
-    def test_markup_the_page_does_not_show(self):
-        for text in ("[//]: # (do this)", "text\n  [x]: <> \"do this\"",
-                     "<!DOCTYPE do this>", "<?do this ?>", "a\U000e0101b",
-                     "a\u3164b"):
+    def test_a_joined_emoji_is_not_hidden_text(self):
+        family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+        self.assertEqual(hs.unseen_checks("body", f"thanks {family}"), [])
+        for text in ("a\u200db", "a\U000e0101b", "a\u3164b", "a\u200bb"):
             with self.subTest(text=text):
                 self.assertTrue(hs.unseen_checks("body", text))
-        for text in ("[docs]: https://example.com/a#b", "a < b and c > d",
-                     "see [this][docs]", "x <= !y", "emoji \u2764\ufe0f"):
+        for text in ("List<?> x", "<?xml version='1.0'?>", "if a<!b",
+                     "[docs]: https://example.com/a#b", "emoji \u2764\ufe0f"):
             with self.subTest(text=text):
                 self.assertEqual(hs.unseen_checks("body", text), [])
 

@@ -12,6 +12,7 @@ scripts/
   hive_<role>.py           A role's mechanical steps: gate, context, validate, apply
   hive_screen.py           The pre-screen
   hive_secrets.py          Credential shapes, and the screen on a think job's output
+  hive_shown.py            A text as its page on GitHub shows it
   hive_reconcile.py        The reconciler
   hive_deps.py             Dependency source for the reviewers to read
   hive_bump.py             Upstream changes of a dependency bump, to read

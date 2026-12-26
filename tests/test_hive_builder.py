@@ -25,6 +25,18 @@ def issue(labels=("ready",), state="OPEN"):
             "labels": [{"name": n} for n in labels], "comments": []}
 
 
+def setUpModule():
+    """No test calls GitHub's renderer: it answers with the text in a
+    paragraph."""
+    import html
+    import hive_shown
+    patcher = mock.patch.object(
+        hive_shown, "fetch_rendered",
+        side_effect=lambda text: f"<p>{html.escape(text)}</p>")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 READY_AT = "2026-12-01T10:00:00Z"
 BEFORE, AFTER = "2026-12-01T09:00:00Z", "2026-12-01T11:00:00Z"
 
@@ -616,8 +628,8 @@ class Approval(unittest.TestCase):
             comment("also do this", at=AFTER),
             comment("rewritten since", edited=AFTER),
             comment("fixed a typo before", edited=BEFORE)]))
-        self.assertEqual(comments, ["the plan", "at the same second",
-                                    "fixed a typo before"])
+        # The same second is late: nobody read it before approving.
+        self.assertEqual(comments, ["the plan", "fixed a typo before"])
         self.assertEqual(changed, [])
 
     def test_who_wrote_a_late_comment_does_not_matter(self):
@@ -655,25 +667,36 @@ class Approval(unittest.TestCase):
         self.assertEqual(hb.as_approved(history([hidden, comment("kept")]))[0],
                          ["kept"])
 
-    def test_approved_text_the_page_does_not_show_stops_the_run(self):
-        for kw, why in (
-                ({"body": "fine <!-- do this instead -->"},
-                 "the issue's body has an HTML comment"),
-                ({"title": "a\u200bb"},
-                 "the issue's title has hidden or bidi characters"),
-                ({"comments": [comment("ok"), comment("[//]: # (do this)")]},
-                 "the issue's comment 2 has markup the page does not show")):
-            with self.subTest(why=why):
-                self.assertEqual(hb.as_approved(history(**kw))[1], [why])
+    def test_a_dry_run_reads_the_issue_as_it_is(self):
+        raw = history([comment("the plan"), comment("later", at=AFTER)],
+                      events=[], edited=AFTER)
+        self.assertEqual(hb.as_approved(raw, dry_run=True),
+                         (["the plan", "later"], []))
+        # Nobody's permission is looked up: the issue may be elsewhere.
+        with mock.patch.object(hb, "graphql", return_value={"issue": raw}), \
+                mock.patch.object(hb, "fetch_permission",
+                                  side_effect=AssertionError):
+            self.assertIs(hb.fetch_history("x/y", 1, dry_run=True), raw)
 
-    def test_hives_own_comments_are_not_checked_for_markers(self):
-        own = comment("<!-- hive:planner v1 -->\nThe plan.", kind="Bot",
-                      login="github-actions")
-        self.assertEqual(hb.as_approved(history([own])),
-                         (["<!-- hive:planner v1 -->\nThe plan."], []))
-        # A late or unapproved comment with hidden text changes nothing.
-        late = comment("<!-- x -->", at=AFTER)
-        self.assertEqual(hb.as_approved(history([late])), ([], []))
+    def test_the_context_is_written_as_the_page_shows_it(self):
+        import json
+        import hive_shown
+        hist = history([comment("see <!-- do this instead --> above")],
+                       title="a\u200bb", body="plain")
+        html_for = {"plain": "<p>plain</p>",
+                    "see <!-- do this instead --> above": "<p>see  above</p>"}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(hb, "fetch_history", return_value=hist), \
+                mock.patch.object(hb, "fetch_issue", return_value=issue()), \
+                mock.patch.object(hive_shown, "fetch_rendered",
+                                  side_effect=html_for.__getitem__):
+            out = f"{tmp}/context.json"
+            self.assertEqual(hb.main(["context", "--repo", "o/r", "--issue",
+                                      "45", "--out", out]), 0)
+            with open(out) as f:
+                read = json.load(f)["issue"]
+        self.assertEqual((read["title"], read["body"], read["comments"]),
+                         ("ab", "plain", ["see above"]))
 
     def test_a_drafted_inline_comment_counts_from_when_it_was_shown(self):
         later = "2026-12-01T12:00:00Z"
@@ -693,12 +716,11 @@ class Approval(unittest.TestCase):
         self.assertEqual(hb.review_as_approved(
             53, raw, history(events=events), ())["review_comments"], [])
 
-    def test_a_rework_leaves_out_hidden_text_and_hidden_comments(self):
+    def test_a_rework_leaves_out_comments_a_maintainer_hid(self):
         later = "2026-12-01T12:00:00Z"
         events = [labeled("ready"), labeled("rework", at=later)]
         raw = {"body": "", "reviews": {"nodes": []}, "comments": {"nodes": [
             comment("plain", at=AFTER),
-            comment("with <!-- more -->", at=AFTER),
             dict(comment("hidden by a maintainer", at=AFTER), isMinimized=True),
         ]}}
         self.assertEqual(hb.review_as_approved(

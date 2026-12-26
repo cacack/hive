@@ -5,6 +5,7 @@ import pathlib
 import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -16,6 +17,19 @@ GREEN = [{"name": "CI Success", "bucket": "pass"},
          {"name": "Dependency Review", "bucket": "skipping"}]
 PR = {"number": 53, "headRefOid": HEAD}
 JUDGE = "cacack-hive-judge[bot]"
+
+
+def setUpModule():
+    """No test calls GitHub's renderer: it answers with the text in a
+    paragraph."""
+    import html
+    import hive_shown
+    patcher = mock.patch.object(
+        hive_shown, "fetch_rendered",
+        side_effect=lambda text: f"<p>{html.escape(text)}</p>")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
 
 
 def issue(labels=("inspected",), state="OPEN"):

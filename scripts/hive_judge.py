@@ -27,6 +27,7 @@ import sys
 import hive_builder as hb
 import hive_inspector as hi
 import hive_planner as hp
+import hive_shown
 
 VERSION_MARKER = f"<!-- hive:judge v{hp.VERSION}"
 RULINGS = ("merge", "rework", "human")
@@ -407,15 +408,13 @@ def main(argv=None):
         history = hb.fetch_history(args.repo, args.issue)
         comments, stops = hb.as_approved(history)
         if stops:
-            print(f"the issue is not as approved: {'; '.join(stops)}",
-                  file=sys.stderr)
-            return 1
+            return hb.stop(stops)
         ctx = build_context(hb.as_read(issue, history), pr,
                             fetch_reviews(args.repo, pr["number"]),
                             args.inspector_login,
                             fetch_checks(args.repo, pr["number"]), comments)
         with open(args.out, "w") as f:
-            json.dump(ctx, f, indent=2)
+            json.dump(hive_shown.show_context(ctx), f, indent=2)
         return 0
 
     if args.command == "plan" and halt:

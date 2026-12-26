@@ -227,16 +227,19 @@ a person last added `ready` or `rework`
 or edited after that is left out, yours included. To have it read, add
 `rework` once the pull request is open, or `ready` before it is.
 
-If the title or body changed after that approval, or the approved text
-holds something the page does not show (hidden characters, an HTML
-comment, a link definition used as a comment), the Builder stops with
-"the issue is not as it was approved" and adds `needs-human`. The
-comment names what it found. Read the issue as it is now, edit out what
-should not be there, then remove `needs-human` and add `ready`, or
-`rework` if the pull request is open. A person adding `rework` counts as
-a rework round. If the change lands after a gate has passed, that role's
-"Build context" step fails with the same reason, and the Judge holds a
-merge ruling.
+If the title or body changed after that approval, the Builder stops
+with "the issue is not as it was approved" and adds `needs-human`. The
+comment names what changed. Read the issue as it is now, then remove
+`needs-human` and add `ready`, or `rework` if the pull request is open.
+A person adding `rework` counts as a rework round. If the change lands
+after a gate has passed, that role's "Build context" step fails, the
+run's page shows the reason as an error, and the Judge holds a merge
+ruling.
+
+The three roles read each text as its page shows it, so what a page
+hides (an HTML comment, a link definition, an attribute) never reaches
+them. If a role seems to have missed something you wrote, check that
+the page shows it.
 
 ### "won't start another rework"
 

@@ -34,6 +34,7 @@ import sys
 
 import hive_planner as hp
 import hive_secrets
+import hive_shown
 
 MARKER = f"<!-- hive:builder v{hp.VERSION} -->"
 READY_LABEL = "ready"
@@ -151,11 +152,15 @@ def graphql(query, repo, number):
                    f"query={query}")["data"]["repository"]
 
 
-def fetch_history(repo, number):
+def fetch_history(repo, number, dry_run=False):
     """The issue's title, body and comments with their times, and its label
     and title events. Each label event gains `approves`: true when a person
-    with write access added it, as the gate asks of `ready`."""
+    with write access added it, as the gate asks of `ready`. A dry run
+    looks nobody up: it may read another repository, and it writes
+    nothing."""
     history = graphql(ISSUE_QUERY, repo, number)["issue"]
+    if dry_run:
+        return history
     events = [e for e in history["timelineItems"]["nodes"]
               if e["__typename"] == "LabeledEvent"]
     people = {e["actor"]["login"] for e in events
@@ -187,52 +192,56 @@ def approved_at(history, labels):
 
 
 def late(item, pin):
-    """True unless `item` was written, shown and last edited by `pin`. A
-    review's inline comment is created when it is drafted, where only its
+    """True unless `item` was written, shown and last edited before `pin`.
+    A review's inline comment is created when it is drafted, where only its
     writer sees it, so its `publishedAt` counts too. GitHub's times are UTC
-    in one format, so they compare as text."""
+    in one format, to the second, so they compare as text; the same second
+    as the approval counts as late, since nobody read it first."""
     written = item.get("createdAt") or item.get("submittedAt")
     if not pin or not written:
         return True
     return max(written, item.get("publishedAt") or "",
-               item.get("lastEditedAt") or "") > pin
+               item.get("lastEditedAt") or "") >= pin
 
 
 def is_bot(item):
     return (item.get("author") or {}).get("__typename") == "Bot"
 
 
-def as_approved(history):
+def as_approved(history, dry_run=False):
     """(comments, stops). The issue's comments as they stood when a person
     last added `ready` or `rework`: later ones, ones edited since and ones
     a maintainer hid are left out, whoever wrote them. `stops` says what
     could not be left out, and so stops the run for a person: a title or
-    body changed after the approval, or text in what was approved that the
-    rendered page does not show. An App's comments are not checked for
-    that: hive's own start with an HTML comment. Pure; no I/O."""
+    body changed after the approval. A dry run writes nothing and is
+    started by a person, so it reads every comment as it is. Pure; no
+    I/O."""
+    nodes = [c for c in history["comments"]["nodes"]
+             if not c.get("isMinimized")]
+    if dry_run:
+        return [c.get("body") or "" for c in nodes], []
     pin = approved_at(history, APPROVAL_LABELS)
     if pin is None:
         return [], [f"there is no record of a person with write access "
                     f"adding `{READY_LABEL}`"]
-    kept = [(n, c) for n, c in enumerate(history["comments"]["nodes"], start=1)
-            if not late(c, pin) and not c.get("isMinimized")]
-    comments = [c.get("body") or "" for _, c in kept]
-    unseen = [fired for where, text in
-              [("title", history.get("title") or ""),
-               ("body", history.get("body") or "")]
-              + [(f"comment {n}", c.get("body") or "") for n, c in kept
-                 if not is_bot(c)]
-              for fired in hp.unseen_checks(where, text)]
+    comments = [c.get("body") or "" for c in nodes if not late(c, pin)]
     changed = []
-    if (history.get("lastEditedAt") or "") > pin:
+    if (history.get("lastEditedAt") or "") >= pin:
         changed.append("body was edited")
-    if any(e["__typename"] == "RenamedTitleEvent" and e["createdAt"] > pin
+    if any(e["__typename"] == "RenamedTitleEvent" and e["createdAt"] >= pin
            for e in history["timelineItems"]["nodes"]):
         changed.append("title was changed")
     return comments, [f"the issue's {what} after a person last added "
                       f"`{READY_LABEL}` or `{REWORK_LABEL}`"
-                      for what in changed] + [f"the issue's {what}"
-                                              for what in unseen]
+                      for what in changed]
+
+
+def stop(stops):
+    """Say why a context step stops, where the run's page shows it."""
+    why = "; ".join(stops)
+    print(f"::error::The issue is not as it was approved: {why}")
+    print(f"the issue is not as approved: {why}", file=sys.stderr)
+    return 1
 
 
 def as_read(issue, history):
@@ -254,13 +263,12 @@ def review_as_approved(number, review, history, own=(), review_id=None):
         return is_bot(item) and item["author"].get("login") in own
 
     def shown(item, parent=None):
-        """Hive's own, or approved: there by the pin, not hidden by a
-        maintainer, and with no text the page does not show."""
+        """Hive's own, or approved: there by the pin and not hidden by a
+        maintainer."""
         if ours(item):
             return True
         return not (late(item, pin) or (parent and late(parent, pin))
-                    or item.get("isMinimized")
-                    or hp.unseen_checks("it", item.get("body") or ""))
+                    or item.get("isMinimized"))
 
     reviews, inline = [], []
     for r in review["reviews"]["nodes"]:
@@ -1131,6 +1139,8 @@ def main(argv=None):
     c.add_argument("--review-url", default="",
                    help="for a rework a maintainer's review started: that "
                    "review's web URL")
+    c.add_argument("--dry-run", action="store_true",
+                   help="read the issue as it is, approved or not")
     c.add_argument("--out", required=True)
     p = sub.add_parser("preflight")
     p.add_argument("--repo", default=None,
@@ -1274,7 +1284,7 @@ def main(argv=None):
         return 0
 
     if args.command == "context":
-        history = fetch_history(args.repo, args.issue)
+        history = fetch_history(args.repo, args.issue, args.dry_run)
         review = None
         if args.pr:
             # The named review counts only if GitHub's answer says it is a
@@ -1288,16 +1298,16 @@ def main(argv=None):
             review = review_as_approved(
                 args.pr, fetch_review(args.repo, args.pr), history,
                 read_list(args.trusted_apps), named)
-        comments, stops = as_approved(history)
+        comments, stops = as_approved(history, args.dry_run)
         if stops:
             # The gate checked this too; the issue changed since.
-            print(f"the issue is not as approved: {'; '.join(stops)}",
-                  file=sys.stderr)
-            return 1
+            return stop(stops)
+        # The session reads each text as its page shows it.
+        context = hive_shown.show_context(build_context(
+            as_read(fetch_issue(args.repo, args.issue), history),
+            comments, review))
         with open(args.out, "w") as f:
-            json.dump(build_context(
-                as_read(fetch_issue(args.repo, args.issue), history),
-                comments, review), f, indent=2)
+            json.dump(context, f, indent=2)
         return 0
 
     if args.command == "preflight":

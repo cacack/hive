@@ -48,6 +48,7 @@ import sys
 import hive_builder as hb
 import hive_bump as hbump
 import hive_planner as hp
+import hive_shown
 
 MARKER = f"<!-- hive:inspector v{hp.VERSION} -->"
 HUMAN_MERGE_LABEL = "human-merge"
@@ -913,9 +914,7 @@ def main(argv=None):
             pr = fetch_builder_pr(args.repo, args.issue)
             comments, stops = hb.as_approved(history)
             if stops:
-                print(f"the issue is not as approved: {'; '.join(stops)}",
-                      file=sys.stderr)
-                return 1
+                return hb.stop(stops)
         if pr is None:
             print("no such pull request" if human_pr
                   else "no open Builder pull request", file=sys.stderr)
@@ -925,7 +924,8 @@ def main(argv=None):
                   file=sys.stderr)
             return 1
         with open(args.out, "w") as f:
-            json.dump(build_context(issue, pr, comments), f, indent=2)
+            json.dump(hive_shown.show_context(
+                build_context(issue, pr, comments)), f, indent=2)
         return 0
 
     if args.command == "plan" and halt:

@@ -301,7 +301,7 @@ and where they run:
 | A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
 | A comment on the issue, for the Builder, the Inspector and the Judge | One written, and last edited, before a person with write access last added `ready` or `rework`, and not hidden since. Later ones are left out, whoever wrote them ([0034](../decisions/0034-read-what-was-approved.md)) | Each role's context step |
 | A review or comment on the pull request, for a rework | The App the policy file names in `apps.inspector` or `apps.judge`; the review a maintainer's request named; or anything that stood there when a person added `rework` | Builder context step |
-| A title or body changed after that approval, or approved text the page does not show | Nothing: the Builder's gate moves the issue to `needs-human`, a context step fails, and a merge ruling is held for a person | Builder gate, each role's context step, Judge act job |
+| A title or body changed after that approval | Nothing: the Builder's gate moves the issue to `needs-human`, a context step fails, and a merge ruling is held for a person | Builder gate, each role's context step, Judge act job |
 | A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
 
 Two things follow that are easy to miss:

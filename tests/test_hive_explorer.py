@@ -216,14 +216,17 @@ class Validate(unittest.TestCase):
             for text, why in (
                     ("The **Planner proposal** path", "imitates a hive comment"),
                     ("The **reconciler path", "imitates a hive comment"),
-                    ("A **Pre-screen check", "imitates a hive comment"),
-                    ("Soft\u00adhyphen here", "hidden or bidi"),
-                    ("Zero\u200bwidth here", "hidden or bidi")):
+                    ("A **Pre-screen check", "imitates a hive comment")):
                 with self.subTest(field=field, text=text):
                     result = plan(proposal(rec(**{field: text})))
                     self.assertEqual(result["action"], "reject")
                     self.assertIn("pre-screen would hold it", result["reason"])
                     self.assertIn(why, result["reason"])
+            for text in ("Soft\u00adhyphen here", "Zero\u200bwidth here"):
+                with self.subTest(field=field, text=text):
+                    result = plan(proposal(rec(**{field: text})))
+                    self.assertEqual(result["action"], "reject")
+                    self.assertIn("hidden", result["reason"])
 
     def test_plain_bold_passes_the_screen_check(self):
         p = proposal(rec(summary="The **parser** error path has no test."))
