@@ -59,6 +59,29 @@ Matching the real token's value, or its common encodings, in the patch
 and the output. Any encoding not on the list gets through. The check
 would promise more than it can keep.
 
+### The runner and the containers' files
+
+The runner holds the token, so nothing a container wrote may run there.
+Git runs the programs a repository's config names, and follows a second
+repository planted in a tree. So:
+
+- The containers mount `build/`, a copy. `work/`, the checkout action's
+  own folder, is never mounted: that action's cleanup runs git there
+  after every job.
+- The runner runs no git in `build/`. A container with no network and no
+  token writes the patch, and the runner takes it as bytes on stdout.
+  That container's other output is dropped.
+- A rework's conflict check applies the patch to `work/`, at the base,
+  and reads the result there. Git refuses a patch that writes into a
+  `.git` folder.
+- `tests/test_think_jobs.py` holds the workflow to the first two.
+
+Tried on a runner with a tree a container had planted three ways (a
+program in its git config, a second repository listed as a submodule, a
+git folder the runner can't delete): with the earlier layout the program
+ran on the runner; with this one it did not, in any step or in the
+checkout action's cleanup.
+
 ## Spike results
 
 Run on a GitHub-hosted runner with the proxy files as they are here, in a
@@ -91,6 +114,8 @@ private repository, on 2026-12-26.
 - A Claude Code release that calls another API path would be refused, and
   the proxy's log names the path. The fix is one line in the proxy,
   reviewed like any change to it.
+- If a container leaves its git folder unreadable, no patch comes out and
+  the think job fails.
 - The five roles that run `claude-code-action` are not covered here: the
   action manages their credential. Their file tools stay inside the
   workspace, which is their control.

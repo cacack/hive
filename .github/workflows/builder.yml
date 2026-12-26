@@ -378,12 +378,14 @@ jobs:
           python3 .hive/scripts/hive_builder.py merge --workdir work \
             --ref "origin/$branch" --out out
 
-      # Every container below mounts work/ and can write work/.git, and git
-      # runs the programs a repository's own config names. The runner keeps
-      # a copy no container can reach, and puts it back before it runs git
-      # there again.
-      - name: Keep the git data out of the containers' reach
-        run: cp -a work/.git "$RUNNER_TEMP/hive-git"
+      # The containers below get build/, a copy. Git runs the programs a
+      # repository's config names, and a container can write that config, or
+      # plant another repository in the tree. So the rule for the rest of
+      # this job: the runner runs no git, and nothing else that acts on what
+      # it reads, in build/. work/ stays as the runner checked it out, for
+      # the checkout action's own cleanup and the conflict check below.
+      - name: Give the containers their own copy
+        run: cp -a work build
 
       - name: Install mise (copied into the image)
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -410,7 +412,7 @@ jobs:
       # Before the AI, with network: the repository's own reviewed setup.
       - name: Set up tools and dependencies
         run: |
-          docker run --rm -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+          docker run --rm -v "$PWD/build:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
             bash -c 'mise install && mise run setup'
 
@@ -419,7 +421,7 @@ jobs:
       - name: Check that the session can use mise.toml
         run: |
           docker run --rm --network none \
-            -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+            -v "$PWD/build:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
             bash -c 'mise env > /dev/null' || {
             echo "::error::The Builder's session could not load mise.toml. The mise error is above."
@@ -504,7 +506,7 @@ jobs:
             -e HTTPS_PROXY=http://egress:8080 -e NO_PROXY=anthropic \
             -e ANTHROPIC_BASE_URL=http://anthropic:8081 -e ANTHROPIC_API_KEY=placeholder \
             -e UV_OFFLINE=1 \
-            -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+            -v "$PWD/build:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache \
             -v "$PWD/.hive/plugin:/hive/plugin:ro" -v "$PWD/.plugins:/plugins:ro" \
             -w /work "$IMAGE" \
@@ -519,22 +521,39 @@ jobs:
               --json-schema "$(jq -c . .hive/schemas/builder.schema.json)" \
             > "$RUNNER_TEMP/session.jsonl"
 
-      # The runner writes the patch from the workspace, not the model. The
-      # session's transcript stays in RUNNER_TEMP and never leaves this job:
-      # only the result entry and the error type are read from it, never
-      # message text.
+      # The patch is the workspace's difference from the base, not something
+      # the model wrote out. A container with no network and no token makes
+      # it, and the runner takes it as bytes on stdout: the runner runs no
+      # git in build/. The container's other output is dropped, since the
+      # log would act on a command printed there. The act job checks the
+      # patch before it uses it. The session's transcript stays in
+      # RUNNER_TEMP and never leaves this job: only the result entry and the
+      # error type are read from it, never message text.
       - name: Collect the result
         id: result
         if: always()
         run: |
           base=$(cat out/patch-base)
-          # Not the .git the containers could write: the copy from before.
-          rm -rf work/.git
-          cp -a "$RUNNER_TEMP/hive-git" work/.git
-          git -C work add -A
-          git -C work diff --cached --binary "$base" > out/builder.patch
-          git -C work diff --cached --stat "$base"
-          python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out
+          patch_failed=
+          # shellcheck disable=SC2016 # $1 is the container shell's, set by "$base"
+          if ! timeout 300 docker run --rm --network none -v "$PWD/build:/work" -w /work "$IMAGE" \
+              bash -c 'git add -A >&2 && git diff --cached --binary "$1"' _ "$base" \
+              > out/builder.patch 2> /dev/null; then
+            : > out/builder.patch
+            patch_failed=1
+          fi
+          echo "patch: $(wc -c < out/builder.patch) bytes, $(grep -c '^diff --git ' out/builder.patch || true) file(s)"
+          # Did the session resolve the merge's conflicts? Read from the
+          # patch applied to work/, the runner's own checkout at the base.
+          # A patch that doesn't apply leaves every conflict unresolved.
+          if [ -s out/conflicts ]; then
+            if git -C work apply --whitespace=nowarn "$PWD/out/builder.patch" 2> /dev/null; then
+              python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out
+            else
+              cp out/conflicts out/unresolved
+              echo "unresolved: every conflict (the patch does not apply to the base)"
+            fi
+          fi
           jq -cR 'fromjson? | select(.type == "result")' "$RUNNER_TEMP/session.jsonl" 2>/dev/null \
             | tail -n 1 > "$RUNNER_TEMP/result.json" || true
           # The error on the last top-level assistant message: the one that
@@ -553,6 +572,10 @@ jobs:
           echo "usage: $usage"
           docker logs egress 2>&1 | sort | uniq -c | sort -rn | head -10
           docker logs anthropic 2>&1 | sort | uniq -c | sort -rn | head -10
+          if [ -n "$patch_failed" ]; then
+            echo "::error::The patch could not be read from the workspace."
+            exit 1
+          fi
 
       - name: Upload the result
         if: always()
