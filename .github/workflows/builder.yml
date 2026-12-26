@@ -341,11 +341,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
           PR: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.pr || '' }}
+          TRUSTED: ${{ needs.gate.outputs.trusted-reviewer-apps }}
+          REVIEW_URL: ${{ inputs.review-url }}
         run: |
           mkdir -p work/.hive-context out
           echo .hive-context/ >> work/.git/info/exclude
+          # The issue's comments as a person approved them, and for a rework
+          # only the reviews hive's own Apps or that approval cover.
           python3 .hive/scripts/hive_builder.py context --repo "$TARGET" --issue "$ISSUE" \
-            ${PR:+--pr "$PR"} --out work/.hive-context/context.json
+            ${PR:+--pr "$PR"} --trusted-apps "$TRUSTED" --review-url "$REVIEW_URL" \
+            --out work/.hive-context/context.json
           git -C work rev-parse HEAD > out/base-sha
           cp out/base-sha out/patch-base
 

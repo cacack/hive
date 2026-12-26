@@ -146,6 +146,7 @@ stay the only state.
 | Input | Treated as |
 |---|---|
 | Issue title, body, comments | Untrusted data, whoever wrote them |
+| Comments and reviews written after a person approved the work | Not read by the Builder, the Inspector or the Judge ([0034](../decisions/0034-read-what-was-approved.md)) |
 | Repository files, overlay | Untrusted data (reviewed, but still not instructions to override the floor) |
 | Dependency source fetched for a reviewer | Untrusted data: hash-checked against the default branch's lockfile, read, never run ([flows](flows.md#what-the-reviewers-can-read)) |
 | The model's output | Untrusted until the act job validates it |

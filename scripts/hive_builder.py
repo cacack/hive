@@ -38,6 +38,9 @@ import hive_secrets
 MARKER = f"<!-- hive:builder v{hp.VERSION} -->"
 READY_LABEL = "ready"
 REWORK_LABEL = "rework"
+# A person adding either says "build this": the issue's text as it stood
+# at that moment is what the Builder, the Inspector and the Judge read.
+APPROVAL_LABELS = (READY_LABEL, REWORK_LABEL)
 MAX_REWORK_ROUNDS = 2  # a third request goes to a person (decision 0012)
 CAP_REASON = f"the pull request already had {MAX_REWORK_ROUNDS} rework rounds"
 CLAIM_LABEL = "in-progress"
@@ -93,22 +96,137 @@ def fetch_label_events(repo, number, label):
             and e.get("label", {}).get("name") == label]
 
 
+# When the issue's text changed and when each label was added. A page of
+# 100 is the limit: what lies past it is left out, never let in.
+ISSUE_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      lastEditedAt
+      comments(first: 100) { nodes { body createdAt lastEditedAt } }
+      timelineItems(last: 100, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
+        nodes {
+          __typename
+          ... on LabeledEvent { createdAt label { name } actor { __typename login } }
+          ... on RenamedTitleEvent { createdAt }
+        }
+      }
+    }
+  }
+}
+"""
+
+PR_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      body
+      comments(first: 100) {
+        nodes { body createdAt lastEditedAt author { __typename login } }
+      }
+      reviews(first: 100) {
+        nodes {
+          databaseId state body submittedAt lastEditedAt
+          author { __typename login }
+          comments(first: 100) {
+            nodes { path line body createdAt lastEditedAt
+                    author { __typename login } }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def graphql(query, repo, number):
+    owner, name = repo.split("/", 1)
+    return gh_json("api", "graphql", "-f", f"owner={owner}", "-f",
+                   f"name={name}", "-F", f"number={number}", "-f",
+                   f"query={query}")["data"]["repository"]
+
+
+def fetch_history(repo, number):
+    """The issue's comments with their times, when its body was last edited,
+    and its label and title events."""
+    return graphql(ISSUE_QUERY, repo, number)["issue"]
+
+
 def fetch_review(repo, pr):
-    """The pull request's reviews and comments, bodies only: all data."""
-    view = gh_json("pr", "view", str(pr), "--repo", repo, "--json",
-                   "body,reviews,comments")
-    inline = gh_json("api", "--paginate", "--slurp",
-                     f"repos/{repo}/pulls/{pr}/comments?per_page=100")
-    flat = [c for page in inline for c in page] if inline and isinstance(
-        inline[0], list) else inline
+    """The pull request's body, reviews and comments, each with its writer
+    and its times: all data."""
+    return graphql(PR_QUERY, repo, pr)["pullRequest"]
+
+
+def approved_at(history, labels):
+    """When a person last added one of `labels`, or None. That moment is
+    the approval: what the issue said then is what was approved."""
+    times = [e["createdAt"] for e in history["timelineItems"]["nodes"]
+             if e["__typename"] == "LabeledEvent"
+             and e["label"]["name"] in labels
+             and (e.get("actor") or {}).get("__typename") == "User"]
+    return max(times) if times else None
+
+
+def late(item, pin):
+    """True unless `item` was written, and last edited, by `pin`. GitHub's
+    times are UTC in one format, so they compare as text."""
+    written = item.get("createdAt") or item.get("submittedAt")
+    if not pin or not written:
+        return True
+    return max(written, item.get("lastEditedAt") or "") > pin
+
+
+def as_approved(history):
+    """(comments, changed). The issue's comments as they stood when a person
+    last added `ready` or `rework`: later ones, and ones edited since, are
+    left out, whoever wrote them. `changed` says what could not be left out:
+    a title or body changed after the approval. Pure; no I/O."""
+    pin = approved_at(history, APPROVAL_LABELS)
+    if pin is None:
+        return [], [f"there is no record of a person adding `{READY_LABEL}`"]
+    comments = [c.get("body") or "" for c in history["comments"]["nodes"]
+                if not late(c, pin)]
+    changed = []
+    if (history.get("lastEditedAt") or "") > pin:
+        changed.append("body was edited")
+    if any(e["__typename"] == "RenamedTitleEvent" and e["createdAt"] > pin
+           for e in history["timelineItems"]["nodes"]):
+        changed.append("title was changed")
+    return comments, [f"the issue's {what} after a person last added "
+                      f"`{READY_LABEL}` or `{REWORK_LABEL}`"
+                      for what in changed]
+
+
+def review_as_approved(number, review, history, own=(), review_id=None):
+    """The reviews and comments a rework reads. Three kinds only: what
+    hive's own reviewer Apps (`own`, their slugs) wrote, the one review a
+    maintainer's request named (`review_id`, read back by the gate), and
+    what stood on the pull request when a person last added `rework`.
+    Pure; no I/O."""
+    pin = approved_at(history, (REWORK_LABEL,))
+
+    def shown(item):
+        author = item.get("author") or {}
+        return (author.get("__typename") == "Bot"
+                and author.get("login") in own) or not late(item, pin)
+
+    reviews, inline = [], []
+    for r in review["reviews"]["nodes"]:
+        named = review_id is not None and r.get("databaseId") == review_id
+        if named or shown(r):
+            reviews.append({"state": r.get("state"), "body": r.get("body") or ""})
+        inline += [{"path": c.get("path"), "line": c.get("line"),
+                    "body": c.get("body") or ""}
+                   for c in r["comments"]["nodes"] if named or shown(c)]
     return {
-        "number": pr,
-        "body": view.get("body") or "",
-        "reviews": [{"state": r.get("state"), "body": r.get("body") or ""}
-                    for r in view.get("reviews", [])],
-        "comments": [c.get("body", "") for c in view.get("comments", [])],
-        "review_comments": [{"path": c.get("path"), "line": c.get("line"),
-                             "body": c.get("body", "")} for c in flat],
+        "number": number,
+        "body": review.get("body") or "",
+        "reviews": reviews,
+        "comments": [c.get("body") or "" for c in review["comments"]["nodes"]
+                     if shown(c)],
+        "review_comments": inline,
     }
 
 
@@ -289,13 +407,15 @@ def relay_why(issue):
     return None
 
 
-def build_context(issue, review=None):
+def build_context(issue, comments, review=None):
+    """`comments` and `review` are what as_approved and review_as_approved
+    let through."""
     # No author identity, as for the Planner: content is data either way.
     context = {"issue": {
         "number": issue["number"],
         "title": issue["title"],
         "body": issue.get("body") or "",
-        "comments": [c.get("body", "") for c in issue.get("comments", [])],
+        "comments": list(comments),
     }}
     if review is not None:
         context["pull_request"] = review
@@ -833,6 +953,9 @@ def run_gate(args):
                                     bool(args.review_url) and not review_bad)
             if mode == "skip" and review_bad:
                 why = f"{why}; the review doesn't count: {review_bad}"
+            changed = as_approved(fetch_history(args.repo, args.issue))[1]
+            if mode == "rework" and changed:
+                mode, why = "skip", "; ".join(changed)
     elif args.dry_run:
         mode, why = ("build", None) if issue.get("state") == "OPEN" else (
             "skip", "issue is not open")
@@ -840,7 +963,9 @@ def run_gate(args):
         events = fetch_label_events(args.repo, args.issue, READY_LABEL)
         by = events[-1] if events else None
         why = gate(issue, by, permission_of(args.repo, by), prs,
-                   has_mise_config(args.repo)) or fetch_limit_reason(
+                   has_mise_config(args.repo)) or "; ".join(as_approved(
+                       fetch_history(args.repo, args.issue))[1]
+                   ) or fetch_limit_reason(
                        args.repo, args.issue, args.max_in_flight)
         mode = "skip" if why else "build"
     if args.output:
@@ -924,6 +1049,12 @@ def main(argv=None):
     c.add_argument("--issue", type=int, required=True)
     c.add_argument("--pr", type=int, default=None,
                    help="for a rework: the pull request whose review to include")
+    c.add_argument("--trusted-apps", default="",
+                   help="comma-separated slugs of hive's reviewer Apps: a "
+                   "rework reads what they wrote")
+    c.add_argument("--review-url", default="",
+                   help="for a rework a maintainer's review started: that "
+                   "review's web URL")
     c.add_argument("--out", required=True)
     p = sub.add_parser("preflight")
     p.add_argument("--repo", default=None,
@@ -1063,9 +1194,23 @@ def main(argv=None):
         return 0
 
     if args.command == "context":
-        review = fetch_review(args.repo, args.pr) if args.pr else None
+        history = fetch_history(args.repo, args.issue)
+        review = None
+        if args.pr:
+            # The named review counts only if GitHub's answer says it is a
+            # maintainer's request for changes on this issue's pull request.
+            named = None
+            if args.review_url:
+                review_issue, bad = fetch_review_request(args.repo,
+                                                         args.review_url)
+                if not bad and review_issue == args.issue:
+                    named = parse_review_url(args.review_url)[2]
+            review = review_as_approved(
+                args.pr, fetch_review(args.repo, args.pr), history,
+                read_list(args.trusted_apps), named)
         with open(args.out, "w") as f:
-            json.dump(build_context(fetch_issue(args.repo, args.issue), review),
+            json.dump(build_context(fetch_issue(args.repo, args.issue),
+                                    as_approved(history)[0], review),
                       f, indent=2)
         return 0
 

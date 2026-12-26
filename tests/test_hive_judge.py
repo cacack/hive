@@ -32,9 +32,26 @@ def ruling(kind="merge", **overrides):
 
 
 def plan(r, checks=GREEN, pr_labels=(), issue_labels=("inspected",),
-         auto_merge=True, think="success"):
+         auto_merge=True, think="success", changed=()):
     return hj.make_plan(r, list(checks), list(pr_labels), set(issue_labels),
-                        auto_merge, HEAD, RUN_URL, think)
+                        auto_merge, HEAD, RUN_URL, think, changed=changed)
+
+
+class ChangedSinceApproval(unittest.TestCase):
+    WHY = "the issue's body was edited after a person last added `ready` or `rework`"
+
+    def test_a_merge_ruling_is_held_for_a_person(self):
+        result = plan(ruling(), changed=[self.WHY])
+        self.assertEqual(result["action"], "held")
+        self.assertEqual(result["veto"], [self.WHY])
+        self.assertIn(self.WHY, result["body"])
+
+    def test_nothing_changed_merges(self):
+        self.assertEqual(plan(ruling())["action"], "merge")
+
+    def test_other_rulings_stand(self):
+        self.assertEqual(plan(ruling("rework"), changed=[self.WHY])["action"],
+                         "rework")
 
 
 class Gate(unittest.TestCase):

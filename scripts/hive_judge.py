@@ -102,9 +102,11 @@ def ci_green(checks):
     return bool(checks) and all(c.get("bucket") in CI_PASS for c in checks)
 
 
-def vetoes(checks, pr_labels, issue_labels, auto_merge):
-    """The scripted conditions a `merge` ruling must meet (0015)."""
-    why = []
+def vetoes(checks, pr_labels, issue_labels, auto_merge, changed=()):
+    """The scripted conditions a `merge` ruling must meet (0015). `changed`
+    is what hb.as_approved found changed since a person approved the issue:
+    the Judge read text nobody approved, so a person merges."""
+    why = list(changed)
     if not ci_green(checks):
         failing = sorted(c.get("name", "?") for c in checks
                          if c.get("bucket") not in CI_PASS)
@@ -186,7 +188,7 @@ def render(clean, outcome, veto, head, run_url):
 
 
 def make_plan(ruling, checks, pr_labels, issue_labels, auto_merge, head,
-              run_url, think_result="success", error=None):
+              run_url, think_result="success", error=None, changed=()):
     """The act job's decision. Pure; no I/O. The veto can only make the
     outcome more careful: it can turn merge into held, never the reverse.
     `error` is the think session's error type, if it reported one."""
@@ -199,7 +201,8 @@ def make_plan(ruling, checks, pr_labels, issue_labels, auto_merge, head,
     veto = []
     outcome = clean["ruling"]
     if outcome == "merge":
-        veto = vetoes(checks, set(pr_labels), set(issue_labels), auto_merge)
+        veto = vetoes(checks, set(pr_labels), set(issue_labels), auto_merge,
+                      changed)
         if veto:
             outcome = "held"
     return {"action": outcome, "ruling": clean["ruling"], "veto": veto,
@@ -293,9 +296,9 @@ def plan_record(plan, number, stage, think_result=None, usage=None):
     return fields
 
 
-def build_context(issue, pr, reviews, inspector_login, checks):
+def build_context(issue, pr, reviews, inspector_login, checks, comments=()):
     """The evidence. All of it is data: claims, reviews and CI names."""
-    ctx = hi.build_context(issue, pr)
+    ctx = hi.build_context(issue, pr, comments)
     ctx["inspector_reviews"] = [
         {"state": r.get("state"), "commit": r.get("commit_id"),
          "body": r.get("body") or ""}
@@ -403,7 +406,9 @@ def main(argv=None):
             return 1
         ctx = build_context(issue, pr, fetch_reviews(args.repo, pr["number"]),
                             args.inspector_login,
-                            fetch_checks(args.repo, pr["number"]))
+                            fetch_checks(args.repo, pr["number"]),
+                            hb.as_approved(
+                                hb.fetch_history(args.repo, args.issue))[0])
         with open(args.out, "w") as f:
             json.dump(ctx, f, indent=2)
         return 0
@@ -430,7 +435,9 @@ def main(argv=None):
                                [l["name"] for l in pr.get("labels", [])],
                                hp.label_names(issue), args.auto_merge,
                                args.head, args.run_url, args.think_result,
-                               hp.session_error(os.environ.get(args.usage_env)))
+                               hp.session_error(os.environ.get(args.usage_env)),
+                               hb.as_approved(
+                                   hb.fetch_history(args.repo, args.issue))[1])
             if result["action"] == "merge":
                 result["merge_body"] = merge_body(pr["title"])
         with open(args.out, "w") as f:

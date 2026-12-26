@@ -38,3 +38,4 @@ record that names the one it supersedes.
 | [0031](0031-explorer-recommends-improvements.md) | The Explorer recommends improvements to its own repository |
 | [0032](0032-bump-verdict-check-run.md) | A dependency bump review posts its verdict as a check run, with a token that can't write a pull request |
 | [0033](0033-builder-credential-proxy.md) | The Builder's session holds no Claude token; a proxy adds it |
+| [0034](0034-read-what-was-approved.md) | The Builder, the Inspector and the Judge read the issue as it stood when a person approved it |

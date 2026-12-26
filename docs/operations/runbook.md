@@ -217,6 +217,20 @@ pushed.
 To retry: remove `needs-human` and `in-progress`, add `ready` (or
 `rework`, if it was a rework).
 
+### A comment the Builder didn't act on
+
+The Builder, the Inspector and the Judge read the issue as it stood when
+a person last added `ready` or `rework`
+([0034](../decisions/0034-read-what-was-approved.md)). A comment written
+or edited after that is left out, yours included. To have it read, add
+`rework` once the pull request is open, or `ready` before it is.
+
+If the title or body changed after that approval, the Builder's gate
+skips the run and says so in its log (`skip: the issue's body was edited
+after a person last added ...`), and the Judge holds a merge ruling with
+the same words. Read the change, then add `ready` or `rework` again, or
+merge the pull request yourself.
+
 ### "won't start another rework"
 
 The pull request already had two rework rounds. Review it yourself: merge

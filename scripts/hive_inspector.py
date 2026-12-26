@@ -200,14 +200,15 @@ def gate_bump(pr, enabled, pins, hive_repo):
     return None
 
 
-def build_context(issue, pr):
-    """`issue` is None in pull-request mode."""
+def build_context(issue, pr, comments=()):
+    """`issue` is None in pull-request mode. `comments` are the issue's, as
+    hb.as_approved lets them through."""
     # The pull request body is its author's claim: data to check, not trust.
     return {
         "issue": issue and {
             "number": issue["number"], "title": issue["title"],
             "body": issue.get("body") or "",
-            "comments": [c.get("body", "") for c in issue.get("comments", [])]},
+            "comments": list(comments)},
         "pull_request": {"number": pr["number"], "title": pr["title"],
                          "body": pr.get("body") or "",
                          "head": pr["headRefOid"],
@@ -902,12 +903,15 @@ def main(argv=None):
         return 0
 
     if args.command == "context":
+        comments = ()
         if human_pr:
             issue = None
             pr = fetch_pr(args.repo, args.pr)
         else:
             issue = hb.fetch_issue(args.repo, args.issue)
             pr = fetch_builder_pr(args.repo, args.issue)
+            comments = hb.as_approved(
+                hb.fetch_history(args.repo, args.issue))[0]
         if pr is None:
             print("no such pull request" if human_pr
                   else "no open Builder pull request", file=sys.stderr)
@@ -917,7 +921,7 @@ def main(argv=None):
                   file=sys.stderr)
             return 1
         with open(args.out, "w") as f:
-            json.dump(build_context(issue, pr), f, indent=2)
+            json.dump(build_context(issue, pr, comments), f, indent=2)
         return 0
 
     if args.command == "plan" and halt:

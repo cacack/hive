@@ -25,6 +25,28 @@ def issue(labels=("ready",), state="OPEN"):
             "labels": [{"name": n} for n in labels], "comments": []}
 
 
+READY_AT = "2026-12-01T10:00:00Z"
+BEFORE, AFTER = "2026-12-01T09:00:00Z", "2026-12-01T11:00:00Z"
+
+
+def labeled(name, at=READY_AT, kind="User", login="maint"):
+    return {"__typename": "LabeledEvent", "createdAt": at,
+            "label": {"name": name},
+            "actor": {"__typename": kind, "login": login}}
+
+
+def comment(body, at=BEFORE, edited=None, kind="User", login="someone"):
+    return {"body": body, "createdAt": at, "lastEditedAt": edited,
+            "author": {"__typename": kind, "login": login}}
+
+
+def history(comments=(), events=None, edited=None):
+    """What GitHub records for an issue a person marked ready at READY_AT."""
+    return {"lastEditedAt": edited, "comments": {"nodes": list(comments)},
+            "timelineItems": {"nodes": [labeled("ready")] if events is None
+                              else list(events)}}
+
+
 def gate(iss=None, ready_by=MAINTAINER, permission="write", open_prs=(),
          has_mise=True):
     return hb.gate(iss or issue(), ready_by, permission, list(open_prs),
@@ -574,10 +596,125 @@ class ReworkGate(unittest.TestCase):
     def test_context_includes_the_review(self):
         review = {"number": 53, "body": "b", "reviews": [], "comments": [],
                   "review_comments": [{"path": "a.py", "line": 3, "body": "x"}]}
-        context = hb.build_context(issue(), review)
+        context = hb.build_context(issue(), ["approved"], review)
         self.assertEqual(context["pull_request"]["review_comments"][0]["path"],
                          "a.py")
-        self.assertNotIn("pull_request", hb.build_context(issue()))
+        self.assertEqual(context["issue"]["comments"], ["approved"])
+        self.assertNotIn("pull_request", hb.build_context(issue(), []))
+
+
+class Approval(unittest.TestCase):
+    """The Builder, the Inspector and the Judge read the issue as it stood
+    when a person last added `ready` or `rework`."""
+
+    def test_comments_after_the_approval_are_left_out(self):
+        comments, changed = hb.as_approved(history([
+            comment("the plan"), comment("at the same second", at=READY_AT),
+            comment("also do this", at=AFTER),
+            comment("rewritten since", edited=AFTER),
+            comment("fixed a typo before", edited=BEFORE)]))
+        self.assertEqual(comments, ["the plan", "at the same second",
+                                    "fixed a typo before"])
+        self.assertEqual(changed, [])
+
+    def test_who_wrote_a_late_comment_does_not_matter(self):
+        late = comment("do this too", at=AFTER, login="maint")
+        self.assertEqual(hb.as_approved(history([late]))[0], [])
+
+    def test_a_person_adding_ready_or_rework_again_approves_what_is_there(self):
+        for label in ("ready", "rework"):
+            with self.subTest(label=label):
+                events = [labeled("ready"), labeled(label, at=AFTER)]
+                comments, changed = hb.as_approved(history(
+                    [comment("an answer", at="2026-12-01T10:30:00Z")],
+                    events, edited="2026-12-01T10:30:00Z"))
+                self.assertEqual((comments, changed), (["an answer"], []))
+
+    def test_a_bots_label_approves_nothing(self):
+        events = [labeled("ready"),
+                  labeled("rework", at=AFTER, kind="Bot", login="hive-judge")]
+        late = comment("do this too", at="2026-12-01T10:30:00Z")
+        self.assertEqual(hb.as_approved(history([late], events))[0], [])
+        comments, changed = hb.as_approved(history(
+            [comment("x")], [labeled("ready", kind="Bot", login="some-app")]))
+        self.assertEqual(comments, [])
+        self.assertIn("no record of a person adding `ready`", changed[0])
+
+    def test_a_changed_title_or_body_is_reported(self):
+        renamed = {"__typename": "RenamedTitleEvent", "createdAt": AFTER}
+        _, changed = hb.as_approved(history(
+            events=[labeled("ready"), renamed], edited=AFTER))
+        self.assertEqual(len(changed), 2)
+        self.assertIn("body was edited after a person last added", changed[0])
+        self.assertIn("title was changed", changed[1])
+        early = {"__typename": "RenamedTitleEvent", "createdAt": BEFORE}
+        self.assertEqual(hb.as_approved(history(
+            events=[early, labeled("ready")], edited=BEFORE))[1], [])
+
+    def review(self, events):
+        mine = {"__typename": "Bot", "login": "hive-judge"}
+        raw = {"body": "what the Builder wrote", "comments": {"nodes": [
+            comment("the Judge's directions", at=AFTER, kind="Bot",
+                    login="hive-judge"),
+            comment("an outsider's directions", at=AFTER),
+            comment("another bot's", at=AFTER, kind="Bot", login="other-app"),
+            comment("a person named hive-judge", at=AFTER, login="hive-judge"),
+        ]}, "reviews": {"nodes": [
+            {"databaseId": 1, "state": "CHANGES_REQUESTED", "body": "inspector",
+             "submittedAt": AFTER, "lastEditedAt": None, "author": mine,
+             "comments": {"nodes": [dict(comment("inline own", at=AFTER,
+                                                 kind="Bot", login="hive-judge"),
+                                         path="a.py", line=3)]}},
+            {"databaseId": 777, "state": "CHANGES_REQUESTED", "body": "maintainer",
+             "submittedAt": AFTER, "lastEditedAt": None,
+             "author": {"__typename": "User", "login": "maint"},
+             "comments": {"nodes": [dict(comment("inline named", at=AFTER),
+                                         path="b.py", line=9)]}},
+            {"databaseId": 3, "state": "COMMENTED", "body": "outsider review",
+             "submittedAt": AFTER, "lastEditedAt": None,
+             "author": {"__typename": "User", "login": "someone"},
+             "comments": {"nodes": [dict(comment("inline outsider", at=AFTER),
+                                         path="c.py", line=1)]}},
+        ]}}
+        return lambda **kw: hb.review_as_approved(
+            53, raw, history(events=events), ("hive-judge",), **kw)
+
+    def test_a_rework_reads_only_hives_own_reviews(self):
+        shown = self.review([labeled("ready")])()
+        self.assertEqual(shown["body"], "what the Builder wrote")
+        self.assertEqual(shown["comments"], ["the Judge's directions"])
+        self.assertEqual([r["body"] for r in shown["reviews"]], ["inspector"])
+        self.assertEqual(shown["review_comments"],
+                         [{"path": "a.py", "line": 3, "body": "inline own"}])
+
+    def test_a_rework_reads_the_review_a_maintainer_request_named(self):
+        shown = self.review([labeled("ready")])(review_id=777)
+        self.assertEqual([r["body"] for r in shown["reviews"]],
+                         ["inspector", "maintainer"])
+        self.assertEqual([c["body"] for c in shown["review_comments"]],
+                         ["inline own", "inline named"])
+        self.assertEqual(shown["comments"], ["the Judge's directions"])
+
+    def test_a_person_adding_rework_approves_what_is_on_the_pull_request(self):
+        later = "2026-12-01T12:00:00Z"
+        shown = self.review([labeled("ready"), labeled("rework", at=later)])()
+        self.assertEqual(len(shown["comments"]), 4)
+        self.assertEqual(len(shown["reviews"]), 3)
+        # `ready` alone approves the issue, not the pull request's comments.
+        bot = labeled("rework", at=later, kind="Bot", login="hive-judge")
+        self.assertEqual(len(self.review([labeled("ready"), bot])()["comments"]), 1)
+
+    def test_context_command_writes_only_what_was_approved(self):
+        import json
+        hist = history([comment("the plan"), comment("also do this", at=AFTER)])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(hb, "fetch_history", return_value=hist), \
+                mock.patch.object(hb, "fetch_issue", return_value=issue()):
+            out = f"{tmp}/context.json"
+            self.assertEqual(hb.main(["context", "--repo", "o/r", "--issue",
+                                      "45", "--out", out]), 0)
+            with open(out) as f:
+                self.assertEqual(json.load(f)["issue"]["comments"], ["the plan"])
 
 
 class ReviewRelay(unittest.TestCase):
@@ -661,13 +798,16 @@ class ReviewRelay(unittest.TestCase):
 
     def fake_gh(self, review=None, pr=None, permission="write",
                 labels=("in-review",), rework_by=("github-actions[bot]", "Bot"),
-                rework_count=1, halt=()):
+                rework_count=1, halt=(), edited=None):
         review, pr = review or self.review(), pr or self.pr()
 
         def gh_json(*args):
             joined = " ".join(args)
             if args[:2] == ("label", "list"):
                 return [{"name": n} for n in halt]
+            if args[:2] == ("api", "graphql"):
+                return {"data": {"repository": {
+                    "issue": history(edited=edited)}}}
             if "/reviews/777" in joined:
                 return review
             if "/collaborators/" in joined:
@@ -738,6 +878,13 @@ class ReviewRelay(unittest.TestCase):
         status, out, _ = self.gate()
         self.assertEqual(status, 0)
         self.assertIn("mode=rework", out)
+
+    def test_gate_refuses_a_rework_when_the_issue_changed_since_approval(self):
+        status, out, printed = self.gate(edited=AFTER)
+        self.assertEqual(status, 3)
+        self.assertIn("mode=skip", out)
+        self.assertIn("the issue's body was edited after a person last added",
+                      printed)
 
     def test_gate_still_ignores_an_untrusted_bots_rework(self):
         status, _, printed = self.gate(review_url=None)
