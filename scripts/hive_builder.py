@@ -31,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 import hive_planner as hp
 import hive_secrets
@@ -326,9 +327,14 @@ def fetch_permission(repo, login):
                    ).get("permission")
 
 
-def fetch_open_builder_prs(repo, number):
-    return gh_json("pr", "list", "--repo", repo, "--state", "open",
-                   "--head", f"{BRANCH_PREFIX}{number}", "--json", "number")
+def fetch_open_builder_prs(repo, number, fields="number"):
+    """The open pull requests from this repository's own branch for the
+    issue. `gh pr list --head` matches a branch of that name in any fork
+    too, and a fork's pull request is not the Builder's."""
+    prs = gh_json("pr", "list", "--repo", repo, "--state", "open",
+                  "--head", f"{BRANCH_PREFIX}{number}", "--json",
+                  f"{fields},isCrossRepository")
+    return [pr for pr in prs if not pr.get("isCrossRepository")]
 
 
 def fetch_open_issues(repo):
@@ -506,33 +512,83 @@ def is_protected(path, patterns):
     return False
 
 
+def header_paths(rest):
+    """The paths in what follows `diff --git `. Git reads one name there
+    when both halves agree (`a/X b/X`, and X may hold spaces)."""
+    half = (len(rest) - 5) // 2
+    if len(rest) >= 5 and rest == f"a/{rest[2:2 + half]} b/{rest[2:2 + half]}":
+        return [rest[2:2 + half]]
+    return [part[2:] for part in rest.split(" ") if part[:2] in ("a/", "b/")]
+
+
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
 def parse_patch(patch):
-    """Paths, mode lines and added lines from `git diff --binary` output."""
+    """Paths, mode lines and added lines from `git diff --binary` output.
+    `odd` names a line whose path this can't read the way git would. The
+    paths come from every line git may take a name from, so the checks see
+    each file git would write."""
     paths, modes, added = set(), [], []
     binary = False
     changed = 0
+    odd = None
+    old = new = 0  # lines the open hunk still holds
     for line in patch.splitlines():
-        if line.startswith("diff --git "):
-            parts = line.split(" ")
-            for part in parts[2:4]:
-                if part[:2] in ("a/", "b/"):
-                    paths.add(part[2:])
+        if (old or new) and line[:1] in (" ", "+", "-", "\\", ""):
+            # A line of a file's text, by the hunk's own count, as git
+            # counts it. It is never a header, whatever it looks like.
+            if line[:1] == "+":
+                added.append(line[1:])
+                changed += 1
+                new -= 1
+            elif line[:1] == "-":
+                changed += 1
+                old -= 1
+            elif line[:1] != "\\":
+                old, new = old - 1, new - 1
+            old, new = max(old, 0), max(new, 0)
+            continue
+        old = new = 0
+        hunk = HUNK.match(line)
+        if hunk:
+            old, new = (int(n) if n is not None else 1 for n in hunk.groups())
+        elif line.startswith("diff --git "):
+            rest = line[len("diff --git "):]
+            found = header_paths(rest)
+            if '"' in rest or not found:
+                odd = odd or "a file header git would read differently"
+            paths.update(found)
+        elif line.startswith(("--- ", "+++ ")):
+            # Git takes the file's name from these lines when the header's
+            # two names differ.
+            name = line[4:].split("\t")[0]
+            if name == "/dev/null":
+                continue
+            if name[:2] not in ("a/", "b/"):
+                odd = odd or "a file name git would read differently"
+                continue
+            paths.add(name[2:])
         elif line.startswith(("rename from ", "rename to ", "copy from ",
                               "copy to ")):
-            paths.add(line.split(" ", 2)[2])
+            name = line.split(" ", 2)[2]
+            if name.startswith('"'):
+                odd = odd or "a file name git would read differently"
+            paths.add(name)
         elif line.startswith(("old mode ", "new mode ", "new file mode ",
                               "deleted file mode ")):
             modes.append(line)
         elif line.startswith("GIT binary patch") or (
                 line.startswith("Binary files ") and line.endswith(" differ")):
             binary = True
-        elif line.startswith("+") and not line.startswith("+++"):
+        elif line.startswith("+"):
+            # Past the hunk's count git would not apply it; count it anyway.
             added.append(line[1:])
             changed += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif line.startswith("-"):
             changed += 1
     return {"paths": sorted(paths), "modes": modes, "added": added,
-            "binary": binary, "changed": changed}
+            "binary": binary, "changed": changed, "odd": odd}
 
 
 def check_patch(patch, protected):
@@ -542,6 +598,8 @@ def check_patch(patch, protected):
     if len(patch.encode()) > MAX_PATCH_BYTES:
         return f"the patch is larger than {MAX_PATCH_BYTES} bytes"
     parsed = parse_patch(patch)
+    if parsed["odd"]:
+        return f"the patch has {parsed['odd']}"
     if parsed["binary"]:
         return "the patch changes a binary file"
     for line in parsed["modes"]:
@@ -897,23 +955,57 @@ def redo_merge(workdir, out):
                          f"think job's {expected}")
 
 
-def unresolved(workdir, paths, base):
+def unresolved(workdir, paths, base, patch_path):
     """The conflicted paths the session left unresolved: those that still
     hold a conflict marker, and those it never changed from `base`, the
     merge commit. A modify/delete or binary conflict leaves no marker, so
-    an unchanged file there is git's pick, not the session's."""
-    left = []
-    for path in paths:
-        full = os.path.join(workdir, path)
-        if os.path.isfile(full):
-            with open(full, encoding="utf-8", errors="replace") as f:
-                if CONFLICT_MARKER.search(f.read()):
-                    left.append(path)
-                    continue
-        if subprocess.run(["git", "diff", "--quiet", base, "--", path],
-                          cwd=workdir).returncode == 0:
-            left.append(path)
-    return left
+    an unchanged file there is git's pick, not the session's.
+
+    The patch is the session's, so none of it becomes a file here. Git
+    applies it to an index of its own, and the result is read from git's
+    object store. A patch that does not apply leaves every path unresolved,
+    and so does a path that is no longer an ordinary file."""
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(scratch, "index")}
+
+        def run(*args):
+            return subprocess.run(["git", *args], cwd=workdir, env=env,
+                                  capture_output=True, text=True)
+
+        if (run("read-tree", base).returncode
+                or run("apply", "--cached", "--whitespace=nowarn",
+                       os.path.abspath(patch_path)).returncode):
+            return list(paths)
+        left = []
+        for path in paths:
+            entry = run("ls-files", "-s", "--", path).stdout.split()
+            if not entry:
+                continue  # deleted: the session's decision
+            mode, blob = entry[0], entry[1]
+            before = run("rev-parse", "-q", "--verify", f"{base}:{path}")
+            if (mode not in ("100644", "100755")
+                    or blob == before.stdout.strip()
+                    or CONFLICT_MARKER.search(run("cat-file", "blob", blob).stdout)):
+                left.append(path)
+        return left
+
+
+def staged_beyond(workdir, patch_path, before):
+    """What git staged that the patch's checks did not see, or None. The
+    checks read the patch's text and git reads it its own way; this asks
+    git what it did since the tree `before`, so a difference between the
+    two stops the commit."""
+    with open(patch_path, encoding="utf-8", errors="replace") as f:
+        checked = set(parse_patch(f.read())["paths"])
+    raw = git_out("diff", "--cached", "--raw", "--no-renames", "--no-abbrev",
+                  "-z", before, cwd=workdir).split("\0")
+    for meta, path in zip(raw[0::2], raw[1::2]):
+        old_mode, new_mode = meta.lstrip(":").split(" ")[:2]
+        if path not in checked:
+            return "git staged a path the checks did not see"
+        if new_mode not in ("100644", "000000") and new_mode != old_mode:
+            return f"git staged a file with mode {new_mode}"
+    return None
 
 
 def commit_patch(workdir, patch_path, title, number, author):
@@ -921,8 +1013,12 @@ def commit_patch(workdir, patch_path, title, number, author):
     The patch path may be relative to the caller's directory, not workdir.
     With a merge in progress (a rework), the commit is a merge commit."""
     name, email = author
+    before = git_out("write-tree", cwd=workdir).strip()
     git("apply", "--index", "--whitespace=nowarn", os.path.abspath(patch_path),
         cwd=workdir)
+    why = staged_beyond(workdir, patch_path, before)
+    if why:
+        raise SystemExit(f"the patch was not committed: {why}")
     message = f"{title}\n\nBuilt by the hive Builder for #{number}.\n"
     merging = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
                              cwd=workdir, capture_output=True, text=True)
@@ -1221,6 +1317,7 @@ def main(argv=None):
                        "still hold conflict markers to OUT/unresolved")
     u.add_argument("--workdir", required=True)
     u.add_argument("--out", required=True)
+    u.add_argument("--patch", required=True)
     rm = sub.add_parser("remerge", help="repeat the think job's merge on "
                         "the base commit")
     rm.add_argument("--workdir", required=True)
@@ -1266,7 +1363,8 @@ def main(argv=None):
     if args.command == "unresolved":
         conflicts = read_lines(os.path.join(args.out, "conflicts"))
         left = unresolved(args.workdir, conflicts, read_lines(
-            os.path.join(args.out, "patch-base"))[0]) if conflicts else []
+            os.path.join(args.out, "patch-base"))[0],
+            args.patch) if conflicts else []
         write_lines(os.path.join(args.out, "unresolved"), left)
         print(f"unresolved: {', '.join(left) or 'none'}")
         return 0

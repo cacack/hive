@@ -311,9 +311,8 @@ def build_context(issue, pr, reviews, inspector_login, checks, comments=()):
 
 
 def fetch_pr(repo, number):
-    prs = hb.gh_json("pr", "list", "--repo", repo, "--state", "open", "--head",
-                     f"{hb.BRANCH_PREFIX}{number}", "--json",
-                     "number,headRefOid,body,title,files,labels")
+    prs = hb.fetch_open_builder_prs(
+        repo, number, "number,headRefOid,body,title,files,labels")
     return prs[0] if prs else None
 
 

@@ -71,10 +71,15 @@ repository planted in a tree. So:
 - The runner runs no git in `build/`. A container with no network and no
   token writes the patch, and the runner takes it as bytes on stdout.
   That container's other output is dropped.
-- A rework's conflict check applies the patch to `work/`, at the base,
-  and reads the result there. Git refuses a patch that writes into a
-  `.git` folder.
-- `tests/test_think_jobs.py` holds the workflow to the first two.
+- A rework's conflict check writes no file of the patch. Git applies
+  the patch to an index of its own, and the check reads the result from
+  git's objects. A path that is no longer an ordinary file counts as
+  unresolved.
+- The act job's checks read a file's name from every line of the patch
+  git may take it from, and stop at a name git would read another way.
+  After git applies the patch, the act job asks git what it staged and
+  commits nothing the checks did not see.
+- `tests/test_think_jobs.py` holds the workflow to the first three.
 
 Tried on a runner with a tree a container had planted three ways (a
 program in its git config, a second repository listed as a submodule, a
@@ -117,8 +122,10 @@ private repository, on 2026-12-26.
 - If a container leaves its git folder unreadable, no patch comes out and
   the think job fails. The log names the cause when it is a known one
   and never shows that container's own words.
-- The conflict check and the act job rely on git refusing a patch that
-  writes under `.git` or through a symlink.
+- The act job relies on git refusing a patch that writes under `.git`
+  or through a symlink. Its checks refuse a patch that adds a link.
+- A file whose name holds a quote, a backslash or a control character
+  can't be built: the checks stop at a quoted name.
 - The five roles that run `claude-code-action` are not covered here: the
   action manages their credential. Their file tools stay inside the
   workspace, which is their control.

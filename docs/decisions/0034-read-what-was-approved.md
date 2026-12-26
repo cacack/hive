@@ -52,10 +52,14 @@ said at that moment.
   meaning (struck-out, quoted, list numbers), a link's address when the
   link has text, and no attributes. Hidden characters are dropped from
   that and from the title. What a `<details>` block folds away is kept,
-  between two lines that say the page folds it. If the renderer doesn't
+  between two lines that say the page folds it. A block the page draws
+  as a diagram or a map is marked as one. If the renderer doesn't
   answer after three tries, the step fails. This covers the Planner, the
   Explorer and the Product owner too, though they read before any
   approval.
+- **The Builder's pull request comes from this repository.** A pull
+  request from a fork whose branch has the Builder's branch name is not
+  read as the Builder's.
 - **A rework reads three kinds of text from the pull request:** what
   hive's own reviewer Apps wrote (`apps.inspector`, `apps.judge`), the
   one review a maintainer's request named
@@ -95,6 +99,13 @@ page shows them.
   inside a joined emoji. Persian and Hindi words that need a joiner,
   and flags written with tag characters, lose it.
 - Each context step calls the renderer once per body and comment, with
-  the job's own read-only token.
+  the job's own read-only token. The Product owner reads every open
+  issue, so a large backlog can reach the token's hourly limit, and the
+  step then fails.
+- A reply sent by email shows on the page with its quoted part folded.
+  The roles read the whole reply.
+- The source of a map or a 3D model block is read by the roles and not
+  shown on the page. A line after the text says so.
+- File names, check names and label names are read as written.
 - Not covered: text written into the issue before the approval. That
   rests on the person who approves, the Inspector, the Judge and CI.

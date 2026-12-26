@@ -78,7 +78,19 @@ class BuilderBoundary(unittest.TestCase):
         self.assertIn('docker run --rm --init --network none -v "$PWD/build:/work"', step)
         self.assertIn('> out/builder.patch 2> "$RUNNER_TEMP/patch.err"', step)
         # The container's error output is counted and matched, never shown.
-        self.assertNotRegex(step, r"cat [^\n]*patch\.err|< \"\$RUNNER_TEMP/patch\.err\"\s*$")
+        for line in step.splitlines():
+            if "patch.err" in line:
+                self.assertRegex(line, r'2> "\$RUNNER_TEMP/patch\.err"|grep -qF "\$cause" '
+                                       r'|wc -c < "\$RUNNER_TEMP/patch\.err"', line)
+        # Names unquoted, so the checks read each as git will.
+        self.assertIn("git -c core.quotePath=false diff --cached --binary", step)
+
+    def test_the_runner_applies_the_patch_to_no_checkout(self):
+        # The conflict check reads the patch through an index of its own.
+        text = "\n".join(self.code())
+        self.assertNotRegex(text, r"git[^\n]* apply|\bpatch -p")
+        self.assertIn("hive_builder.py unresolved --workdir work --out out \\\n"
+                      "              --patch out/builder.patch", text)
 
 if __name__ == "__main__":
     unittest.main()

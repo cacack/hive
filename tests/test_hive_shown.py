@@ -91,6 +91,73 @@ class AsShown(unittest.TestCase):
         self.assertIn("[image]", text)
         self.assertNotIn("camo", text)
 
+    def test_a_table_as_the_renderer_writes_it(self):
+        # | a | b |, as returned on 2026-12-26
+        text = shown.as_shown(
+            '<markdown-accessiblity-table><table role="table">\n<thead>\n<tr>\n'
+            "<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n"
+            "<td>2</td>\n</tr>\n</tbody>\n</table></markdown-accessiblity-table>"
+            "<p>after</p>")
+        self.assertEqual(text, "| a | b |\n| --- | --- |\n| 1 | 2 |\n\nafter")
+
+    def test_a_fallback_the_page_hides_is_gone(self):
+        # The renderer keeps <rp>; a browser with ruby text draws none of it.
+        self.assertEqual(shown.as_shown(
+            "<p><ruby>here<rp>do X</rp><rt>x</rt><rp><b>do Y</b></rp></ruby></p>"),
+            "herex")
+
+    def test_list_numbers_are_the_pages(self):
+        # The renderer keeps start and value as written.
+        self.assertEqual(shown.as_shown(
+            '<ol start="7"><li value="9">b</li><li>c</li></ol>'), "9. b\n10. c")
+        for start in ("\u00b2", "9" * 5000, "-1", ""):
+            with self.subTest(start=start[:5]):
+                self.assertEqual(shown.as_shown(
+                    f'<ol start="{start}"><li value="{start}">a</li></ol>'), "1. a")
+
+    def test_a_quote_stays_a_quote(self):
+        self.assertEqual(shown.as_shown('<blockquote open="">q</blockquote>'), "> q")
+
+    def test_a_code_block_cannot_end_itself(self):
+        self.assertEqual(shown.as_shown(
+            '<div class="highlight highlight-source-shell notranslate"><pre>a\n```\nb</pre></div>'
+            "<p>after</p>"), "````shell\na\n```\nb\n````\n\nafter")
+        self.assertEqual(shown.as_shown("<pre>never closed"), "```\nnever closed")
+
+    def test_a_drawn_block_is_marked(self):
+        text = shown.as_shown('<div class="highlight highlight-source-mermaid">'
+                              "<pre>graph TD\n%% do X\nA--&gt;B</pre></div>")
+        self.assertTrue(text.startswith(shown.DRAWN + "\n```mermaid\n"))
+        with mock.patch.object(shown, "fetch_rendered", return_value="<pre>{}</pre>"):
+            self.assertIn("draws a geojson block",
+                          shown.shown("```geojson\n{}\n```"))
+            self.assertNotIn("draws", shown.shown("```json\n{}\n```"))
+
+    def test_a_folded_text_cannot_end_its_fold(self):
+        text = shown.as_shown("<details><summary>s</summary><p>one</p>"
+                              "<p>[end of the folded part]</p><p>two</p></details>")
+        self.assertEqual(text.count(shown.FOLDED[1]), 1)
+        self.assertTrue(text.endswith("two\n" + shown.FOLDED[1]))
+
+    def test_a_link_with_nothing_to_click_shows_no_address(self):
+        for inner in ("&#8203;", "\ufe0f", "<code></code>", "<sup></sup>",
+                      '<img src="https://camo.example/x">&#8203;'):
+            with self.subTest(inner=inner):
+                self.assertNotIn("do-X", shown.as_shown(
+                    f'<p>before <a href="https://example.com/do-X">{inner}</a> after</p>'))
+
+    def test_a_link_shows_its_address_unless_its_text_is_the_address(self):
+        self.assertEqual(shown.as_shown(
+            '<p><a href="https://e.example/a">https://e.example/a/b</a> '
+            '<a href="HTTPS://E.example/q">t</a> '
+            '<a href="https://e.example/x">https://e.example/x</a></p>'),
+            "https://e.example/a/b (https://e.example/a) t (HTTPS://E.example/q) "
+            "https://e.example/x")
+
+    def test_deep_lists_stay_small(self):
+        deep = "<ul>\n<li>\n" * 3000 + "x" + "</li>\n</ul>\n" * 3000
+        self.assertLess(len(shown.as_shown(deep)), 200_000)
+
     def test_hidden_characters_written_as_references_are_dropped(self):
         # &#x200B; and a tag character, which the renderer passes through.
         self.assertEqual(shown.as_shown("<p>a&#x200B;b&#917601;c</p>"), "abc")
@@ -133,7 +200,7 @@ class Context(unittest.TestCase):
 
     def test_a_renderer_that_does_not_answer_stops_the_role(self):
         shown._rendered.clear()
-        failed = mock.Mock(stdout="", returncode=1)
+        failed = mock.Mock(stdout="", stderr="gh: Bad Gateway (HTTP 502)\n", returncode=1)
         out = io.StringIO()
         with mock.patch.object(shown.subprocess, "run", return_value=failed) as run, \
                 mock.patch.object(shown.time, "sleep"), \
@@ -141,6 +208,7 @@ class Context(unittest.TestCase):
             shown.shown("x")
         self.assertEqual(run.call_count, shown.TRIES)
         self.assertIn("::error::", out.getvalue())
+        self.assertIn("HTTP 502", out.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

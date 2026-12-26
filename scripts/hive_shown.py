@@ -26,16 +26,34 @@ BLOCKS = frozenset({
     "dt", "dd"})
 HEADINGS = {f"h{n}": "#" * n + " " for n in range(1, 7)}
 # Marks the page draws and plain text would lose.
-AROUND = {"del": "~~", "s": "~~", "strike": "~~", "sup": "^", "sub": "_"}
+AROUND = {"del": "~~", "s": "~~", "strike": "~~", "sup": "^", "sub": "_",
+          "code": "`"}
 LINKED = ("http://", "https://", "mailto:")
 IMAGE = "[image]"
 FOLDED = ("[folded on the page until clicked]", "[end of the folded part]")
+# The page draws these code blocks as a picture. A reader sees the picture,
+# not every word of its source.
+DRAWN = "[the page draws the next block as a diagram; this is its source]"
+DRAWN_LANGS = frozenset({"mermaid"})
+DRAWN_FENCE = re.compile(r"^[ \t>]*(?:`{3,}|~{3,})[ \t]*(geojson|topojson|stl)\b",
+                         re.M | re.I)
+DRAWN_NOTE = ("[the page draws a {0} block of this text as a map or a model; "
+              "a reader does not see its source]")
+LANG_CLASS = ("highlight-source-", "highlight-text-")
+MAX_INDENT = 12
 TRIES = 3
+WAIT = 60
 
 
 def tidy(text):
-    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = "\n".join(line.rstrip(" \t") for line in text.split("\n"))
     return re.sub(r"\n{3,}", "\n\n", text).strip("\n")
+
+
+def small_number(value):
+    """A list number from an attribute, or None when it is not a plain one."""
+    value = value or ""
+    return int(value) if value.isascii() and value.isdigit() and len(value) < 10 else None
 
 
 class Shown(html.parser.HTMLParser):
@@ -46,50 +64,68 @@ class Shown(html.parser.HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.bufs = [[]]   # one per open blockquote or details, innermost last
-        self.pre = 0
+        self.pre = []      # where each open code block's first fence is
         self.lang = ""
         self.links = []
         self.lists = []    # the next number of each open list; None if bulleted
         self.marker = None  # (buffer, length) just after a list marker
         self.open = []      # per buffer: a details the page shows unfolded
+        self.unseen = 0     # open elements the page draws nothing of
+        self.table = 0
+        self.cols = 0
 
     @property
     def out(self):
         return self.bufs[-1]
 
+    def line(self):
+        """Start a new line; a table's rows stay next to each other."""
+        if not (self.table and self.out and self.out[-1].endswith("\n")):
+            self.out.append("\n")
+
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         classes = (attrs.get("class") or "").split()
+        if tag == "rp":
+            # A fallback for browsers without ruby text: the page hides it.
+            self.unseen += 1
+        if self.unseen:
+            return
         if tag in ("blockquote", "details"):
             self.bufs.append([])
-            self.open.append("open" in attrs)
+            self.open.append(tag == "details" and "open" in attrs)
         elif tag in BLOCKS and self.marker != (id(self.out), len(self.out)):
             # A paragraph inside a list item stays on the marker's line.
-            self.out.append("\n")
+            self.line()
         if tag in HEADINGS:
             self.out.append(HEADINGS[tag])
         elif tag in ("ul", "ol"):
-            start = attrs.get("start") or "1"
             self.lists.append(
-                (int(start) if start.isdigit() else 1) if tag == "ol" else None)
+                (small_number(attrs.get("start")) or 1) if tag == "ol" else None)
         elif tag == "li":
-            depth = max(len(self.lists) - 1, 0)
+            depth = min(max(len(self.lists) - 1, 0), MAX_INDENT)
             number = self.lists[-1] if self.lists else None
             if number is not None:
-                self.lists[-1] += 1
+                given = small_number(attrs.get("value"))
+                number = number if given is None else given
+                self.lists[-1] = number + 1
             self.out.append("  " * depth
                             + (f"{number}. " if number is not None else "- "))
             self.marker = (id(self.out), len(self.out))
         elif tag == "div" and "highlight" in classes:
             # highlight-source-python, highlight-text-xml: the renderer's
             # own name for the language of the code block that follows.
-            self.lang = re.sub(r"[^\w+#.-]", "", classes[-1].rsplit("-", 1)[-1])
+            named = [c for c in classes if c.startswith(LANG_CLASS)]
+            self.lang = re.sub(r"[^\w+#.-]", "",
+                               named[0].rsplit("-", 1)[-1]) if named else ""
         elif tag == "pre":
-            self.pre += 1
-            self.out.append(f"```{self.lang}\n")
+            if self.lang in DRAWN_LANGS:
+                self.out.append(f"{DRAWN}\n")
+            self.pre.append((id(self.out), len(self.out), self.lang))
+            self.out.append("")  # the fence, once the block's text is known
             self.lang = ""
-        elif tag == "code" and not self.pre:
-            self.out.append("`")
+        elif tag == "code" and self.pre:
+            pass
         elif tag in AROUND:
             self.out.append(AROUND[tag])
         elif tag == "a":
@@ -101,28 +137,54 @@ class Shown(html.parser.HTMLParser):
             self.out.append("[x]" if "checked" in attrs else "[ ]")
         elif tag == "br":
             self.out.append("\n")
+        elif tag == "table":
+            self.table += 1
         elif tag in ("td", "th"):
-            self.out.append(" | ")
+            self.cols += tag == "th"
+            self.out.append("| ")
         elif tag == "hr":
             self.out.append("\n---\n")
 
     def handle_endtag(self, tag):
+        if tag == "rp" and self.unseen:
+            self.unseen -= 1
+            return
+        if self.unseen:
+            return
         if tag == "pre" and self.pre:
-            self.pre -= 1
-            self.out.append("\n```\n")
-        elif tag == "code" and not self.pre:
-            self.out.append("`")
+            buf, start, lang = self.pre.pop()
+            if buf == id(self.out):
+                # A fence longer than any run of backticks in the block, so
+                # no line of the block reads as its end.
+                runs = re.findall(r"`+", "".join(self.out[start:]))
+                fence = "`" * max(3, 1 + max(map(len, runs), default=0))
+                self.out[start] = f"{fence}{lang}\n"
+                self.out.append(f"\n{fence}\n")
+        elif tag == "code" and self.pre:
+            pass
         elif tag in AROUND:
-            self.out.append(AROUND[tag])
+            if self.out and self.out[-1] == AROUND[tag]:
+                self.out.pop()  # an empty element: the page shows nothing
+            else:
+                self.out.append(AROUND[tag])
         elif tag in ("ul", "ol") and self.lists:
             self.lists.pop()
+        elif tag in ("td", "th"):
+            self.out.append(" ")
+        elif tag == "tr":
+            self.out.append("|")
         elif tag == "thead":
-            self.out.append("\n | ---")
+            self.line()
+            self.out.append("| --- " * max(self.cols, 1) + "|")
+            self.cols = 0
+        elif tag == "table" and self.table:
+            self.table -= 1
         elif tag == "a" and self.links:
             href, buf, start = self.links.pop()
-            text = "".join(self.out[start:]).strip() if buf == id(self.out) else ""
-            if (text and text != IMAGE and href.startswith(LINKED)
-                    and href not in text):
+            text = "".join(self.out[start:]) if buf == id(self.out) else ""
+            text = hp.without_hidden(text).strip()
+            if (text and text != IMAGE and href.lower().startswith(LINKED)
+                    and href != text):
                 self.out.append(f" ({href})")
         elif tag in ("blockquote", "details") and len(self.bufs) > 1:
             inner = tidy("".join(self.bufs.pop())).strip()
@@ -132,12 +194,16 @@ class Shown(html.parser.HTMLParser):
                 inner = "\n".join(f"> {line}" if line else ">"
                                   for line in inner.split("\n"))
             else:
+                # The folded text can't end its own fold.
+                inner = inner.replace(FOLDED[1], f"({FOLDED[1][1:-1]})")
                 inner = f"{FOLDED[0]}\n{inner}\n{FOLDED[1]}"
             self.out.append(f"\n{inner}\n")
         if tag in BLOCKS and tag != "li":
-            self.out.append("\n")
+            self.line()
 
     def handle_data(self, data):
+        if self.unseen:
+            return
         # Outside a code block the page folds white space into one space.
         if self.pre:
             self.out.append(data)
@@ -150,6 +216,9 @@ class Shown(html.parser.HTMLParser):
         while len(self.bufs) > 1:  # an element the HTML never closed
             inner = self.bufs.pop()
             self.out.extend(inner)
+        for _, start, lang in self.pre:  # a code block it never closed
+            if start < len(self.out) and self.out[start] == "":
+                self.out[start] = f"```{lang}\n"
         return tidy("".join(self.out)).strip()
 
 
@@ -172,21 +241,34 @@ def fetch_rendered(text):
     if text in _rendered:
         return _rendered[text]
     request = json.dumps({"text": text, "mode": "gfm"}, ensure_ascii=False)
+    why = ""
     for attempt in range(TRIES):
-        done = subprocess.run(["gh", "api", "markdown", "--input", "-"],
-                              input=request, capture_output=True, text=True)
+        if attempt:
+            time.sleep(5 * attempt)
+        try:
+            done = subprocess.run(["gh", "api", "markdown", "--input", "-"],
+                                  input=request, capture_output=True,
+                                  text=True, timeout=WAIT)
+        except subprocess.TimeoutExpired:
+            why = f"no answer in {WAIT} seconds"
+            continue
         if done.returncode == 0:
             _rendered[text] = done.stdout
             return done.stdout
-        time.sleep(2 * attempt)
+        why = " ".join(re.findall(r"[\w.:()/-]+", done.stderr))[:200]
     print("::error::GitHub's Markdown renderer did not answer, so the text "
-          "could not be read as its page shows it. Run the job again.")
+          f"could not be read as its page shows it ({why or 'no reason given'}"
+          "). Run the job again.")
     raise SystemExit(1)
 
 
 def shown(text):
     """`text`, a body or a comment, as its page shows it."""
-    return as_shown(fetch_rendered(text)) if (text or "").strip() else ""
+    if not (text or "").strip():
+        return ""
+    seen = as_shown(fetch_rendered(text))
+    drawn = sorted({m.lower() for m in DRAWN_FENCE.findall(text)})
+    return "\n\n".join([seen] + [DRAWN_NOTE.format(kind) for kind in drawn])
 
 
 def show_context(value):

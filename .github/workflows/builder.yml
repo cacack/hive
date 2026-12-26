@@ -538,14 +538,18 @@ jobs:
         run: |
           base=$(cat out/patch-base)
           patch_failed=
-          # shellcheck disable=SC2016 # $1 is the container shell's, set by "$base"
           # --init, so the time limit's signal ends the container. A lock
           # the session left behind would stop git.
-          if ! timeout -k 10 300 docker run --rm --init --network none -v "$PWD/build:/work" -w /work "$IMAGE" \
-              bash -c 'rm -f .git/index.lock; git add -A >&2 && git diff --cached --binary "$1"' _ "$base" \
-              > out/builder.patch 2> "$RUNNER_TEMP/patch.err"; then
+          # Names as they are, not quoted: the checks read them as text.
+          status=0
+          # shellcheck disable=SC2016 # $1 is the container shell's, set by "$base"
+          timeout -k 10 300 docker run --rm --init --network none -v "$PWD/build:/work" -w /work "$IMAGE" \
+              bash -c 'rm -f .git/index.lock; git add -A >&2 && git -c core.quotePath=false diff --cached --binary "$1"' _ "$base" \
+              > out/builder.patch 2> "$RUNNER_TEMP/patch.err" || status=$?
+          if [ "$status" -ne 0 ]; then
             : > out/builder.patch
             patch_failed=1
+            if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then echo "patch: failed (time limit)"; fi
             # The container's own words stay out of the log: only which
             # known cause they name, and how much there was.
             for cause in 'index.lock' 'dubious ownership' 'Permission denied' 'No space left' 'bad object'; do
@@ -554,17 +558,13 @@ jobs:
             echo "patch: failed, $(wc -c < "$RUNNER_TEMP/patch.err") bytes of error output not shown"
           fi
           echo "patch: $(wc -c < out/builder.patch) bytes, $(grep -c '^diff --git ' out/builder.patch || true) file(s)"
-          # Did the session resolve the merge's conflicts? Read from the
-          # patch applied to work/, the runner's own checkout at the base.
-          # A patch that doesn't apply leaves every conflict unresolved.
+          # Did the session resolve the merge's conflicts? Git applies the
+          # patch to an index of its own and the answer is read from git's
+          # objects, so no file of work/ takes the session's content. A
+          # patch that doesn't apply leaves every conflict unresolved.
           if [ -s out/conflicts ]; then
-            if [ -s out/builder.patch ] \
-                && git -C work apply --whitespace=nowarn "$PWD/out/builder.patch" 2> /dev/null; then
-              python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out
-            else
-              cp out/conflicts out/unresolved
-              echo "unresolved: every conflict (no patch, or it does not apply to the base)"
-            fi
+            python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out \
+              --patch out/builder.patch
           fi
           jq -cR 'fromjson? | select(.type == "result")' "$RUNNER_TEMP/session.jsonl" 2>/dev/null \
             | tail -n 1 > "$RUNNER_TEMP/result.json" || true

@@ -77,9 +77,8 @@ FAILED_TEXT = re.compile(r"[A-Za-z0-9 :._+()-]{1,120}")
 
 def fetch_builder_pr(repo, number):
     """The open Builder pull request for an issue, or None."""
-    prs = hb.gh_json("pr", "list", "--repo", repo, "--state", "open", "--head",
-                     f"{hb.BRANCH_PREFIX}{number}", "--json",
-                     "number,headRefOid,body,title,files")
+    prs = hb.fetch_open_builder_prs(repo, number,
+                                    "number,headRefOid,body,title,files")
     return prs[0] if prs else None
 
 

@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
+import hive_planner as hp  # noqa: E402
 import hive_reconcile as hr  # noqa: E402
 import hive_screen as hs  # noqa: E402
 
@@ -38,6 +39,19 @@ class ContentTest(unittest.TestCase):
             verdict, fired = screen([("body", f"hi{ch}there", False)])
             self.assertEqual(verdict, hs.HOLD, repr(ch))
             self.assertIn("hidden or bidi", fired[0])
+
+    def test_more_characters_a_page_draws_nothing_for(self):
+        for ch in ("\x85", "\x9f", "\u206a", "\u206f", "\U00013430"):
+            self.assertEqual(hp.without_hidden(f"a{ch}b"), "ab", repr(ch))
+
+    def test_a_selector_stays_only_where_it_draws_something(self):
+        for kept in ("5\ufe0f\u20e3", "#\ufe0f\u20e3", "\u00a9\ufe0f",
+                     "\u2764\ufe0f", "\u2600\ufe0e", "\u2122\ufe0f"):
+            self.assertEqual(hp.without_hidden(kept), kept, ascii(kept))
+        for text, want in (("5\ufe0f", "5"), ("\u200a\ufe0f\u200a\ufe0e", "\u200a\u200a"),
+                           ("\u2014\ufe0f", "\u2014"), ("x\ufe0f", "x"),
+                           ("\ufe0fstart", "start")):
+            self.assertEqual(hp.without_hidden(text), want, ascii(text))
 
     def test_emoji_and_newlines_pass(self):
         self.assertEqual(screen([("body", "Thanks ❤️\n\tok\r\n",

@@ -119,8 +119,9 @@ def fetch_open_issues(repo):
 # carry bytes, the blank fillers, and the other format characters a page
 # draws nothing for (grapheme joiner, Arabic letter mark, Khmer inherent
 # vowels, Mongolian selectors, interlinear marks, shorthand and musical
-# controls).
-HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\xad\u200b-\u200f"
+# controls, the deprecated format characters, hieroglyph format controls).
+HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\xad\u200b-\u200f"
+                    "\u206a-\u206f\U00013430-\U0001343f"
                     "\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
                     "\U000e0000-\U000e007f\U000e0100-\U000e01ef"
                     "\u115f\u1160\u3164\uffa0\u034f\u061c\u17b4\u17b5"
@@ -132,10 +133,11 @@ HTML_COMMENT = re.compile(r"<!--")
 EMOJI = "\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff"
 EMOJI_JOINER = re.compile(f"(?<=[{EMOJI}\ufe0f\U0001f3fb-\U0001f3ff])\u200d(?=[{EMOJI}])")
 # The text and emoji selectors pick how a symbol is drawn. After a letter
-# they draw nothing.
+# or a space they draw nothing. After a digit they draw a keycap, and only
+# with the keycap mark behind them.
 STRAY_SELECTOR = re.compile(
-    "(?<![0-9#*\u00a9\u00ae\u2000-\u3300\U0001f000-\U0001faff])[\ufe0e\ufe0f]"
-    "|^[\ufe0e\ufe0f]", re.M)
+    "(?<![\u00a9\u00ae\u203c-\u205e\u2070-\u2fff\u3030-\u3299"
+    "\U0001f000-\U0001faff])[\ufe0e\ufe0f](?!(?<=[0-9#*]\ufe0f)\u20e3)")
 KEPT = "\ue000"  # a private-use character, standing in for a kept joiner
 
 

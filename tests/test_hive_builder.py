@@ -119,6 +119,16 @@ class Gate(unittest.TestCase):
         self.assertIn("mise.toml", gate(has_mise=False))
 
 
+class OwnPullRequests(unittest.TestCase):
+    def test_a_fork_with_the_branch_name_is_not_the_builders(self):
+        found = [{"number": 9, "isCrossRepository": True},
+                 {"number": 7, "isCrossRepository": False}]
+        with mock.patch.object(hb, "gh_json", return_value=found) as gh:
+            self.assertEqual(hb.fetch_open_builder_prs("o/r", 34, "number,body"),
+                             [found[1]])
+        self.assertIn("number,body,isCrossRepository", gh.call_args.args)
+
+
 class Patch(unittest.TestCase):
     def test_accepts_ordinary_change(self):
         self.assertIsNone(hb.check_patch(diff(), PROTECTED))
@@ -177,6 +187,48 @@ class Patch(unittest.TestCase):
     def test_ignores_secrets_in_removed_lines(self):
         body = "-t = 'ghs_" + "a" * 36 + "'\n+t = os.environ['T']\n"
         self.assertIsNone(hb.check_patch(diff(body=body), PROTECTED))
+
+    def test_reads_a_name_from_every_line_git_may_take_it_from(self):
+        # Git takes the name from the ---/+++ lines when the header's two
+        # names differ.
+        patch = ("diff --git a/readme.txt b/notes.txt\nnew file mode 100644\n"
+                 "--- /dev/null\n+++ b/.github/workflows/ci.yml\n"
+                 "@@ -0,0 +1 @@\n+x\n")
+        self.assertIn("protected path (.github/workflows/ci.yml)",
+                      hb.check_patch(patch, PROTECTED))
+
+    def test_rejects_names_git_would_read_differently(self):
+        quoted = ('diff --git "a/mise.toml" "b/mise.toml"\nnew file mode 100644\n'
+                  '--- /dev/null\n+++ "b/mise.toml"\n@@ -0,0 +1 @@\n+x\n')
+        other_prefix = ("diff --git a/x.py b/x.py\n--- x/.github/workflows/ci.yml\n"
+                        "+++ x/.github/workflows/ci.yml\n@@ -1 +1 @@\n-a\n+b\n")
+        no_names = "diff --git x y\nnew file mode 100644\n"
+        for patch in (quoted, other_prefix, no_names):
+            self.assertIn("git would read differently",
+                          hb.check_patch(patch, PROTECTED))
+
+    def test_a_name_with_spaces_is_read_whole(self):
+        patch = ("diff --git a/src/a b.py b/src/a b.py\nnew file mode 100644\n"
+                 "--- /dev/null\n+++ b/src/a b.py\n@@ -0,0 +1 @@\n+x\n")
+        self.assertEqual(hb.parse_patch(patch)["paths"], ["src/a b.py"])
+        self.assertIsNone(hb.check_patch(patch, PROTECTED))
+
+    def test_a_line_of_text_that_looks_like_a_header_is_text(self):
+        # A removed SQL comment and an added `++` line, inside a hunk.
+        patch = ("diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n"
+                 "@@ -1,2 +1,2 @@\n keep\n--- an old comment\n+++ b/odd\n")
+        parsed = hb.parse_patch(patch)
+        self.assertEqual(parsed["paths"], ["q.sql"])
+        self.assertEqual((parsed["added"], parsed["changed"]), (["++ b/odd"], 2))
+        self.assertIsNone(hb.check_patch(patch, PROTECTED))
+
+    def test_a_header_after_a_hunk_is_still_a_header(self):
+        patch = ("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+                 "@@ -1 +1 @@\n-a\n+b\n"
+                 "diff --git a/mise.toml b/mise.toml\n--- a/mise.toml\n"
+                 "+++ b/mise.toml\n@@ -1 +1 @@\n-a\n+b\n")
+        self.assertIn("protected path (mise.toml)",
+                      hb.check_patch(patch, PROTECTED))
 
     def test_rejects_too_many_lines(self):
         body = "".join(f"+line {i}\n" for i in range(hb.MAX_CHANGED_LINES + 1))
@@ -1307,7 +1359,8 @@ class ReworkMerge(unittest.TestCase):
                                cwd=work, check=True, capture_output=True,
                                text=True).stdout
         pathlib.Path(self.out, "builder.patch").write_text(patch)
-        return conflicts, hb.unresolved(work, conflicts, base), patch
+        return conflicts, hb.unresolved(
+            work, conflicts, base, os.path.join(self.out, "builder.patch")), patch
 
     def act(self):
         work = self.clone("act")
@@ -1369,7 +1422,74 @@ class ReworkMerge(unittest.TestCase):
         conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
         base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
         pathlib.Path(work, "index.md").unlink()
-        self.assertEqual(hb.unresolved(work, conflicts, base), [])
+        self.assertEqual(self.left(work, conflicts, base), [])
+
+    def left(self, work, conflicts, base):
+        """The conflict check on the patch of `work`'s changes from `base`."""
+        self.git("add", "-A", cwd=work)
+        patch = subprocess.run(["git", "diff", "--cached", "--binary", base],
+                               cwd=work, check=True, capture_output=True,
+                               text=True).stdout
+        self.git("reset", "-q", "--hard", base, cwd=work)
+        path = os.path.join(self.out, "builder.patch")
+        pathlib.Path(path).write_text(patch)
+        return hb.unresolved(work, conflicts, base, path)
+
+    def conflicted(self):
+        self.move_main("one\nmain\n")
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        return (work, hb.read_lines(os.path.join(self.out, "conflicts")),
+                hb.read_lines(os.path.join(self.out, "patch-base"))[0])
+
+    def test_the_conflict_check_writes_no_file_of_the_patch(self):
+        work, conflicts, base = self.conflicted()
+        pathlib.Path(work, "index.md").write_text("one\nmain\nbranch\n")
+        pathlib.Path(work, "new.py").write_text("x = 1\n")
+        self.assertEqual(self.left(work, conflicts, base), [])
+        self.assertFalse(pathlib.Path(work, "new.py").exists())
+        self.assertEqual(self.git("status", "--porcelain", cwd=work), "")
+
+    def test_a_conflicted_path_made_a_link_is_unresolved(self):
+        work, conflicts, base = self.conflicted()
+        pathlib.Path(work, "index.md").unlink()
+        os.symlink("/etc/hostname", os.path.join(work, "index.md"))
+        self.assertEqual(self.left(work, conflicts, base), ["index.md"])
+
+    def test_a_patch_that_does_not_apply_leaves_every_conflict(self):
+        work, conflicts, base = self.conflicted()
+        path = os.path.join(self.out, "builder.patch")
+        for text in ("", "not a patch\n"):
+            pathlib.Path(path).write_text(text)
+            self.assertEqual(hb.unresolved(work, conflicts, base, path),
+                             ["index.md"])
+
+    def test_a_path_the_checks_did_not_see_is_not_committed(self):
+        # Git takes a new file's name from the +++ line when the header's
+        # two names differ. Were the checks to miss that, git's own account
+        # of what it staged stops the commit.
+        work = self.clone("act")
+        patch = ("diff --git a/readme.txt b/notes.txt\nnew file mode 100644\n"
+                 "--- /dev/null\n+++ b/.github/hive/inspector.md\n"
+                 "@@ -0,0 +1 @@\n+x\n")
+        path = os.path.join(self.out, "builder.patch")
+        pathlib.Path(path).write_text(patch)
+        seen = {"paths": ["notes.txt", "readme.txt"]}
+        with mock.patch.object(hb, "parse_patch", return_value=seen), \
+                self.assertRaises(SystemExit) as stop:
+            hb.commit_patch(work, path, "fix: x", 34, self.BOT)
+        self.assertIn("did not see", str(stop.exception))
+
+    def test_a_staged_link_is_not_committed(self):
+        work = self.clone("act")
+        patch = ("diff --git a/link b/link\nnew file mode 120000\n"
+                 "--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+/etc/hostname\n"
+                 "\\ No newline at end of file\n")
+        path = os.path.join(self.out, "builder.patch")
+        pathlib.Path(path).write_text(patch)
+        with self.assertRaises(SystemExit) as stop:
+            hb.commit_patch(work, path, "fix: x", 34, self.BOT)
+        self.assertIn("mode 120000", str(stop.exception))
 
     def test_workflow_change_on_main_stops_the_merge(self):
         wf = pathlib.Path(self.origin, ".github", "workflows")
