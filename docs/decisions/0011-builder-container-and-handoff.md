@@ -2,6 +2,8 @@
 
 Status: accepted, 2026-12-11. A spike on GitHub-hosted runners backs each
 part (results below). Built in v0.3; rework comes in a follow-up release.
+[0033](0033-builder-credential-proxy.md) replaces the "Credentials" part:
+the token no longer reaches the container.
 
 ## Context
 

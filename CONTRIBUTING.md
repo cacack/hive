@@ -18,7 +18,7 @@ scripts/
   hive_memory.py           The reviewers' memory files, from the default branch
   hive_pins.py             Bumps for the Builder's pins that Dependabot can't update
 builder/                   The Builder's container: Dockerfile, egress proxy,
-                           federation token exchange and key helper
+                           federation token exchange and credential proxy
 tests/                     Unit tests for the scripts (stdlib unittest)
 .github/workflows/
   <role>.yml               Reusable workflows: gate, think, act

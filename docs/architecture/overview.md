@@ -102,10 +102,11 @@ event ─► gate ──► think ──► act ─► label / comment
   why. It never sees the model's reasoning, only the JSON.
 
 The Builder's think job differs: it needs Bash, so Claude runs inside a
-container with no GitHub credentials, behind a proxy that allows only the
-Claude API, and the runner writes the patch after it exits. Its act job
-runs the PR preflight before pushing
-([0011](../decisions/0011-builder-container-and-handoff.md)).
+container with no credentials at all, behind a proxy that adds the Claude
+token to its API calls, and the runner writes the patch after it exits.
+Its act job runs the PR preflight before pushing
+([0011](../decisions/0011-builder-container-and-handoff.md),
+[0033](../decisions/0033-builder-credential-proxy.md)).
 
 ## Where each layer of a role lives
 

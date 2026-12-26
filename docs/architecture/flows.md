@@ -210,12 +210,13 @@ the Product owner. Anything else gets no token
 spend limit is the ceiling on cost.
 
 The Builder differs because its session has Bash. The runner makes the
-exchange and writes the token to a file; the container mounts that file
-read-only and Claude Code reads it through a key helper. The runner
-re-exchanges every four minutes. The container has no GitHub token and no
-way to request an identity token, and its only route out is a proxy that
-allows the Claude API alone
-([0011](../decisions/0011-builder-container-and-handoff.md)).
+exchange and writes the token to a file, and re-exchanges every four
+minutes. Only the credential proxy's container mounts that file. The
+session's container holds no token of any kind and no way to request
+one: it sends its Claude API calls to that proxy, which adds the token
+and forwards the Messages API alone, and it has no other route out
+([0011](../decisions/0011-builder-container-and-handoff.md),
+[0033](../decisions/0033-builder-credential-proxy.md)).
 
 ### GitHub: a job token to read, an App token to write
 

@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Chris Clonch
 #
 # Exchange a fresh GitHub OIDC token for a short-lived Claude API token and
-# write it atomically to $1. Runs on the runner, never in the container
-# (decision 0011). Needs the job's id-token permission and the federation
-# identifiers in ANTHROPIC_* variables.
+# write it atomically to $1. Runs on the runner, never in the Builder's
+# container (decision 0011); the credential proxy reads the file (0033).
+# Needs the job's id-token permission and the federation identifiers in
+# ANTHROPIC_* variables.
 set -euo pipefail
 out=$1
 jwt=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
@@ -28,6 +29,6 @@ fi
 echo "::add-mask::$tok"
 umask 077
 printf '%s' "$tok" > "$out.tmp"
-chmod 644 "$out.tmp" # the container's user reads it through the key helper
+chmod 644 "$out.tmp" # the credential proxy's container reads it
 mv -f "$out.tmp" "$out"
 echo "token exchanged at $(date -u +%T), expires in $(jq -r .expires_in <<<"$resp")s"

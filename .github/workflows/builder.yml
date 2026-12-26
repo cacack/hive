@@ -377,7 +377,9 @@ jobs:
           docker build -q --build-arg CLAUDE_CODE_VERSION="$CLAUDE_CODE_VERSION" -t "$IMAGE" "$ctx"
           # internal: no route out and no DNS. Only the proxy sits on both networks.
           docker network create --internal hive-int
-          docker run -d --name egress --network bridge -e ALLOW=api.anthropic.com \
+          # The session has no host to reach, so this proxy allows none. It
+          # stays for its log: a line for every connection it refuses.
+          docker run -d --name egress --network bridge -e ALLOW= \
             -v "$PWD/.hive/builder/proxy.py:/proxy.py:ro" "$PROXY_IMAGE" python -u /proxy.py
           docker network connect hive-int egress
 
@@ -430,7 +432,10 @@ jobs:
               ;;
           esac
 
-      - name: Exchange the federation token
+      # The token goes to the credential proxy's container and nowhere
+      # else. The session's container gets a placeholder key and sends its
+      # Claude API calls to that proxy, which adds the token (decision 0033).
+      - name: Exchange the federation token and start the credential proxy
         env:
           ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
           ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
@@ -438,8 +443,11 @@ jobs:
           ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
         run: |
           mkdir -p "$RUNNER_TEMP/hive-run"
-          cp .hive/builder/key-helper.sh "$RUNNER_TEMP/hive-run/"
           .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"
+          docker run -d --name anthropic --network bridge -e TOKEN_FILE=/run/hive/token \
+            -v "$RUNNER_TEMP/hive-run:/run/hive:ro" \
+            -v "$PWD/.hive/builder/credential_proxy.py:/proxy.py:ro" "$PROXY_IMAGE" python -u /proxy.py
+          docker network connect hive-int anthropic
 
       - name: Build
         id: claude
@@ -468,15 +476,15 @@ jobs:
           Overlay: /work/.github/hive/builder.md (may not exist)
           Base commit: $base
           Return the structured output."
-          docker run --rm --network hive-int -e HTTPS_PROXY=http://egress:8080 \
-            -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000 -e UV_OFFLINE=1 \
-            -v "$RUNNER_TEMP/hive-run:/run/hive:ro" \
+          docker run --rm --network hive-int \
+            -e HTTPS_PROXY=http://egress:8080 -e NO_PROXY=anthropic \
+            -e ANTHROPIC_BASE_URL=http://anthropic:8081 -e ANTHROPIC_API_KEY=placeholder \
+            -e UV_OFFLINE=1 \
             -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache \
             -v "$PWD/.hive/plugin:/hive/plugin:ro" -v "$PWD/.plugins:/plugins:ro" \
             -w /work "$IMAGE" \
             claude -p "$prompt" --output-format stream-json --verbose \
-              --settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}' \
               --setting-sources user --strict-mcp-config \
               --plugin-dir /hive/plugin --plugin-dir /plugins/plugins/delivery \
               --agent hive:builder \
@@ -517,6 +525,7 @@ jobs:
           echo "usage=$usage" >> "$GITHUB_OUTPUT"
           echo "usage: $usage"
           docker logs egress 2>&1 | sort | uniq -c | sort -rn | head -10
+          docker logs anthropic 2>&1 | sort | uniq -c | sort -rn | head -10
 
       - name: Upload the result
         if: always()

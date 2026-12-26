@@ -190,7 +190,8 @@ pushed.
   yourself, push, then retry with `rework`.
 - **"the think job did not succeed"**: open the run. The Build step's log
   shows the session's result; the egress proxy's log lists every refused
-  connection.
+  connection, and the credential proxy's every Claude API call and
+  refused path.
 - **"failed before pushing"**: the act job broke before
   its preflight, most often because the App secrets didn't arrive (the
   caller must pass them by name; see USAGE, step 7).
@@ -232,8 +233,10 @@ injection attempts.
 ## Egress
 
 The Builder's think job runs Harden Runner in **block** mode, and its
-container reaches only the Claude API through the egress proxy, whose log
-lists every refused connection. The runner reaches hive's fixed hosts
+container reaches only the credential proxy, which adds the Claude token
+and forwards the Messages API
+([0033](../decisions/0033-builder-credential-proxy.md)). The egress proxy
+allows no host; its log lists every refused connection. The runner reaches hive's fixed hosts
 plus those in the policy file's `builder.setup_hosts`
 ([USAGE](../../USAGE.md#the-policy-file)). A setup step that fails with
 `Connection refused` on a download means a host is missing from that
