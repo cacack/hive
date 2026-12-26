@@ -115,7 +115,10 @@ private repository, on 2026-12-26.
   the proxy's log names the path. The fix is one line in the proxy,
   reviewed like any change to it.
 - If a container leaves its git folder unreadable, no patch comes out and
-  the think job fails.
+  the think job fails. The log names the cause when it is a known one
+  and never shows that container's own words.
+- The conflict check and the act job rely on git refusing a patch that
+  writes under `.git` or through a symlink.
 - The five roles that run `claude-code-action` are not covered here: the
   action manages their credential. Their file tools stay inside the
   workspace, which is their control.

@@ -236,10 +236,11 @@ after a gate has passed, that role's "Build context" step fails, the
 run's page shows the reason as an error, and the Judge holds a merge
 ruling.
 
-The three roles read each text as its page shows it, so what a page
-hides (an HTML comment, a link definition, an attribute) never reaches
-them. If a role seems to have missed something you wrote, check that
-the page shows it.
+Every role reads each text as its page shows it, so what a page hides
+(an HTML comment, a link definition, an attribute) never reaches one.
+If a role seems to have missed something you wrote, check that the page
+shows it, and that you wrote it before the second you added the label:
+the "Build context" step's log counts the comments it left out.
 
 ### "won't start another rework"
 

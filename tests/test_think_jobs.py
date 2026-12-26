@@ -45,25 +45,40 @@ class BuilderBoundary(unittest.TestCase):
         self.think = text.split("\n  think:\n", 1)[1].split("\n  act:\n", 1)[0]
         self.assertIn("docker run", self.think)
 
-    def test_no_container_mounts_the_checkout(self):
-        mounts = re.findall(r'-v "\$PWD/([\w.-]+)[:/]', self.think)
-        self.assertIn("build", mounts)
-        self.assertNotIn("work", mounts)
-        self.assertNotIn("out", mounts)
+    MOUNTS = {"$PWD/build", "mise-data", "uv-cache", "$PWD/.hive/plugin",
+              "$PWD/.plugins", "$PWD/.hive/builder/proxy.py",
+              "$PWD/.hive/builder/credential_proxy.py",
+              "$RUNNER_TEMP/hive-run"}
 
-    def test_the_runner_runs_no_git_in_what_containers_wrote(self):
-        for line in self.think.splitlines():
-            if line.strip().startswith("#"):
+    def code(self):
+        return [line for line in self.think.splitlines()
+                if not line.strip().startswith("#")]
+
+    def test_containers_mount_only_what_is_listed(self):
+        text = "\n".join(self.code())
+        self.assertNotRegex(text, r"--mount|--volume|--volumes-from|docker\.sock")
+        mounts = set(re.findall(r"""(?<![\w-])(?<!command )-v\s*["']?([^\s"':]+)""", text))
+        self.assertEqual(mounts, self.MOUNTS)
+        # The workspace itself, or the checkout, under any spelling.
+        for source in mounts:
+            self.assertNotRegex(source, r"^\$(PWD|GITHUB_WORKSPACE)/?(work|out)?$")
+
+    def test_the_runner_touches_build_only_to_copy_and_mount_it(self):
+        allowed = ('-v "$PWD/build:/work"', "run: cp -a work build")
+        for line in self.code():
+            if re.search(r"docker build\b|^\s*- name: ", line):
                 continue
-            if re.search(r"\bgit\b.*\bbuild\b|--workdir build", line):
-                self.fail(f"the runner runs git in build/: {line.strip()}")
+            if re.search(r"(?<![\w.-])build(?![\w.-])", line) \
+                    and not any(a in line for a in allowed):
+                self.fail(f"the runner uses build/: {line.strip()}")
 
     def test_the_patch_comes_from_a_container_with_no_network(self):
         step = self.think.split("- name: Collect the result", 1)[1]
         step = step.split("\n      - name:", 1)[0]
-        self.assertIn('docker run --rm --network none -v "$PWD/build:/work"', step)
-        self.assertIn("> out/builder.patch 2> /dev/null", step)
-
+        self.assertIn('docker run --rm --init --network none -v "$PWD/build:/work"', step)
+        self.assertIn('> out/builder.patch 2> "$RUNNER_TEMP/patch.err"', step)
+        # The container's error output is counted and matched, never shown.
+        self.assertNotRegex(step, r"cat [^\n]*patch\.err|< \"\$RUNNER_TEMP/patch\.err\"\s*$")
 
 if __name__ == "__main__":
     unittest.main()

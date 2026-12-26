@@ -26,15 +26,9 @@ def issue(labels=("ready",), state="OPEN"):
 
 
 def setUpModule():
-    """No test calls GitHub's renderer: it answers with the text in a
-    paragraph."""
-    import html
-    import hive_shown
-    patcher = mock.patch.object(
-        hive_shown, "fetch_rendered",
-        side_effect=lambda text: f"<p>{html.escape(text)}</p>")
-    patcher.start()
-    unittest.addModuleCleanup(patcher.stop)
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
 
 
 READY_AT = "2026-12-01T10:00:00Z"
@@ -715,6 +709,34 @@ class Approval(unittest.TestCase):
         del raw["reviews"]["nodes"][0]["comments"]["nodes"][0]["publishedAt"]
         self.assertEqual(hb.review_as_approved(
             53, raw, history(events=events), ())["review_comments"], [])
+
+    def test_a_dry_run_of_a_rework_reads_the_pull_request_as_it_is(self):
+        raw = {"body": "", "comments": {"nodes": [
+            comment("a person's note", at=AFTER),
+            dict(comment("spam", at=AFTER), isMinimized=True)]},
+            "reviews": {"nodes": [
+                {"databaseId": 5, "state": "CHANGES_REQUESTED", "body": "fix it",
+                 "submittedAt": AFTER, "lastEditedAt": None,
+                 "author": {"__typename": "User", "login": "maint"},
+                 "comments": {"nodes": [dict(comment("here", at=AFTER),
+                                             path="a.py", line=1)]}}]}}
+        hist = history(events=[])
+        self.assertEqual(hb.review_as_approved(53, raw, hist, ())["reviews"], [])
+        read = hb.review_as_approved(53, raw, hist, (), dry_run=True)
+        self.assertEqual(read["comments"], ["a person's note"])
+        self.assertEqual(read["reviews"], [{"state": "CHANGES_REQUESTED",
+                                            "body": "fix it"}])
+        self.assertEqual(len(read["review_comments"]), 1)
+
+    def test_comments_left_out_are_counted_in_the_log(self):
+        import contextlib
+        hist = history([comment("the plan"), comment("late", at=READY_AT),
+                        dict(comment("spam"), isMinimized=True)])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            hb.note_left_out(hist, hb.as_approved(hist)[0])
+        self.assertIn("left out: 1 comment(s) written or edited in the same "
+                      "second as the approval or later, 1 hidden", out.getvalue())
 
     def test_a_rework_leaves_out_comments_a_maintainer_hid(self):
         later = "2026-12-01T12:00:00Z"

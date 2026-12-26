@@ -332,6 +332,8 @@ def main(argv=None):
     c.add_argument("--issue", type=int, required=True)
     c.add_argument("--inspector-login", required=True)
     c.add_argument("--out", required=True)
+    c.add_argument("--dry-run", action="store_true",
+                   help="read the issue as it is, approved or not")
     p = sub.add_parser("plan")
     p.add_argument("--repo", required=True)
     p.add_argument("--issue", type=int, required=True)
@@ -405,10 +407,11 @@ def main(argv=None):
         if pr is None:
             print("no open Builder pull request", file=sys.stderr)
             return 1
-        history = hb.fetch_history(args.repo, args.issue)
-        comments, stops = hb.as_approved(history)
+        history = hb.fetch_history(args.repo, args.issue, args.dry_run)
+        comments, stops = hb.as_approved(history, args.dry_run)
         if stops:
             return hb.stop(stops)
+        hb.note_left_out(history, comments)
         ctx = build_context(hb.as_read(issue, history), pr,
                             fetch_reviews(args.repo, pr["number"]),
                             args.inspector_login,

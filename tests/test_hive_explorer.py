@@ -24,6 +24,11 @@ import hive_screen as hs  # noqa: E402
 SNAPSHOTS = ROOT / "tests" / "snapshots"
 REASON = "the repository has the hive-stop:explorer label"
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 def rec(n=1, **overrides):
     base = {"title": f"Test the parser's error path {n}",

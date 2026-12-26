@@ -26,6 +26,7 @@ import sys
 
 import hive_builder as hb
 import hive_planner as hp
+import hive_shown
 
 ROLE = "product-owner"
 MARKER = f"<!-- hive:{ROLE} v{hp.VERSION} -->"
@@ -437,6 +438,8 @@ def main(argv=None):
                                 hb.read_protected(args.protected_paths))
         if not context["issues"]:
             why = "no triaged issues to rank"
+        else:
+            hive_shown.show_context(context)
     if why:
         print(f"skip: {why}")
         hp.emit_record("run", args.repo, plan_record(

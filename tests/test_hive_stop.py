@@ -22,6 +22,11 @@ import hive_reconcile as hr  # noqa: E402
 REASON = "the repository has the hive-stop label"
 RUN_URL = "https://github.com/o/r/actions/runs/1"
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 def labels(*names):
     return [{"name": n} for n in names]

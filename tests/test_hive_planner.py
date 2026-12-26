@@ -20,6 +20,11 @@ LABELS = [{"name": n, "description": ""} for n in
            "ready"]]
 OPEN = [{"number": 7, "title": "this one"}, {"number": 3, "title": "older"}]
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 def issue(labels=(), state="OPEN"):
     return {"number": 7, "title": "t", "body": "b", "state": state,

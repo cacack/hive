@@ -23,6 +23,7 @@ import subprocess
 import sys
 
 import hive_planner as hp
+import hive_shown
 import hive_screen as hs
 from hive_reconcile import gh_lines
 
@@ -309,7 +310,8 @@ def main(argv=None):
                 {"action": "skip", "reason": why}, "gate"))
             return 3
         with open(args.out, "w") as f:
-            json.dump(build_context(open_issues, declined), f, indent=2)
+            json.dump(hive_shown.show_context(
+                build_context(open_issues, declined)), f, indent=2)
         return 0
 
     raw = os.environ.get(args.proposal_env, "")

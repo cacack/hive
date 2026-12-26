@@ -232,6 +232,7 @@ jobs:
 
       - name: Build context
         env:
+          DRY_RUN: ${{ inputs.dry-run }}
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
           PR: ${{ needs.gate.outputs.pr }}
@@ -245,8 +246,10 @@ jobs:
           # files under .hive-context/ that would pass for dependency source.
           rm -rf .hive-context
           mkdir -p .hive-context
+          flags=()
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           python3 .hive/scripts/hive_judge.py context --repo "$TARGET" --issue "$ISSUE" \
-            --inspector-login "$INSPECTOR" --out .hive-context/context.json
+            --inspector-login "$INSPECTOR" --out .hive-context/context.json "${flags[@]}"
           gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
 
       # Claude Code loads these as guidance on its own, so a pull request

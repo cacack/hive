@@ -236,6 +236,17 @@ def as_approved(history, dry_run=False):
                       for what in changed]
 
 
+def note_left_out(history, comments):
+    """Say in the log how many comments the role does not read, so a
+    comment left out is not a silent loss."""
+    hidden = sum(1 for c in history["comments"]["nodes"] if c.get("isMinimized"))
+    late_ones = len(history["comments"]["nodes"]) - hidden - len(comments)
+    if late_ones or hidden:
+        print(f"left out: {late_ones} comment(s) written or edited in the "
+              f"same second as the approval or later, {hidden} hidden by a "
+              "maintainer")
+
+
 def stop(stops):
     """Say why a context step stops, where the run's page shows it."""
     why = "; ".join(stops)
@@ -251,12 +262,13 @@ def as_read(issue, history):
                 body=history.get("body", issue.get("body")))
 
 
-def review_as_approved(number, review, history, own=(), review_id=None):
+def review_as_approved(number, review, history, own=(), review_id=None,
+                       dry_run=False):
     """The reviews and comments a rework reads. Three kinds only: what
     hive's own reviewer Apps (`own`, their slugs) wrote, the one review a
     maintainer's request named (`review_id`, read back by the gate), and
-    what stood on the pull request when a person last added `rework`.
-    Pure; no I/O."""
+    what stood on the pull request when a person last added `rework`. A
+    dry run reads all that a maintainer has not hidden. Pure; no I/O."""
     pin = approved_at(history, (REWORK_LABEL,))
 
     def ours(item):
@@ -267,6 +279,8 @@ def review_as_approved(number, review, history, own=(), review_id=None):
         maintainer."""
         if ours(item):
             return True
+        if dry_run:
+            return not item.get("isMinimized")
         return not (late(item, pin) or (parent and late(parent, pin))
                     or item.get("isMinimized"))
 
@@ -1297,11 +1311,12 @@ def main(argv=None):
                     named = parse_review_url(args.review_url)[2]
             review = review_as_approved(
                 args.pr, fetch_review(args.repo, args.pr), history,
-                read_list(args.trusted_apps), named)
+                read_list(args.trusted_apps), named, args.dry_run)
         comments, stops = as_approved(history, args.dry_run)
         if stops:
             # The gate checked this too; the issue changed since.
             return stop(stops)
+        note_left_out(history, comments)
         # The session reads each text as its page shows it.
         context = hive_shown.show_context(build_context(
             as_read(fetch_issue(args.repo, args.issue), history),

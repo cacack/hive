@@ -24,6 +24,11 @@ STANDING = 50
 PLANNER_ASKS = ("<!-- hive:planner v1 -->\n**Planner: proposed criteria.**\n\n"
                 "**Questions for the author**\n- Split it?\n- Who owns it?\n")
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 def node(number, labels=("triaged",), body="", comments=(), blocked_by=()):
     return {"number": number, "title": f"issue {number}", "body": body,

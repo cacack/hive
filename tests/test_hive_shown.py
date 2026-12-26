@@ -3,6 +3,9 @@
 """A text as its page shows it. The HTML here is what GitHub's renderer
 returned for each source text (gfm mode), kept so the tests need no
 network."""
+import contextlib
+import io
+import json
 import pathlib
 import sys
 import unittest
@@ -50,13 +53,33 @@ class AsShown(unittest.TestCase):
     def test_structure_survives(self):
         text = shown.as_shown(
             '<h2>Criteria</h2>\n<ul>\n<li><input type="checkbox" disabled> first</li>\n'
-            '<li><input type="checkbox" disabled checked> second</li>\n</ul>\n'
-            '<p>See <a href="https://example.com/doc">the doc</a> and '
-            '<a href="https://example.com/x">https://example.com/x</a>.</p>\n'
-            '<details><summary>Log</summary>line one<br>line two</details>')
-        self.assertEqual(text, "## Criteria\n\n- [ ] first\n\n- [x] second\n\n"
-                               "See the doc (https://example.com/doc) and "
-                               "https://example.com/x.\n\nLog\nline one\nline two")
+            '<li><input type="checkbox" disabled checked> second\n<ul>\n<li>inner</li>\n</ul>\n</li>\n</ul>\n'
+            '<ol start="3">\n<li>\n<p>three</p>\n</li>\n<li>\n<p>four</p>\n</li>\n</ol>\n'
+            '<p>See <a href="https://example.com/doc">the doc</a>, '
+            '<a href="https://example.com/x">https://example.com/x</a> and '
+            '<a class="user-mention" href="https://github.com/octocat">@octocat</a>.</p>')
+        self.assertEqual(text, "## Criteria\n\n- [ ] first\n- [x] second\n\n  - inner\n\n"
+                               "3. three\n\n4. four\n\n"
+                               "See the doc (https://example.com/doc), "
+                               "https://example.com/x and @octocat.")
+
+    def test_marks_that_change_the_meaning_are_kept(self):
+        self.assertEqual(shown.as_shown("<p><del>delete the table</del> keep it</p>"),
+                         "~~delete the table~~ keep it")
+        self.assertEqual(shown.as_shown("<p>10<sup>6</sup> rows of H<sub>2</sub>O</p>"),
+                         "10^6^ rows of H_2_O")
+        self.assertEqual(shown.as_shown(
+            "<blockquote>\n<p>do X</p>\n<p>and Y</p>\n</blockquote>\n<p>No.</p>"),
+            "> do X\n>\n> and Y\n\nNo.")
+        self.assertEqual(shown.as_shown(
+            '<div class="highlight highlight-source-diff"><pre>-a\n+b</pre></div>'),
+            "```diff\n-a\n+b\n```")
+
+    def test_what_a_fold_hides_is_marked(self):
+        text = shown.as_shown("<p>intro</p><details><summary>Log</summary>line one<br>"
+                              "line two</details><p>after</p>")
+        self.assertEqual(text, "intro\n\n[folded on the page until clicked]\nLog\n"
+                               "line one\nline two\n[end of the folded part]\n\nafter")
 
     def test_a_table_and_an_image(self):
         text = shown.as_shown(
@@ -94,18 +117,30 @@ class Context(unittest.TestCase):
                           ctx["pull_request"]["labels"]), ("", ["a.py"], ["x"]))
         self.assertEqual(ctx["ci"], [{"name": "title", "result": "pass"}])
 
-    def test_the_renderer_is_asked_through_gh(self):
+    def test_the_renderer_is_asked_through_gh_on_stdin(self):
         shown._rendered.clear()
-        done = mock.Mock(stdout="<p>x</p>")
+        done = mock.Mock(stdout="<p>x</p>", returncode=0)
         with mock.patch.object(shown.subprocess, "run", return_value=done) as run:
             self.assertEqual(shown.shown("x"), "x")
             self.assertEqual(shown.shown("x"), "x")
         run.assert_called_once()
+        # On stdin: one argument can't hold a long text.
         self.assertEqual(run.call_args.args[0],
-                         ["gh", "api", "markdown", "-f", "text=x", "-f", "mode=gfm"])
-        self.assertTrue(run.call_args.kwargs["check"])
+                         ["gh", "api", "markdown", "--input", "-"])
+        self.assertEqual(json.loads(run.call_args.kwargs["input"]),
+                         {"text": "x", "mode": "gfm"})
         shown._rendered.clear()
 
+    def test_a_renderer_that_does_not_answer_stops_the_role(self):
+        shown._rendered.clear()
+        failed = mock.Mock(stdout="", returncode=1)
+        out = io.StringIO()
+        with mock.patch.object(shown.subprocess, "run", return_value=failed) as run, \
+                mock.patch.object(shown.time, "sleep"), \
+                contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            shown.shown("x")
+        self.assertEqual(run.call_count, shown.TRIES)
+        self.assertIn("::error::", out.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

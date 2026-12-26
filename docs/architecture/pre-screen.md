@@ -73,8 +73,8 @@ App's comments are not checked here: hive's own Apps start their posts
 with an HTML comment.
 
 These two are a first net, not the control: Markdown has more ways to
-hide text than patterns can list. The Builder, the Inspector and the
-Judge read every text as its page shows it
+hide text than patterns can list. Every role reads every text as its
+page shows it
 ([0034](../decisions/0034-read-what-was-approved.md)).
 
 If a bot caused the event on a released issue, the run defers without

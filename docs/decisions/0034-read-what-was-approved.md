@@ -42,16 +42,20 @@ said at that moment.
   fails if the change came after its gate, and reads the title and body
   from the same answer as their edit times. The Judge's veto holds a
   merge ruling as a last check.
-- **The three roles read each text as its page shows it.** A person
+- **Every role reads each text as its page shows it.** A person
   approves by reading the page, and Markdown and HTML can hold text the
-  page shows nothing of: comments, link definitions, attributes,
-  character references. Patterns can't find every form, and the same
-  characters are ordinary inside a code block. So each context step
-  asks GitHub's own renderer for the HTML of every body and comment and
-  keeps what a reader of it sees (`scripts/hive_shown.py`): text, code,
-  a link's address when the link has text, and no attributes. Hidden
-  characters are dropped from that and from the title. If the renderer
-  can't be asked, the step fails.
+  page shows nothing of: comments, link definitions, attributes.
+  Patterns can't find every form, and the same characters are ordinary
+  inside a code block. So each context step asks GitHub's own renderer
+  for the HTML of every body and comment and keeps what a reader of it
+  sees (`scripts/hive_shown.py`): text, code, the marks that change a
+  meaning (struck-out, quoted, list numbers), a link's address when the
+  link has text, and no attributes. Hidden characters are dropped from
+  that and from the title. What a `<details>` block folds away is kept,
+  between two lines that say the page folds it. If the renderer doesn't
+  answer after three tries, the step fails. This covers the Planner, the
+  Explorer and the Product owner too, though they read before any
+  approval.
 - **A rework reads three kinds of text from the pull request:** what
   hive's own reviewer Apps wrote (`apps.inspector`, `apps.judge`), the
   one review a maintainer's request named
@@ -62,10 +66,12 @@ said at that moment.
 GitHub records when each comment, review and body was written and last
 edited, and when each label was added and by what kind of account. The
 scripts compare those times, which are to the second: text written in
-the same second as the approval counts as later. Nothing is stored.
+the same second as the approval counts as later, and each context step
+logs how many comments it left out. Nothing is stored.
 
-A Builder dry run is started by a person and writes nothing, so it reads
-the issue as it is, approved or not, still as the page shows it.
+A dry run is started by a person and writes nothing, so it reads the
+issue and the pull request as they are, approved or not, still as the
+page shows them.
 
 ## Consequences
 
@@ -80,9 +86,14 @@ the issue as it is, approved or not, still as the page shows it.
 - A person adding `rework` again after a stop counts as a rework round.
 - An App installed on the repository that repeats outside text in its
   own comments is read as written.
-- The roles read a plainer text than the source: an image is `[image]`,
-  an ordered list loses its numbers, and what sits folded in a
-  `<details>` block is read like the rest.
+- The roles read a plainer text than the source: an image is
+  `[image]`, and a table is rows of cells.
+- A script that edits the body and adds `ready` in one call stops the
+  run, and a comment posted in the same second as the label is left
+  out. Add the label as its own step.
+- Zero-width joiners and direction marks are dropped everywhere but
+  inside a joined emoji. Persian and Hindi words that need a joiner,
+  and flags written with tag characters, lose it.
 - Each context step calls the renderer once per body and comment, with
   the job's own read-only token.
 - Not covered: text written into the issue before the approval. That

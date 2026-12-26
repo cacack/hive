@@ -270,7 +270,12 @@ class CheckTest(unittest.TestCase):
     def test_a_joined_emoji_is_not_hidden_text(self):
         family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
         self.assertEqual(hs.unseen_checks("body", f"thanks {family}"), [])
-        for text in ("a\u200db", "a\U000e0101b", "a\u3164b", "a\u200bb"):
+        cat = "\U0001f408\u200d\u2b1b"
+        self.assertEqual(hs.unseen_checks("body", cat), [])
+        self.assertEqual(hs.unseen_checks("body", "1\ufe0f\u20e3 \u2764\ufe0f"), [])
+        for text in ("a\u200db", "a\U000e0101b", "a\u3164b", "a\u200bb",
+                     "a\u034fb", "a\u061cb", "a\u180bb", "a\ufe01b",
+                     "a\ufe0fb", "a\ufff9b", "a\U0001bca0b", "a\U0001d173b"):
             with self.subTest(text=text):
                 self.assertTrue(hs.unseen_checks("body", text))
         for text in ("List<?> x", "<?xml version='1.0'?>", "if a<!b",

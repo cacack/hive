@@ -114,33 +114,42 @@ def fetch_open_issues(repo):
                    "--limit", "500", "--json", "number,title,labels")
 
 
-# Zero-width, bidi, invisible operators, BOM, tag characters, and control
-# characters other than tab and newlines, the variation selectors that
-# can carry bytes, and the blank Hangul and Mongolian fillers. Not emoji
-# variation selectors.
-HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f­​-‏"
-                    "‪-‮⁠-⁤⁦-⁩﻿"
+# Zero-width, bidi, invisible operators, BOM, tag characters, control
+# characters other than tab and newlines, the variation selectors that can
+# carry bytes, the blank fillers, and the other format characters a page
+# draws nothing for (grapheme joiner, Arabic letter mark, Khmer inherent
+# vowels, Mongolian selectors, interlinear marks, shorthand and musical
+# controls).
+HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\xad\u200b-\u200f"
+                    "\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
                     "\U000e0000-\U000e007f\U000e0100-\U000e01ef"
-                    "\u115f\u1160\u180e\u3164\uffa0]")
+                    "\u115f\u1160\u3164\uffa0\u034f\u061c\u17b4\u17b5"
+                    "\u180b-\u180f\ufe00-\ufe0d\ufff9-\ufffb"
+                    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a]")
 HTML_COMMENT = re.compile(r"<!--")
 # A zero-width joiner between two emoji makes one emoji of them, which the
 # page shows. Anywhere else it is hidden.
-EMOJI = "\u2600-\u27bf\U0001f000-\U0001faff"
+EMOJI = "\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff"
 EMOJI_JOINER = re.compile(f"(?<=[{EMOJI}\ufe0f\U0001f3fb-\U0001f3ff])\u200d(?=[{EMOJI}])")
+# The text and emoji selectors pick how a symbol is drawn. After a letter
+# they draw nothing.
+STRAY_SELECTOR = re.compile(
+    "(?<![0-9#*\u00a9\u00ae\u2000-\u3300\U0001f000-\U0001faff])[\ufe0e\ufe0f]"
+    "|^[\ufe0e\ufe0f]", re.M)
 KEPT = "\ue000"  # a private-use character, standing in for a kept joiner
 
 
 def without_hidden(text):
     """`text` without the characters a page shows nothing of."""
     text = EMOJI_JOINER.sub(KEPT, text.replace(KEPT, ""))
-    return HIDDEN.sub("", text).replace(KEPT, "\u200d")
+    text = STRAY_SELECTOR.sub("", HIDDEN.sub("", text))
+    return text.replace(KEPT, "\u200d")
 
 
 def unseen_checks(where, text):
     """Checks for text the rendered page does not show: a maintainer's
     release does not cover these. They are a first net, not the control.
-    The roles that act on an approval read each text as its page shows it
-    (hive_shown)."""
+    Every role reads each text as its page shows it (hive_shown)."""
     fired = []
     if without_hidden(text) != text:
         fired.append(f"{where} has hidden or bidi characters")
@@ -614,7 +623,10 @@ def main(argv=None):
                 {"action": "skip", "reason": why}, args.issue, "gate"))
             return 3
         with open(args.out, "w") as f:
-            json.dump(build_context(issue, labels, open_issues), f, indent=2)
+            # Imported here: hive_shown imports this module.
+            import hive_shown
+            json.dump(hive_shown.show_context(
+                build_context(issue, labels, open_issues)), f, indent=2)
         return 0
 
     raw = os.environ.get(args.proposal_env, "")

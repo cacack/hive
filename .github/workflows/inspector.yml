@@ -271,6 +271,7 @@ jobs:
 
       - name: Build context
         env:
+          DRY_RUN: ${{ inputs.dry-run }}
           GH_TOKEN: ${{ github.token }}
           SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
           SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
@@ -293,6 +294,7 @@ jobs:
           # by its issue's state, so that path stays as it was.
           flags=()
           [ "$MODE" != issue ] && flags+=(--head "$HEAD")
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
           python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --out .hive-context/context.json "${flags[@]}"

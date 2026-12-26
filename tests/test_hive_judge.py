@@ -20,15 +20,9 @@ JUDGE = "cacack-hive-judge[bot]"
 
 
 def setUpModule():
-    """No test calls GitHub's renderer: it answers with the text in a
-    paragraph."""
-    import html
-    import hive_shown
-    patcher = mock.patch.object(
-        hive_shown, "fetch_rendered",
-        side_effect=lambda text: f"<p>{html.escape(text)}</p>")
-    patcher.start()
-    unittest.addModuleCleanup(patcher.stop)
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
 
 
 

@@ -762,6 +762,8 @@ def main(argv=None):
     c.add_argument("--head", default=None,
                    help="the head commit the gate fixed; fail if it moved")
     c.add_argument("--out", required=True)
+    c.add_argument("--dry-run", action="store_true",
+                   help="read the issue as it is, approved or not")
     p = sub.add_parser("plan")
     p.add_argument("--repo", required=True)
     add_subject(p)
@@ -909,12 +911,13 @@ def main(argv=None):
             issue = None
             pr = fetch_pr(args.repo, args.pr)
         else:
-            history = hb.fetch_history(args.repo, args.issue)
+            history = hb.fetch_history(args.repo, args.issue, args.dry_run)
             issue = hb.as_read(hb.fetch_issue(args.repo, args.issue), history)
             pr = fetch_builder_pr(args.repo, args.issue)
-            comments, stops = hb.as_approved(history)
+            comments, stops = hb.as_approved(history, args.dry_run)
             if stops:
                 return hb.stop(stops)
+            hb.note_left_out(history, comments)
         if pr is None:
             print("no such pull request" if human_pr
                   else "no open Builder pull request", file=sys.stderr)

@@ -18,8 +18,7 @@ import re
 import subprocess
 import sys
 
-from hive_planner import (HIDDEN, HTML_COMMENT, INTAKE_LABEL, emit_record,
-                          unseen_checks)
+from hive_planner import (INTAKE_LABEL, emit_record, unseen_checks)
 from hive_reconcile import (ACTIONS_BOT, RoleCache, actor_is_trusted, gh,
                             gh_lines, parse_time, setters_from_timeline)
 
