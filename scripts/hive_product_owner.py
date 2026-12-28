@@ -241,6 +241,19 @@ def order(entries, rankable, known):
                                           rank(rankable[e["number"]])))
 
 
+def blocker_text(script_facts, model_text):
+    """The script's blocker facts, then the model's text without the
+    ";"-separated clauses that only repeat a fact, ignoring case and a final
+    period. A clause that says more than a fact stays whole."""
+    def key(clause):
+        return clause.strip().removesuffix(".").casefold()
+
+    # No facts means nothing to repeat, not an empty one.
+    fact_keys = {key(fact) for fact in script_facts.split("; ") if fact}
+    said = ";".join(c for c in model_text.split(";") if key(c) not in fact_keys)
+    return "; ".join(x for x in (script_facts, said.strip()) if x)
+
+
 def limit_note(count, limit):
     why = hb.limit_reason(count, limit)
     return f" {why[0].upper()}{why[1:]}, so a new `ready` waits for a slot." if why else ""
@@ -259,8 +272,7 @@ def render(clean, known, run_url, in_flight_count=0, max_in_flight=0):
              f"**Summary.** {clean['summary']}", ""]
     for at, e in enumerate(clean["ranking"], 1):
         # The script's verified facts first; the model's text cannot hide them.
-        blocker = "; ".join(x for x in (known.get(e["number"], ""), e["blocker"])
-                            if x)
+        blocker = blocker_text(known.get(e["number"], ""), e["blocker"])
         tail = f" **Blocked:** {blocker}" if blocker else ""
         lines.append(f"{at}. #{e['number']}: {e['reason']}{tail}")
     lines += ["", FOOTER.format(run_url=run_url)]
