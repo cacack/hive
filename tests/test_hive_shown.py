@@ -125,6 +125,7 @@ class AsShown(unittest.TestCase):
         self.assertEqual(shown.as_shown("<pre>never closed"), "```\nnever closed")
 
     def test_a_drawn_block_is_marked(self):
+        # A mermaid fence, as returned on 2026-12-26 (shortened).
         text = shown.as_shown('<div class="highlight highlight-source-mermaid">'
                               "<pre>graph TD\n%% do X\nA--&gt;B</pre></div>")
         self.assertTrue(text.startswith(shown.DRAWN + "\n```mermaid\n"))
@@ -132,6 +133,8 @@ class AsShown(unittest.TestCase):
             self.assertIn("draws a geojson block",
                           shown.shown("```geojson\n{}\n```"))
             self.assertNotIn("draws", shown.shown("```json\n{}\n```"))
+            self.assertIn("draws a stl block", shown.shown("1. ```stl\n   solid\n   ```"))
+            self.assertNotIn("draws", shown.shown("```stl-notes\nx\n```"))
 
     def test_a_folded_text_cannot_end_its_fold(self):
         text = shown.as_shown("<details><summary>s</summary><p>one</p>"
@@ -153,6 +156,35 @@ class AsShown(unittest.TestCase):
             '<a href="https://e.example/x">https://e.example/x</a></p>'),
             "https://e.example/a/b (https://e.example/a) t (HTTPS://E.example/q) "
             "https://e.example/x")
+
+    def test_a_list_can_start_at_zero(self):
+        self.assertEqual(shown.as_shown('<ol start="0"><li>a</li><li>b</li></ol>'),
+                         "0. a\n1. b")
+
+    def test_an_empty_mark_takes_no_text_with_it(self):
+        self.assertEqual(shown.as_shown("<p><code>a<b>`</b></code> x</p>"), "`a`` x")
+        self.assertEqual(shown.as_shown("<p><sub>x<i>_</i></sub></p>"), "_x__")
+        self.assertEqual(shown.as_shown("<p>a`<code></code> b_<sub></sub></p>"), "a` b_")
+
+    def test_a_fallback_never_closed_ends_with_its_ruby(self):
+        self.assertEqual(shown.as_shown(
+            "<p><ruby>k<rp>(<rt>kan</rt></ruby> after</p><p>next</p>"),
+            "k after\n\nnext")
+        self.assertEqual(shown.as_shown("<p>a<rp>(</p><p>next</p>"), "a\n\nnext")
+
+    def test_deep_nesting_stays_small(self):
+        for opened, closed in (("<pre>x", "</pre>"), ("<blockquote>x", "</blockquote>"),
+                               ("<details>x", "</details>"),
+                               ('<a href="https://e.example/a">x', "</a>")):
+            with self.subTest(opened=opened):
+                text = shown.as_shown(opened * 3000 + closed * 3000)
+                self.assertLess(len(text), 300_000)
+                self.assertEqual(text.count("x"), 3000 + text.count("e.example"))
+
+    def test_a_table_counts_its_own_columns(self):
+        text = shown.as_shown("<table><tbody><tr><th>a</th><td>1</td></tr></tbody></table>"
+                              "<table><thead><tr><th>b</th></tr></thead></table>")
+        self.assertIn("| b |\n| --- |", text)
 
     def test_deep_lists_stay_small(self):
         deep = "<ul>\n<li>\n" * 3000 + "x" + "</li>\n</ul>\n" * 3000

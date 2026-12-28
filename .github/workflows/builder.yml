@@ -549,7 +549,8 @@ jobs:
           if [ "$status" -ne 0 ]; then
             : > out/builder.patch
             patch_failed=1
-            if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then echo "patch: failed (time limit)"; fi
+            if [ "$status" -eq 124 ]; then echo "patch: failed (time limit)"; fi
+            if [ "$status" -eq 137 ]; then echo "patch: failed (killed: the time limit, or out of memory)"; fi
             # The container's own words stay out of the log: only which
             # known cause they name, and how much there was.
             for cause in 'index.lock' 'dubious ownership' 'Permission denied' 'No space left' 'bad object'; do

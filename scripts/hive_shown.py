@@ -35,12 +35,14 @@ FOLDED = ("[folded on the page until clicked]", "[end of the folded part]")
 # not every word of its source.
 DRAWN = "[the page draws the next block as a diagram; this is its source]"
 DRAWN_LANGS = frozenset({"mermaid"})
-DRAWN_FENCE = re.compile(r"^[ \t>]*(?:`{3,}|~{3,})[ \t]*(geojson|topojson|stl)\b",
-                         re.M | re.I)
+DRAWN_FENCE = re.compile(
+    r"^(?:[ \t>]|(?:[-*+]|\d+[.)])[ \t])*(?:`{3,}|~{3,})[ \t]*"
+    r"(geojson|topojson|stl)(?![\w-])", re.M | re.I)
 DRAWN_NOTE = ("[the page draws a {0} block of this text as a map or a model; "
               "a reader does not see its source]")
 LANG_CLASS = ("highlight-source-", "highlight-text-")
 MAX_INDENT = 12
+MAX_NEST = 20  # quotes, folds and links inside each other
 TRIES = 3
 WAIT = 60
 
@@ -71,6 +73,8 @@ class Shown(html.parser.HTMLParser):
         self.marker = None  # (buffer, length) just after a list marker
         self.open = []      # per buffer: a details the page shows unfolded
         self.unseen = 0     # open elements the page draws nothing of
+        self.deep = 0       # quotes and folds opened past MAX_NEST
+        self.marks = []     # where each open mark of AROUND was written
         self.table = 0
         self.cols = 0
 
@@ -89,9 +93,14 @@ class Shown(html.parser.HTMLParser):
         if tag == "rp":
             # A fallback for browsers without ruby text: the page hides it.
             self.unseen += 1
+        elif tag in BLOCKS:
+            self.unseen = 0  # an <rp> the HTML never closed ends with its line
         if self.unseen:
             return
-        if tag in ("blockquote", "details"):
+        if tag in ("blockquote", "details") and len(self.bufs) > MAX_NEST:
+            self.deep += 1
+            self.line()
+        elif tag in ("blockquote", "details"):
             self.bufs.append([])
             self.open.append(tag == "details" and "open" in attrs)
         elif tag in BLOCKS and self.marker != (id(self.out), len(self.out)):
@@ -100,8 +109,9 @@ class Shown(html.parser.HTMLParser):
         if tag in HEADINGS:
             self.out.append(HEADINGS[tag])
         elif tag in ("ul", "ol"):
+            start = small_number(attrs.get("start"))
             self.lists.append(
-                (small_number(attrs.get("start")) or 1) if tag == "ol" else None)
+                None if tag == "ul" else 1 if start is None else start)
         elif tag == "li":
             depth = min(max(len(self.lists) - 1, 0), MAX_INDENT)
             number = self.lists[-1] if self.lists else None
@@ -118,6 +128,8 @@ class Shown(html.parser.HTMLParser):
             named = [c for c in classes if c.startswith(LANG_CLASS)]
             self.lang = re.sub(r"[^\w+#.-]", "",
                                named[0].rsplit("-", 1)[-1]) if named else ""
+        elif tag == "pre" and self.pre:
+            pass  # a block inside a block is the outer block's text
         elif tag == "pre":
             if self.lang in DRAWN_LANGS:
                 self.out.append(f"{DRAWN}\n")
@@ -127,10 +139,12 @@ class Shown(html.parser.HTMLParser):
         elif tag == "code" and self.pre:
             pass
         elif tag in AROUND:
+            self.marks.append((id(self.out), len(self.out)))
             self.out.append(AROUND[tag])
         elif tag == "a":
             href = "" if "user-mention" in classes else attrs.get("href") or ""
-            self.links.append((href, id(self.out), len(self.out)))
+            self.links.append((href, id(self.out), len(self.out))
+                              if len(self.links) < MAX_NEST else ("", None, 0))
         elif tag == "img":
             self.out.append(IMAGE)
         elif tag == "input" and attrs.get("type") == "checkbox":
@@ -139,6 +153,7 @@ class Shown(html.parser.HTMLParser):
             self.out.append("\n")
         elif tag == "table":
             self.table += 1
+            self.cols = 0
         elif tag in ("td", "th"):
             self.cols += tag == "th"
             self.out.append("| ")
@@ -149,6 +164,8 @@ class Shown(html.parser.HTMLParser):
         if tag == "rp" and self.unseen:
             self.unseen -= 1
             return
+        if tag == "ruby" or tag in BLOCKS:
+            self.unseen = 0
         if self.unseen:
             return
         if tag == "pre" and self.pre:
@@ -163,7 +180,8 @@ class Shown(html.parser.HTMLParser):
         elif tag == "code" and self.pre:
             pass
         elif tag in AROUND:
-            if self.out and self.out[-1] == AROUND[tag]:
+            at = self.marks.pop() if self.marks else None
+            if at == (id(self.out), len(self.out) - 1):
                 self.out.pop()  # an empty element: the page shows nothing
             else:
                 self.out.append(AROUND[tag])
@@ -186,6 +204,8 @@ class Shown(html.parser.HTMLParser):
             if (text and text != IMAGE and href.lower().startswith(LINKED)
                     and href != text):
                 self.out.append(f" ({href})")
+        elif tag in ("blockquote", "details") and self.deep:
+            self.deep -= 1
         elif tag in ("blockquote", "details") and len(self.bufs) > 1:
             inner = tidy("".join(self.bufs.pop())).strip()
             if self.open.pop():

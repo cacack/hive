@@ -332,7 +332,7 @@ def fetch_open_builder_prs(repo, number, fields="number"):
     issue. `gh pr list --head` matches a branch of that name in any fork
     too, and a fork's pull request is not the Builder's."""
     prs = gh_json("pr", "list", "--repo", repo, "--state", "open",
-                  "--head", f"{BRANCH_PREFIX}{number}", "--json",
+                  "--head", f"{BRANCH_PREFIX}{number}", "--limit", "100", "--json",
                   f"{fields},isCrossRepository")
     return [pr for pr in prs if not pr.get("isCrossRepository")]
 
@@ -503,7 +503,10 @@ def build_context(issue, comments, review=None):
 # --- preflight -------------------------------------------------------------
 
 def is_protected(path, patterns):
-    for pattern in patterns:
+    # Without regard to case: some file systems hold .GitHub and .github
+    # as one folder.
+    path = path.lower()
+    for pattern in map(str.lower, patterns):
         if pattern.endswith("/"):
             if path.startswith(pattern):
                 return True
@@ -513,12 +516,14 @@ def is_protected(path, patterns):
 
 
 def header_paths(rest):
-    """The paths in what follows `diff --git `. Git reads one name there
-    when both halves agree (`a/X b/X`, and X may hold spaces)."""
+    """The path in what follows `diff --git `, or None. Git reads a name
+    there only when both halves agree (`a/X b/X`, and X may hold spaces).
+    When they differ (a rename, a copy) it takes the names from the lines
+    that follow, and so does `parse_patch`."""
     half = (len(rest) - 5) // 2
     if len(rest) >= 5 and rest == f"a/{rest[2:2 + half]} b/{rest[2:2 + half]}":
-        return [rest[2:2 + half]]
-    return [part[2:] for part in rest.split(" ") if part[:2] in ("a/", "b/")]
+        return rest[2:2 + half]
+    return None
 
 
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
@@ -534,7 +539,8 @@ def parse_patch(patch):
     changed = 0
     odd = None
     old = new = 0  # lines the open hunk still holds
-    for line in patch.splitlines():
+    # Split where git does: at a line feed, and nowhere else.
+    for line in patch.split("\n"):
         if (old or new) and line[:1] in (" ", "+", "-", "\\", ""):
             # A line of a file's text, by the hunk's own count, as git
             # counts it. It is never a header, whatever it looks like.
@@ -556,9 +562,10 @@ def parse_patch(patch):
         elif line.startswith("diff --git "):
             rest = line[len("diff --git "):]
             found = header_paths(rest)
-            if '"' in rest or not found:
+            if '"' in rest or not rest.startswith("a/"):
                 odd = odd or "a file header git would read differently"
-            paths.update(found)
+            if found is not None:
+                paths.add(found)
         elif line.startswith(("--- ", "+++ ")):
             # Git takes the file's name from these lines when the header's
             # two names differ.
@@ -872,7 +879,7 @@ def git_out(*args, cwd):
 LOCAL_IDENTITY = {"GIT_AUTHOR_NAME": "hive", "GIT_AUTHOR_EMAIL": "hive@invalid",
                   "GIT_COMMITTER_NAME": "hive",
                   "GIT_COMMITTER_EMAIL": "hive@invalid"}
-CONFLICT_MARKER = re.compile(r"^(<<<<<<<|>>>>>>>)( |$)", re.M)
+CONFLICT_MARKER = re.compile(rb"^(<<<<<<<|>>>>>>>)( |\r?$)", re.M)
 # GitHub refuses a push from an App without the workflows permission when
 # it updates a workflow file, a merge commit's included.
 WORKFLOWS = ".github/workflows/"
@@ -966,11 +973,13 @@ def unresolved(workdir, paths, base, patch_path):
     object store. A patch that does not apply leaves every path unresolved,
     and so does a path that is no longer an ordinary file."""
     with tempfile.TemporaryDirectory() as scratch:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(scratch, "index")}
+        # A conflicted path is a name, not a pattern.
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(scratch, "index"),
+               "GIT_LITERAL_PATHSPECS": "1"}
 
-        def run(*args):
+        def run(*args, text=True):
             return subprocess.run(["git", *args], cwd=workdir, env=env,
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=text)
 
         if (run("read-tree", base).returncode
                 or run("apply", "--cached", "--whitespace=nowarn",
@@ -985,7 +994,8 @@ def unresolved(workdir, paths, base, patch_path):
             before = run("rev-parse", "-q", "--verify", f"{base}:{path}")
             if (mode not in ("100644", "100755")
                     or blob == before.stdout.strip()
-                    or CONFLICT_MARKER.search(run("cat-file", "blob", blob).stdout)):
+                    or CONFLICT_MARKER.search(
+                        run("cat-file", "blob", blob, text=False).stdout)):
                 left.append(path)
         return left
 
@@ -995,15 +1005,24 @@ def staged_beyond(workdir, patch_path, before):
     checks read the patch's text and git reads it its own way; this asks
     git what it did since the tree `before`, so a difference between the
     two stops the commit."""
-    with open(patch_path, encoding="utf-8", errors="replace") as f:
+    with open(patch_path, encoding="utf-8", errors="replace", newline="") as f:
         checked = set(parse_patch(f.read())["paths"])
     raw = git_out("diff", "--cached", "--raw", "--no-renames", "--no-abbrev",
                   "-z", before, cwd=workdir).split("\0")
-    for meta, path in zip(raw[0::2], raw[1::2]):
-        old_mode, new_mode = meta.lstrip(":").split(" ")[:2]
+    entries = [(*meta.lstrip(":").split(" ")[:2], path)
+               for meta, path in zip(raw[0::2], raw[1::2])]
+    # A renamed program shows here as one program gone and one added.
+    programs = sum(new == "000000" and old == "100755" for old, new, _ in entries)
+    for old_mode, new_mode, path in entries:
         if path not in checked:
             return "git staged a path the checks did not see"
-        if new_mode not in ("100644", "000000") and new_mode != old_mode:
+        if new_mode in ("100644", "000000"):
+            continue
+        if new_mode == "100755" and old_mode == "000000" and programs:
+            programs -= 1
+        elif new_mode != "100755" or new_mode != old_mode:
+            # A link or a submodule, also one that was there before, or a
+            # new or changed mode.
             return f"git staged a file with mode {new_mode}"
     return None
 
@@ -1425,7 +1444,9 @@ def main(argv=None):
 
     if args.command == "preflight":
         try:
-            with open(args.patch, encoding="utf-8", errors="replace") as f:
+            # newline="": a carriage return in a file's text stays one.
+            with open(args.patch, encoding="utf-8", errors="replace",
+                      newline="") as f:
                 patch = f.read()
         except FileNotFoundError:
             patch = ""

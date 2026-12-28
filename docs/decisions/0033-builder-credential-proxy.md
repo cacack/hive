@@ -123,7 +123,8 @@ private repository, on 2026-12-26.
   the think job fails. The log names the cause when it is a known one
   and never shows that container's own words.
 - The act job relies on git refusing a patch that writes under `.git`
-  or through a symlink. Its checks refuse a patch that adds a link.
+  or through a symlink. Its checks refuse a patch that adds a link or
+  changes one, and one that adds a program other than by renaming one.
 - A file whose name holds a quote, a backslash or a control character
   can't be built: the checks stop at a quoted name.
 - The five roles that run `claude-code-action` are not covered here: the

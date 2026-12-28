@@ -222,6 +222,30 @@ class Patch(unittest.TestCase):
         self.assertEqual((parsed["added"], parsed["changed"]), (["++ b/odd"], 2))
         self.assertIsNone(hb.check_patch(patch, PROTECTED))
 
+    def test_lines_end_where_git_ends_them(self):
+        # A form feed, a line separator or a lone carriage return inside a
+        # line is part of the line, so the hunk's count holds and the
+        # removed comment after it is text.
+        for inside in ("\x0c", "\x0b", "\u2028", "\x85", "\r", "\x1c"):
+            patch = ("diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n"
+                     f"@@ -1,3 +1,3 @@\n-foo{inside}bar\n+foo{inside}baz\n last\n"
+                     "--- tail\n+-- tail2\n")
+            with self.subTest(inside=repr(inside)):
+                self.assertEqual(hb.parse_patch(patch)["paths"], ["q.sql"])
+                self.assertIsNone(hb.check_patch(patch, PROTECTED))
+
+    def test_a_rename_reads_its_names_from_the_rename_lines(self):
+        patch = ("diff --git a/plan b/mise.toml b/plan c/notes d.txt\n"
+                 "similarity index 100%\nrename from plan b/mise.toml\n"
+                 "rename to plan c/notes d.txt\n")
+        self.assertEqual(hb.parse_patch(patch)["paths"],
+                         ["plan b/mise.toml", "plan c/notes d.txt"])
+        self.assertIsNone(hb.check_patch(patch, PROTECTED))
+
+    def test_protected_paths_match_in_any_case(self):
+        self.assertIn("protected path", hb.check_patch(
+            diff(path=".GitHub/workflows/x.yml"), PROTECTED))
+
     def test_a_header_after_a_hunk_is_still_a_header(self):
         patch = ("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
                  "@@ -1 +1 @@\n-a\n+b\n"
@@ -1427,12 +1451,12 @@ class ReworkMerge(unittest.TestCase):
     def left(self, work, conflicts, base):
         """The conflict check on the patch of `work`'s changes from `base`."""
         self.git("add", "-A", cwd=work)
-        patch = subprocess.run(["git", "diff", "--cached", "--binary", base],
-                               cwd=work, check=True, capture_output=True,
-                               text=True).stdout
+        patch = subprocess.run(["git", "-c", "core.quotePath=false", "diff",
+                                "--cached", "--binary", base],
+                               cwd=work, check=True, capture_output=True).stdout
         self.git("reset", "-q", "--hard", base, cwd=work)
         path = os.path.join(self.out, "builder.patch")
-        pathlib.Path(path).write_text(patch)
+        pathlib.Path(path).write_bytes(patch)
         return hb.unresolved(work, conflicts, base, path)
 
     def conflicted(self):
@@ -1479,6 +1503,91 @@ class ReworkMerge(unittest.TestCase):
                 self.assertRaises(SystemExit) as stop:
             hb.commit_patch(work, path, "fix: x", 34, self.BOT)
         self.assertIn("did not see", str(stop.exception))
+
+    def patch_of(self, work):
+        """Stage `work`'s changes, write them as the patch, and put `work`
+        back as it was."""
+        self.git("add", "-A", cwd=work)
+        head = self.git("rev-parse", "HEAD", cwd=work)
+        patch = subprocess.run(["git", "-c", "core.quotePath=false", "diff",
+                                "--cached", "--binary", head], cwd=work,
+                               check=True, capture_output=True).stdout
+        self.git("reset", "-q", "--hard", head, cwd=work)
+        path = os.path.join(self.out, "builder.patch")
+        pathlib.Path(path).write_bytes(patch)
+        return path, patch.decode("utf-8", "replace")
+
+    def with_program_and_link(self):
+        pathlib.Path(self.origin, "run.sh").write_text("#!/bin/sh\necho 1\n")
+        os.chmod(os.path.join(self.origin, "run.sh"), 0o755)
+        os.symlink("index.md", os.path.join(self.origin, "link"))
+        self.git("add", "-A", cwd=self.origin)
+        self.git("commit", "-qm", "a program and a link", cwd=self.origin)
+        self.head = self.git("rev-parse", "HEAD", cwd=self.origin)
+        return self.clone("act")
+
+    def test_a_renamed_program_is_committed(self):
+        work = self.with_program_and_link()
+        self.git("mv", "run.sh", "start.sh", cwd=work)
+        path, patch = self.patch_of(work)
+        self.assertIsNone(hb.check_patch(patch, PROTECTED))
+        hb.commit_patch(work, path, "fix: x", 34, self.BOT)
+        self.assertIn("100755", self.git("ls-files", "-s", "start.sh", cwd=work))
+
+    def test_a_program_added_beside_a_rename_is_not_committed(self):
+        work = self.with_program_and_link()
+        self.git("mv", "run.sh", "start.sh", cwd=work)
+        path, patch = self.patch_of(work)
+        extra = patch.replace("start.sh", "more.sh").replace(
+            "rename from run.sh", "copy from run.sh").replace(
+            "rename to more.sh", "copy to more.sh")
+        pathlib.Path(path).write_text(patch + extra)
+        with self.assertRaises(SystemExit) as stop:
+            hb.commit_patch(work, path, "fix: x", 34, self.BOT)
+        self.assertIn("mode 100755", str(stop.exception))
+
+    def test_a_link_pointed_elsewhere_is_not_committed(self):
+        work = self.with_program_and_link()
+        os.unlink(os.path.join(work, "link"))
+        os.symlink("/etc/hostname", os.path.join(work, "link"))
+        path, patch = self.patch_of(work)
+        with self.assertRaises(SystemExit) as stop:
+            hb.commit_patch(work, path, "fix: x", 34, self.BOT)
+        self.assertIn("mode 120000", str(stop.exception))
+
+    def test_a_conflicted_file_that_is_not_utf8_is_read(self):
+        pathlib.Path(self.origin, "index.md").write_bytes(b"one\nmain caf\xe9\n")
+        self.git("commit", "-qam", "main moved", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
+        base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
+        self.assertEqual(conflicts, ["index.md"])
+        pathlib.Path(work, "index.md").write_bytes(b"one\nmain caf\xe9\nbranch\n")
+        self.assertEqual(self.left(work, conflicts, base), [])
+        marked = b"<<<<<<<\r\ncaf\xe9\r\n=======\r\nx\r\n>>>>>>>\r\n"
+        pathlib.Path(work, "index.md").write_bytes(marked)
+        self.assertEqual(self.left(work, conflicts, base), ["index.md"])
+
+    def test_a_conflicted_name_is_not_a_pattern(self):
+        for name in ("a1.md", "a?.md"):
+            pathlib.Path(self.origin, name).write_text("one\n")
+        self.git("add", "-A", cwd=self.origin)
+        self.git("commit", "-qm", "two files", cwd=self.origin)
+        self.git("switch", "-q", "-c", "side", cwd=self.origin)
+        pathlib.Path(self.origin, "a?.md").write_text("side\n")
+        self.git("commit", "-qam", "side", cwd=self.origin)
+        self.head = self.git("rev-parse", "HEAD", cwd=self.origin)
+        self.git("switch", "-q", "main", cwd=self.origin)
+        pathlib.Path(self.origin, "a?.md").write_text("main\n")
+        self.git("commit", "-qam", "main", cwd=self.origin)
+        work = self.clone("think")
+        hb.merge_default(work, "origin/main", self.out)
+        conflicts = hb.read_lines(os.path.join(self.out, "conflicts"))
+        base = hb.read_lines(os.path.join(self.out, "patch-base"))[0]
+        self.assertEqual(conflicts, ["a?.md"])
+        pathlib.Path(work, "a1.md").write_text("edited\n")
+        self.assertEqual(self.left(work, conflicts, base), ["a?.md"])
 
     def test_a_staged_link_is_not_committed(self):
         work = self.clone("act")
