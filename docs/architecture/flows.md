@@ -182,6 +182,7 @@ to GitHub runs no AI ([0002](../decisions/0002-think-act.md)).
 
 ### Claude: workload identity federation
 
+This is the default; the alternative is [a seat](#claude-a-claude-code-seat).
 No API key is stored. Each think job trades its GitHub identity for a
 short-lived Claude token
 ([0003](../decisions/0003-workload-identity-federation.md),
@@ -217,6 +218,19 @@ way to request an identity token, and its only route out is a proxy that
 allows the Claude API alone
 ([0011](../decisions/0011-builder-container-and-handoff.md)).
 
+### Claude: a Claude Code seat
+
+A caller can pass a `CLAUDE_CODE_OAUTH_TOKEN` secret instead of the
+federation identifiers ([0033](../decisions/0033-claude-code-seat.md),
+[setup guide](../guides/claude-code-seat.md)). Each gate checks that
+exactly one was passed. The token is long-lived and stored in the
+repository, and only think jobs receive it. The ceiling on use is the
+seat's usage limits, not a workspace's spend limit.
+
+The Builder's session doesn't get the token. A proxy on the container's
+internal network holds it, adds it to each request and forwards only
+message calls to the Claude API. It takes the place of the usual proxy.
+
 ### GitHub: a job token to read, an App token to write
 
 ```mermaid
@@ -244,23 +258,23 @@ that the issues it opens start the Planner's workflow.
 | Role | Job | AI | GitHub credential | Can write | Claude |
 |---|---|---|---|---|---|
 | Planner | gate | no | `GITHUB_TOKEN` | nothing | — |
-| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation or seat |
 | | act | no | `GITHUB_TOKEN` | issues | — |
 | Builder | gate | no | `GITHUB_TOKEN` | nothing | — |
 | | claim | no | `GITHUB_TOKEN` | issues (the label swap) | — |
-| | think | yes, in a container | none inside the container | nothing | federation, exchanged on the runner |
+| | think | yes, in a container | none inside the container | nothing | federation, exchanged on the runner; or seat, held by the proxy |
 | | act | no | Builder App, `hive-builder` environment | contents, pull requests, issues | — |
 | Inspector | gate | no | `GITHUB_TOKEN` | nothing | — |
-| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation or seat |
 | | act | no | Inspector App, `hive-inspector` environment | pull requests, issues; on a dependency bump, issues only ([0029](../decisions/0029-dependency-bump-review.md)) | — |
 | Judge | gate | no | `GITHUB_TOKEN`, with `checks: read` | nothing | — |
-| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation or seat |
 | | act | no | Judge App, `hive-judge` environment | contents (the merge), pull requests, issues | — |
 | Explorer | gate | no | `GITHUB_TOKEN` | nothing | — |
-| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation or seat |
 | | act | no | Explorer App, `hive-explorer` environment | issues (opening them, with `source:explorer`) | — |
 | Product owner | gate | no | `GITHUB_TOKEN` | nothing | — |
-| | think | yes | `GITHUB_TOKEN` | nothing | federation |
+| | think | yes | `GITHUB_TOKEN` | nothing | federation or seat |
 | | act | no | `GITHUB_TOKEN` | issues (the ranking comment on the standing issue) | — |
 | Reconciler | sweep | no | `GITHUB_TOKEN` | issues, and dispatching the Planner and the Builder | — |
 | Review relay | relay | no | `GITHUB_TOKEN` | issues (`rework`), and dispatching the Builder | — |
@@ -298,6 +312,7 @@ and where they run:
 | A recommendation that becomes an issue | The Explorer's act script, after its checks ([below](#the-explorers-issues)). The model's output opens nothing by itself | Explorer act job |
 | A ranking that becomes a comment | The Product owner's act script, after its checks ([below](#the-product-owners-ranking)). The model's output posts nothing by itself | Product owner act job |
 | A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
+| A seat token | Whoever can set the repository's secrets; any workflow there can read it | GitHub |
 | A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
 
 Two things follow that are easy to miss:

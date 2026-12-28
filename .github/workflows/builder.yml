@@ -10,7 +10,8 @@ name: Builder
 #                                       pull request, or flag a human
 #
 # Claude runs only inside a container with no GitHub credentials, behind a
-# proxy that allows only the Claude API. See docs/decisions/0011.
+# proxy that allows only the Claude API. See docs/decisions/0011, and 0033
+# for running on a Claude Code seat.
 
 on:
   workflow_call:
@@ -28,17 +29,20 @@ on:
         required: false
         default: ""
       anthropic-organization-id:
-        description: Anthropic organization UUID (an identifier, not a secret).
+        description: Anthropic organization UUID (an identifier, not a secret). Not used with a seat token.
         type: string
-        required: true
+        required: false
+        default: ""
       anthropic-federation-rule-id:
-        description: Workload identity federation rule ID (fdrl_...).
+        description: Workload identity federation rule ID (fdrl_...). Not used with a seat token.
         type: string
-        required: true
+        required: false
+        default: ""
       anthropic-service-account-id:
-        description: Service account the federated token acts as (svac_...).
+        description: Service account the federated token acts as (svac_...). Not used with a seat token.
         type: string
-        required: true
+        required: false
+        default: ""
       anthropic-workspace-id:
         description: Workspace ID (wrkspc_...). Optional when the rule targets one workspace.
         type: string
@@ -90,6 +94,14 @@ on:
       BUILDER_PRIVATE_KEY:
         description: Pass by name; the value comes from the hive-builder environment.
         required: false
+      # A repository or organization secret, unlike the App's: the think job
+      # that uses it has no environment.
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: >-
+          A Claude Code seat token (`claude setup-token`), to run on a
+          subscription instead of the API. Pass this or the anthropic-*
+          identifiers, not both (decision 0033).
+        required: false
 
 permissions: {}
 
@@ -117,6 +129,7 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
+      claude-access: ${{ steps.credential.outputs.claude-access }} # federation or seat
       mode: ${{ steps.gate.outputs.mode }} # build, rework or cap
       pr: ${{ steps.gate.outputs.pr }}
       round: ${{ steps.gate.outputs.round }}
@@ -138,6 +151,18 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .hive
           persist-credentials: false
+
+      # Federation or a Claude Code seat, never both (decision 0033). Only
+      # whether there is a seat token reaches this job, never the token.
+      - name: Check the Claude credential
+        id: credential
+        env:
+          ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ inputs.anthropic-service-account-id }}
+          ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
+          HAS_SEAT_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: python3 .hive/scripts/hive_credential.py check --output "$GITHUB_OUTPUT"
 
       # Once per run, from the default branch at one fixed commit. An invalid
       # file fails the job here (scripts/hive_policy.py).
@@ -261,7 +286,7 @@ jobs:
     permissions:
       contents: read
       issues: read
-      id-token: write # federation; exchanged on the runner, never in the container
+      id-token: write # federation; exchanged on the runner, never in the container. Unused on a seat
     outputs:
       usage: ${{ steps.result.outputs.usage }}
     steps:
@@ -369,6 +394,8 @@ jobs:
           cache: false
 
       - name: Build the image, the network and the egress proxy
+        env:
+          CLAUDE_ACCESS: ${{ needs.gate.outputs.claude-access }}
         run: |
           ctx="$RUNNER_TEMP/image"
           mkdir -p "$ctx"
@@ -377,9 +404,12 @@ jobs:
           docker build -q --build-arg CLAUDE_CODE_VERSION="$CLAUDE_CODE_VERSION" -t "$IMAGE" "$ctx"
           # internal: no route out and no DNS. Only the proxy sits on both networks.
           docker network create --internal hive-int
-          docker run -d --name egress --network bridge -e ALLOW=api.anthropic.com \
-            -v "$PWD/.hive/builder/proxy.py:/proxy.py:ro" "$PROXY_IMAGE" python -u /proxy.py
-          docker network connect hive-int egress
+          # On a seat the proxy holds the token, so it starts after the setup.
+          if [ "$CLAUDE_ACCESS" != seat ]; then
+            docker run -d --name egress --network bridge -e ALLOW=api.anthropic.com \
+              -v "$PWD/.hive/builder/proxy.py:/proxy.py:ro" "$PROXY_IMAGE" python -u /proxy.py
+            docker network connect hive-int egress
+          fi
 
       # Before the AI, with network: the repository's own reviewed setup.
       - name: Set up tools and dependencies
@@ -430,7 +460,27 @@ jobs:
               ;;
           esac
 
+      # The one container that holds the seat token (decision 0033). Started
+      # only now: the setup above runs the repository's code on the bridge
+      # network, where it could reach this proxy and spend the seat.
+      - name: Start the seat proxy
+        if: needs.gate.outputs.claude-access == 'seat'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          docker run -d --name egress --network bridge -e CLAUDE_CODE_OAUTH_TOKEN \
+            -v "$PWD/.hive/builder/seat_proxy.py:/seat_proxy.py:ro" "$PROXY_IMAGE" python -u /seat_proxy.py
+          docker network connect hive-int egress
+          for _ in {1..20}; do
+            if docker logs egress 2>&1 | grep -q '^seat proxy on '; then exit 0; fi
+            sleep 0.5
+          done
+          echo "::error::The seat proxy did not start."
+          docker logs egress
+          exit 1
+
       - name: Exchange the federation token
+        if: needs.gate.outputs.claude-access == 'federation'
         env:
           ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
           ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
@@ -449,13 +499,26 @@ jobs:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ inputs.anthropic-service-account-id }}
           ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
+          CLAUDE_ACCESS: ${{ needs.gate.outputs.claude-access }}
           ISSUE: ${{ inputs.issue-number }}
           MAX_TURNS: ${{ inputs.max-turns }}
           ROUND: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.round || '' }}
         run: |
-          # A token lives about ten minutes; re-exchange every four.
-          refresh() { while sleep 240; do .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"; done; }
-          refresh &
+          if [ "$CLAUDE_ACCESS" = seat ]; then
+            # The placeholder makes Claude Code act as a seat; the proxy
+            # swaps in the real token.
+            access=(-e ANTHROPIC_BASE_URL=http://egress:8080
+              -e CLAUDE_CODE_OAUTH_TOKEN=held-by-the-seat-proxy)
+            settings=()
+          else
+            # A token lives about ten minutes; re-exchange every four.
+            refresh() { while sleep 240; do .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"; done; }
+            refresh &
+            access=(-e HTTPS_PROXY=http://egress:8080
+              -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000
+              -v "$RUNNER_TEMP/hive-run:/run/hive:ro")
+            settings=(--settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}')
+          fi
           base=$(cat out/patch-base)
           task="Run the Builder for issue #$ISSUE."
           [ -n "$ROUND" ] && task="Run the Builder's rework, round $ROUND, for issue #$ISSUE. The review is in the context file's pull_request section."
@@ -468,16 +531,13 @@ jobs:
           Overlay: /work/.github/hive/builder.md (may not exist)
           Base commit: $base
           Return the structured output."
-          docker run --rm --network hive-int -e HTTPS_PROXY=http://egress:8080 \
-            -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000 -e UV_OFFLINE=1 \
-            -v "$RUNNER_TEMP/hive-run:/run/hive:ro" \
+          docker run --rm --network hive-int "${access[@]}" -e UV_OFFLINE=1 \
             -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache \
             -v "$PWD/.hive/plugin:/hive/plugin:ro" -v "$PWD/.plugins:/plugins:ro" \
             -w /work "$IMAGE" \
             claude -p "$prompt" --output-format stream-json --verbose \
-              --settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}' \
-              --setting-sources user --strict-mcp-config \
+              "${settings[@]}" --setting-sources user --strict-mcp-config \
               --plugin-dir /hive/plugin --plugin-dir /plugins/plugins/delivery \
               --agent hive:builder \
               --append-system-prompt-file /hive/plugin/standards/writing.md \

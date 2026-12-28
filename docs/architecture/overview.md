@@ -154,14 +154,17 @@ stay the only state.
 Controls enforced outside the prompt:
 
 - Per-job token permissions; the AI's job can't write.
-- `--tools Read,Glob,Grep` and `--setting-sources user` (none of the
-  repository's Claude settings or hooks).
+- `--tools Read,Glob,Grep`, nothing under `/proc`, and
+  `--setting-sources user` (none of the repository's Claude settings or
+  hooks).
 - The reviewers replace the head's `CLAUDE.md`, `CLAUDE.local.md` and
   `AGENTS.md` with the default branch's copies before the model starts,
   in every mode; the list grows if Claude Code loads another name
   ([flows](flows.md#what-the-reviewers-can-read)).
 - Turn limit and job timeouts.
-- Workload identity federation: no stored Claude credential.
+- Workload identity federation: no stored Claude credential. A repository
+  that runs on a Claude Code seat stores one, which the Builder's session
+  never holds ([0033](../decisions/0033-claude-code-seat.md)).
 - One concurrent run per issue.
 - The [pre-screen](pre-screen.md) and a rate limit on new issues, before
   any token is spent.
