@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.5.22](https://github.com/cacack/hive/compare/v0.5.21...v0.5.22) (2026-12-28)
+
+
+### Features
+
+* **reconciler:** record every change to the stop switch ([fc1ccba](https://github.com/cacack/hive/commit/fc1ccba240a0456a6c0aa0130a9b553cb9c42bc6))
+
+
+### Bug Fixes
+
+* **builder:** check the paths git applies, and read conflicts without writing files ([2f3623c](https://github.com/cacack/hive/commit/2f3623cc32499e3b890c69fc259e23e805b360ad))
+* **builder:** keep the Claude token out of the session's container ([a630fd1](https://github.com/cacack/hive/commit/a630fd1b51875ac9c3b220beb797e9f58aead576))
+* **builder:** read a conflict as bytes, and steadier patch and reader checks ([e7c1bda](https://github.com/cacack/hive/commit/e7c1bda47fb5e027026c05da2fc78602ff6810b7))
+* **builder:** the runner runs no git on files a container wrote ([303a1ec](https://github.com/cacack/hive/commit/303a1ec9643d9d0b68a1568ceac88618dc88d0c3))
+* keep stopped issues out of every session, and unseen text out of a release ([21de260](https://github.com/cacack/hive/commit/21de2600106ba9d8ebf7d69a398c5fdf9492a1fe))
+* read as shown for every role, and a sturdier patch step ([a4306ee](https://github.com/cacack/hive/commit/a4306eed815a0674078799e6efb516ccbfe0d120))
+* screen model output for credential shapes before it leaves a think job ([36d5043](https://github.com/cacack/hive/commit/36d5043fe7b82ed4d7ef36d3c2c2dd58561dfad3))
+* the Builder, the Inspector and the Judge read each text as its page shows it ([5f2f3bd](https://github.com/cacack/hive/commit/5f2f3bd94e56de21a9ea732ca76feaac284a757f))
+* the Builder, the Inspector and the Judge read what a person approved ([e2c5dcb](https://github.com/cacack/hive/commit/e2c5dcb9c0097cfe92d067b91a5213f8ad2f42c2))
+* **think:** keep the file tools inside the workspace ([6890185](https://github.com/cacack/hive/commit/68901854b4feabe5e483574649a04ea1b83dd6a4))
+* tighten the approval rule and keep the runner's git data from containers ([6609802](https://github.com/cacack/hive/commit/6609802b6d8389bf006f9ad136bcf280a9fd3b38))
+* tighten what each role reads and what the Builder's runner touches ([27bcc82](https://github.com/cacack/hive/commit/27bcc82758af311e8b248dd3672ceabde1baf32a))
+
+
+### Documentation
+
+* fix a link in decision 0034 ([5939d37](https://github.com/cacack/hive/commit/5939d3719e01a9e72451278c960419ea05271f8b))
+
 ## [0.5.21](https://github.com/cacack/hive/compare/v0.5.20...v0.5.21) (2026-12-24)
 
 

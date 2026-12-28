@@ -24,7 +24,7 @@ import sys
 
 import hive_secrets
 
-VERSION = "0.5.21"  # x-release-please-version
+VERSION = "0.5.22"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
 FOOTER = "<sub>Automated · a maintainer decides · [Workflow run]({run_url})</sub>"
 
