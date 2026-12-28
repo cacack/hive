@@ -191,32 +191,41 @@ class Rank(unittest.TestCase):
                          result["comment"]).group(1)
 
     def test_a_blocker_both_name_is_printed_once(self):
-        for text in ("blocked by #2", "Blocked by #2."):
+        for text in ("blocked by #2", "Blocked by #2.", "blocked by #2;"):
             with self.subTest(text):
-                self.assertEqual(self.blocked_line(text), text)
+                self.assertEqual(self.blocked_line(text), "blocked by #2")
 
-    def test_the_models_fuller_text_replaces_the_scripts_copy(self):
+    def test_the_models_fuller_text_follows_the_scripts_blocker(self):
         for text in ("blocked by #2, which changes the gate",
-                     "blocked by #2; needs a design",
-                     "Needs a design; blocked by #2"):
-            with self.subTest(text):
-                self.assertEqual(self.blocked_line(text), text)
-
-    def test_only_the_repeated_script_blocker_is_dropped(self):
-        data = reply(node(1, comments=[{"author": {"__typename": "Bot"},
-                                        "body": PLANNER_ASKS}], blocked_by=[2]),
-                     node(2))
-        comment = plan(ranking(entry(1, blocker="blocked by #2"), entry(2)),
-                       data)["comment"]
-        self.assertIn("**Blocked:** 2 Planner questions unanswered; "
-                      "blocked by #2\n", comment)
-
-    def test_a_longer_issue_number_is_not_the_same_blocker(self):
-        # "&#49;" shows as "1".
-        for text in ("blocked by #21", "blocked by #2&#49;"):
+                     "blocked by #2 is already resolved",
+                     "blocked by #21"):
             with self.subTest(text):
                 self.assertEqual(self.blocked_line(text),
                                  f"blocked by #2; {text}")
+
+    def test_only_the_repeated_clause_of_the_models_text_is_dropped(self):
+        for text in ("blocked by #2; needs a design",
+                     "needs a design; Blocked by #2."):
+            with self.subTest(text):
+                self.assertEqual(self.blocked_line(text),
+                                 "blocked by #2; needs a design")
+
+    def test_every_script_blocker_prints_once_when_the_model_repeats_one(self):
+        data = reply(node(1, comments=[{"author": {"__typename": "Bot"},
+                                        "body": PLANNER_ASKS}], blocked_by=[2]),
+                     node(2))
+        for text in ("blocked by #2", "2 planner questions unanswered."):
+            with self.subTest(text):
+                comment = plan(ranking(entry(1, blocker=text), entry(2)),
+                               data)["comment"]
+                self.assertIn("**Blocked:** 2 Planner questions unanswered; "
+                              "blocked by #2\n", comment)
+
+    def test_punctuation_is_kept_when_the_script_has_no_blocker(self):
+        result = plan(ranking(entry(1, blocker="."), entry(2)),
+                      reply(node(1), node(2)))
+        self.assertIn("#1: Fits the roadmap. **Blocked:** .\n",
+                      result["comment"])
 
     def test_an_issue_the_model_leaves_out_is_still_listed(self):
         # #5 (value:high) is missing; it lands in its label group, after the

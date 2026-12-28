@@ -146,12 +146,12 @@ The Product owner posts only on its standing issue
 fixed `**Summary.**` label. The key points are the ranked issues, one
 numbered line each that the frame starts with `#N:`, then the model's
 reason and, after a fixed `**Blocked:**` label, any blocker: the script's
-own facts first, then the model's. A fact that opens one of the model's
-clauses is left to the model's wording, so it prints once. An issue the
-model left out is still listed, with the frame's reason "Not ranked by the
-Product owner." The next run reads those numbers back from the App's latest
-comment and posts nothing when they match. A rejection posts nothing: the run
-fails instead.
+own facts first, then the model's. A model clause, split at semicolons, that
+only repeats a script fact is dropped, ignoring case and a final period. A
+clause that says more stays whole. An issue the model left out is still
+listed, with the frame's reason "Not ranked by the Product owner." The next run
+reads those numbers back from the App's latest comment and posts nothing
+when they match. A rejection posts nothing: the run fails instead.
 
 | Post | Headline | Action needed |
 | --- | --- | --- |

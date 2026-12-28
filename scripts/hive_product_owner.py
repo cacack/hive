@@ -242,16 +242,16 @@ def order(entries, rankable, known):
 
 
 def blocker_text(script_facts, model_text):
-    """The script's blocker facts, then the model's text. A fact that opens
-    one of the model's ";"-separated clauses, in any case, is left to the
-    model's wording, which may say more, so it prints once."""
-    clauses = [c.strip() for c in model_text.split(";")]
-    # Not before a word character, so "#2" does not open "#21", or before
-    # "&", which can start an entity that shows as one.
-    kept = [fact for fact in script_facts.split("; ")
-            if not any(re.match(re.escape(fact) + r"(?![\w&])", c, re.IGNORECASE)
-                       for c in clauses)]
-    return "; ".join(x for x in (*kept, model_text) if x)
+    """The script's blocker facts, then the model's text without the
+    ";"-separated clauses that only repeat a fact, ignoring case and a final
+    period. A clause that says more than a fact stays whole."""
+    def key(clause):
+        return clause.strip().removesuffix(".").casefold()
+
+    # No facts means nothing to repeat, not an empty one.
+    fact_keys = {key(fact) for fact in script_facts.split("; ") if fact}
+    said = ";".join(c for c in model_text.split(";") if key(c) not in fact_keys)
+    return "; ".join(x for x in (script_facts, said.strip()) if x)
 
 
 def limit_note(count, limit):
@@ -271,6 +271,7 @@ def render(clean, known, run_url, in_flight_count=0, max_in_flight=0):
              + limit_note(in_flight_count, max_in_flight), "",
              f"**Summary.** {clean['summary']}", ""]
     for at, e in enumerate(clean["ranking"], 1):
+        # The script's verified facts first; the model's text cannot hide them.
         blocker = blocker_text(known.get(e["number"], ""), e["blocker"])
         tail = f" **Blocked:** {blocker}" if blocker else ""
         lines.append(f"{at}. #{e['number']}: {e['reason']}{tail}")
