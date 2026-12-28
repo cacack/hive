@@ -183,6 +183,41 @@ class Rank(unittest.TestCase):
         self.assertIn("2. #1: Fits the roadmap. **Blocked:** blocked by #2; "
                       "Needs a design.", result["comment"])
 
+    def blocked_line(self, blocker):
+        """The rendered blocker of #1, which the script finds blocked by #2."""
+        data = reply(node(1, blocked_by=[2]), node(2))
+        result = plan(ranking(entry(1, blocker=blocker), entry(2)), data)
+        return re.search(r"#1: .*\*\*Blocked:\*\* (.*)",
+                         result["comment"]).group(1)
+
+    def test_a_blocker_both_name_is_printed_once(self):
+        for text in ("blocked by #2", "Blocked by #2."):
+            with self.subTest(text):
+                self.assertEqual(self.blocked_line(text), text)
+
+    def test_the_models_fuller_text_replaces_the_scripts_copy(self):
+        for text in ("blocked by #2, which changes the gate",
+                     "blocked by #2; needs a design",
+                     "Needs a design; blocked by #2"):
+            with self.subTest(text):
+                self.assertEqual(self.blocked_line(text), text)
+
+    def test_only_the_repeated_script_blocker_is_dropped(self):
+        data = reply(node(1, comments=[{"author": {"__typename": "Bot"},
+                                        "body": PLANNER_ASKS}], blocked_by=[2]),
+                     node(2))
+        comment = plan(ranking(entry(1, blocker="blocked by #2"), entry(2)),
+                       data)["comment"]
+        self.assertIn("**Blocked:** 2 Planner questions unanswered; "
+                      "blocked by #2\n", comment)
+
+    def test_a_longer_issue_number_is_not_the_same_blocker(self):
+        # "&#49;" shows as "1".
+        for text in ("blocked by #21", "blocked by #2&#49;"):
+            with self.subTest(text):
+                self.assertEqual(self.blocked_line(text),
+                                 f"blocked by #2; {text}")
+
     def test_an_issue_the_model_leaves_out_is_still_listed(self):
         # #5 (value:high) is missing; it lands in its label group, after the
         # tie the model did rank, with the frame's reason.

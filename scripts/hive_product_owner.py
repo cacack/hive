@@ -241,6 +241,19 @@ def order(entries, rankable, known):
                                           rank(rankable[e["number"]])))
 
 
+def blocker_text(script_facts, model_text):
+    """The script's blocker facts, then the model's text. A fact that opens
+    one of the model's ";"-separated clauses, in any case, is left to the
+    model's wording, which may say more, so it prints once."""
+    clauses = [c.strip() for c in model_text.split(";")]
+    # Not before a word character, so "#2" does not open "#21", or before
+    # "&", which can start an entity that shows as one.
+    kept = [fact for fact in script_facts.split("; ")
+            if not any(re.match(re.escape(fact) + r"(?![\w&])", c, re.IGNORECASE)
+                       for c in clauses)]
+    return "; ".join(x for x in (*kept, model_text) if x)
+
+
 def limit_note(count, limit):
     why = hb.limit_reason(count, limit)
     return f" {why[0].upper()}{why[1:]}, so a new `ready` waits for a slot." if why else ""
@@ -258,9 +271,7 @@ def render(clean, known, run_url, in_flight_count=0, max_in_flight=0):
              + limit_note(in_flight_count, max_in_flight), "",
              f"**Summary.** {clean['summary']}", ""]
     for at, e in enumerate(clean["ranking"], 1):
-        # The script's verified facts first; the model's text cannot hide them.
-        blocker = "; ".join(x for x in (known.get(e["number"], ""), e["blocker"])
-                            if x)
+        blocker = blocker_text(known.get(e["number"], ""), e["blocker"])
         tail = f" **Blocked:** {blocker}" if blocker else ""
         lines.append(f"{at}. #{e['number']}: {e['reason']}{tail}")
     lines += ["", FOOTER.format(run_url=run_url)]
