@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.23](https://github.com/cacack/hive/compare/v0.5.22...v0.5.23) (2026-12-28)
+
+
+### Bug Fixes
+
+* always print the Product owner script's own blockers ([551d4ba](https://github.com/cacack/hive/commit/551d4ba84d3063439ebd603b73617a321643a13c))
+* print a Product owner blocker once when the model repeats it ([93f6309](https://github.com/cacack/hive/commit/93f63091cd1292e53bcb801e0b5d0173ea7677fd))
+
 ## [0.5.22](https://github.com/cacack/hive/compare/v0.5.21...v0.5.22) (2026-12-28)
 
 
