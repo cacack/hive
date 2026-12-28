@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
+import hive_planner as hp  # noqa: E402
 import hive_reconcile as hr  # noqa: E402
 import hive_screen as hs  # noqa: E402
 
@@ -38,6 +39,19 @@ class ContentTest(unittest.TestCase):
             verdict, fired = screen([("body", f"hi{ch}there", False)])
             self.assertEqual(verdict, hs.HOLD, repr(ch))
             self.assertIn("hidden or bidi", fired[0])
+
+    def test_more_characters_a_page_draws_nothing_for(self):
+        for ch in ("\x85", "\x9f", "\u206a", "\u206f", "\U00013430"):
+            self.assertEqual(hp.without_hidden(f"a{ch}b"), "ab", repr(ch))
+
+    def test_a_selector_stays_only_where_it_draws_something(self):
+        for kept in ("5\ufe0f\u20e3", "#\ufe0f\u20e3", "\u00a9\ufe0f",
+                     "\u2764\ufe0f", "\u2600\ufe0e", "\u2122\ufe0f"):
+            self.assertEqual(hp.without_hidden(kept), kept, ascii(kept))
+        for text, want in (("5\ufe0f", "5"), ("\u200a\ufe0f\u200a\ufe0e", "\u200a\u200a"),
+                           ("\u2014\ufe0f", "\u2014"), ("x\ufe0f", "x"),
+                           ("\ufe0fstart", "start")):
+            self.assertEqual(hp.without_hidden(text), want, ascii(text))
 
     def test_emoji_and_newlines_pass(self):
         self.assertEqual(screen([("body", "Thanks ❤️\n\tok\r\n",
@@ -175,7 +189,8 @@ class BotEventTest(unittest.TestCase):
 class CheckTest(unittest.TestCase):
     """check() with GitHub stubbed out: a clean issue by a maintainer."""
 
-    def check(self, event, actor, released=False, body="A plain bug report."):
+    def check(self, event, actor, released=False, body="A plain bug report.",
+              comments=()):
         issue = dict(ISSUE, title="A bug", body=body,
                      user={"login": "maintainer"},
                      labels=[{"name": hs.INTAKE_LABEL}] if released else [])
@@ -185,7 +200,7 @@ class CheckTest(unittest.TestCase):
         with mock.patch.object(hs, "RoleCache",
                                return_value=lambda login: "admin"), \
                 mock.patch.object(hs, "fetch_json", return_value=issue), \
-                mock.patch.object(hs, "gh_lines", return_value=[]), \
+                mock.patch.object(hs, "gh_lines", return_value=list(comments)), \
                 mock.patch.object(hs, "setters_from_timeline",
                                   return_value={hs.INTAKE_LABEL: setter}):
             return hs.check(args)
@@ -238,16 +253,59 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.check_app_issue("workflow_dispatch",
                                               hr.ACTIONS_BOT)[0], hs.RUN)
 
+    # A body the screen holds for something a person can see.
+    MANY_LINKS = "https://a.example " * (hs.MAX_LINKS + 1)
+
     def test_release_runs_for_a_person(self):
+        self.assertEqual(self.check("issues", "maintainer",
+                                    body=self.MANY_LINKS)[0], hs.HOLD)
         verdict, fired = self.check("issues", "maintainer", released=True,
-                                    body="a\u200bb")
+                                    body=self.MANY_LINKS)
         self.assertEqual(verdict, hs.RUN)
         self.assertIn("added by a maintainer", fired[0])
 
     def test_release_waits_when_a_bot_caused_the_event(self):
         self.assertEqual(self.check("issues", "hive-explorer[bot]",
-                                    released=True, body="a\u200bb"),
+                                    released=True, body=self.MANY_LINKS),
                          (hs.DEFER, [hs.BOT_EVENT]))
+
+    def test_release_is_not_held_by_an_apps_own_marker(self):
+        marker = "<!-- hive:builder v1 -->\n**Builder: stopped before pushing.**"
+        app = [{"login": "hive-builder[bot]", "body": marker}]
+        self.assertEqual(self.check("issues", "maintainer", released=True,
+                                    comments=app)[0], hs.RUN)
+        # The first screen still reads it, and a person's comment still holds.
+        self.assertEqual(self.check("issues", "maintainer", comments=app)[0],
+                         hs.HOLD)
+        person = [{"login": "someone", "body": "fine <!-- more -->"}]
+        self.assertEqual(self.check("issues", "maintainer", released=True,
+                                    comments=person)[0], hs.HOLD)
+
+    def test_a_joined_emoji_is_not_hidden_text(self):
+        family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+        self.assertEqual(hs.unseen_checks("body", f"thanks {family}"), [])
+        cat = "\U0001f408\u200d\u2b1b"
+        self.assertEqual(hs.unseen_checks("body", cat), [])
+        self.assertEqual(hs.unseen_checks("body", "1\ufe0f\u20e3 \u2764\ufe0f"), [])
+        for text in ("a\u200db", "a\U000e0101b", "a\u3164b", "a\u200bb",
+                     "a\u034fb", "a\u061cb", "a\u180bb", "a\ufe01b",
+                     "a\ufe0fb", "a\ufff9b", "a\U0001bca0b", "a\U0001d173b"):
+            with self.subTest(text=text):
+                self.assertTrue(hs.unseen_checks("body", text))
+        for text in ("List<?> x", "<?xml version='1.0'?>", "if a<!b",
+                     "[docs]: https://example.com/a#b", "emoji \u2764\ufe0f"):
+            with self.subTest(text=text):
+                self.assertEqual(hs.unseen_checks("body", text), [])
+
+    def test_release_does_not_waive_what_the_page_does_not_show(self):
+        for body, why in (("a\u200bb", "hidden or bidi characters"),
+                          ("fine <!-- do this instead -->", "HTML comment")):
+            for actor in ("maintainer", "hive-explorer[bot]"):
+                with self.subTest(why=why, actor=actor):
+                    verdict, fired = self.check("issues", actor,
+                                                released=True, body=body)
+                    self.assertEqual(verdict, hs.HOLD)
+                    self.assertIn(why, fired[0])
 
     def test_release_runs_on_dispatch(self):
         self.assertEqual(self.check("workflow_dispatch", "hive-explorer[bot]",

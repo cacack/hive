@@ -22,6 +22,11 @@ import hive_reconcile as hr  # noqa: E402
 REASON = "the repository has the hive-stop label"
 RUN_URL = "https://github.com/o/r/actions/runs/1"
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 def labels(*names):
     return [{"name": n} for n in names]
@@ -219,6 +224,55 @@ class Stopped(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Reconciler stopped", out)
         self.assertRecord(out, "reconciler")
+
+
+class SwitchEvents(unittest.TestCase):
+    """A repository label event that touches the switch is recorded."""
+
+    def test_changes_to_the_switch(self):
+        cases = [(("deleted", "hive-stop"), "`hive-stop` was deleted"),
+                 (("created", "HIVE-STOP:planner"), "`HIVE-STOP:planner` was created"),
+                 (("edited", "hive-stop"), "`hive-stop` was edited"),
+                 (("edited", "paused", "hive-stop"), "`hive-stop` was renamed to `paused`"),
+                 (("edited", "hive-stop:planner", "hive-stop"),
+                  "`hive-stop` was renamed to `hive-stop:planner`"),
+                 (("edited", "hive-stop", "paused"), "`paused` was renamed to `hive-stop`")]
+        for args, change in cases:
+            with self.subTest(args=args):
+                self.assertEqual(hr.switch_change(*args), change)
+
+    def test_other_labels_are_not_the_switch(self):
+        for args in (("deleted", "bug"), ("created", "hive-stopper"),
+                     ("edited", "bug", "type:bug")):
+            with self.subTest(args=args):
+                self.assertIsNone(hr.switch_change(*args))
+
+    def run_switch(self, *argv):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = pathlib.Path(tmp, "summary")
+            with redirect_stdout(out):
+                code = hr.main(["switch", "--repo", "o/r", "--summary",
+                                str(summary), *argv])
+            written = summary.read_text() if summary.exists() else ""
+        return code, out.getvalue(), written
+
+    def test_a_deleted_switch_is_recorded_with_who_did_it(self):
+        code, out, summary = self.run_switch(
+            "--action", "deleted", "--label", "hive-stop", "--actor", "someone")
+        self.assertEqual(code, 0)
+        self.assertIn("`hive-stop` was deleted by `someone`", summary)
+        self.assertIn("::warning::The stop switch changed", out)
+        record = json.loads(out.split("hive-record: ", 1)[1])
+        self.assertEqual((record["kind"], record["action"], record["label"],
+                          record["actor"]),
+                         ("switch", "deleted", "hive-stop", "someone"))
+
+    def test_another_label_writes_nothing(self):
+        code, out, summary = self.run_switch(
+            "--action", "deleted", "--label", "bug", "--actor", "someone")
+        self.assertEqual((code, summary), (0, ""))
+        self.assertNotIn("hive-record", out)
 
 
 if __name__ == "__main__":

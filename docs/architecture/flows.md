@@ -210,12 +210,13 @@ the Product owner. Anything else gets no token
 spend limit is the ceiling on cost.
 
 The Builder differs because its session has Bash. The runner makes the
-exchange and writes the token to a file; the container mounts that file
-read-only and Claude Code reads it through a key helper. The runner
-re-exchanges every four minutes. The container has no GitHub token and no
-way to request an identity token, and its only route out is a proxy that
-allows the Claude API alone
-([0011](../decisions/0011-builder-container-and-handoff.md)).
+exchange and writes the token to a file, and re-exchanges every four
+minutes. Only the credential proxy's container mounts that file. The
+session's container holds no token of any kind and no way to request
+one: it sends its Claude API calls to that proxy, which adds the token
+and forwards the Messages API alone, and it has no other route out
+([0011](../decisions/0011-builder-container-and-handoff.md),
+[0033](../decisions/0033-builder-credential-proxy.md)).
 
 ### GitHub: a job token to read, an App token to write
 
@@ -298,6 +299,9 @@ and where they run:
 | A recommendation that becomes an issue | The Explorer's act script, after its checks ([below](#the-explorers-issues)). The model's output opens nothing by itself | Explorer act job |
 | A ranking that becomes a comment | The Product owner's act script, after its checks ([below](#the-product-owners-ranking)). The model's output posts nothing by itself | Product owner act job |
 | A merge | The Judge App, after the scripted veto, under the repository's own branch rules | Judge act job and GitHub |
+| A comment on the issue, for the Builder, the Inspector and the Judge | One written, and last edited, before a person with write access last added `ready` or `rework`, and not hidden since. Later ones are left out, whoever wrote them ([0034](../decisions/0034-read-what-was-approved.md)) | Each role's context step |
+| A review or comment on the pull request, for a rework | The App the policy file names in `apps.inspector` or `apps.judge`; the review a maintainer's request named; or anything that stood there when a person added `rework` | Builder context step |
+| A title or body changed after that approval | Nothing: the Builder's gate moves the issue to `needs-human`, a context step fails, and a merge ruling is held for a person | Builder gate, each role's context step, Judge act job |
 | A federation token | A listed repository, default branch, allowed event, hive workflow | The federation rule |
 
 Two things follow that are easy to miss:

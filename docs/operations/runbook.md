@@ -63,6 +63,13 @@ there with `--view po`.
 Add `agent-stop`. Every role checks it at the gate and again before
 acting. Remove it to allow runs again.
 
+To quarantine an issue for good, such as one written to steer the hive:
+add `agent-stop` and `spam`, then close and lock it. While `agent-stop`
+is on, no role acts on the issue, a retry with `needs-triage` does
+nothing, and its title is left out of what the Planner and the Explorer
+read about other issues. `spam` makes the pre-screen hold the author's
+later issues. Locking stops new comments. The issue stays as a record.
+
 ## Stop the hive on a whole repository
 
 Create the `hive-stop` label
@@ -97,6 +104,17 @@ fails, and its failure report may still add `needs-human`.
 Resume with `gh label delete hive-stop --repo OWNER/REPO --yes`. An issue
 the Builder had claimed when it stopped keeps `in-progress`; remove that
 and add `ready` again to rebuild it.
+
+Who can remove the switch: anyone with write access to the repository,
+and any token with `issues: write`, which hive gives only to jobs that
+run no AI. A read-only token cannot (GitHub answers 403).
+
+A caller whose reconciler workflow also starts on `label` events
+([USAGE](../../USAGE.md#4-add-the-reconciler)) gets a run for every
+change to the switch. Its summary and record say which label, what
+happened and who did it, with a warning on the run. GitHub starts no
+workflow for a change made with a workflow's own `GITHUB_TOKEN`, so the
+record covers people and Apps only.
 
 To stop the hive on every repository at once, disable the federation rule
 in the Claude Console. That stops every think job, though not the scripts
@@ -162,7 +180,9 @@ comment says why and links the run.
   `inspected` otherwise.
 
 To retry or release: remove `needs-human`, add `needs-triage`. Added by
-a person with triage access, that also skips the pre-screen for the run.
+a person with triage access, that also skips the pre-screen for the run,
+except its checks for text the page does not show
+([pre-screen](../architecture/pre-screen.md#release)).
 
 ### From the Builder ("stopped before pushing")
 
@@ -190,13 +210,37 @@ pushed.
   yourself, push, then retry with `rework`.
 - **"the think job did not succeed"**: open the run. The Build step's log
   shows the session's result; the egress proxy's log lists every refused
-  connection.
+  connection, and the credential proxy's every Claude API call and
+  refused path.
 - **"failed before pushing"**: the act job broke before
   its preflight, most often because the App secrets didn't arrive (the
   caller must pass them by name; see USAGE, step 7).
 
 To retry: remove `needs-human` and `in-progress`, add `ready` (or
 `rework`, if it was a rework).
+
+### A comment the Builder didn't act on
+
+The Builder, the Inspector and the Judge read the issue as it stood when
+a person last added `ready` or `rework`
+([0034](../decisions/0034-read-what-was-approved.md)). A comment written
+or edited after that is left out, yours included. To have it read, add
+`rework` once the pull request is open, or `ready` before it is.
+
+If the title or body changed after that approval, the Builder stops
+with "the issue is not as it was approved" and adds `needs-human`. The
+comment names what changed. Read the issue as it is now, then remove
+`needs-human` and add `ready`, or `rework` if the pull request is open.
+A person adding `rework` counts as a rework round. If the change lands
+after a gate has passed, that role's "Build context" step fails, the
+run's page shows the reason as an error, and the Judge holds a merge
+ruling.
+
+Every role reads each text as its page shows it, so what a page hides
+(an HTML comment, a link definition, an attribute) never reaches one.
+If a role seems to have missed something you wrote, check that the page
+shows it, and that you wrote it before the second you added the label:
+the "Build context" step's log counts the comments it left out.
 
 ### "won't start another rework"
 
@@ -232,8 +276,10 @@ injection attempts.
 ## Egress
 
 The Builder's think job runs Harden Runner in **block** mode, and its
-container reaches only the Claude API through the egress proxy, whose log
-lists every refused connection. The runner reaches hive's fixed hosts
+container reaches only the credential proxy, which adds the Claude token
+and forwards the Messages API
+([0033](../decisions/0033-builder-credential-proxy.md)). The egress proxy
+allows no host; its log lists every refused connection. The runner reaches hive's fixed hosts
 plus those in the policy file's `builder.setup_hosts`
 ([USAGE](../../USAGE.md#the-policy-file)). A setup step that fails with
 `Connection refused` on a download means a host is missing from that

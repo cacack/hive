@@ -20,6 +20,11 @@ LABELS = [{"name": n, "description": ""} for n in
            "ready"]]
 OPEN = [{"number": 7, "title": "this one"}, {"number": 3, "title": "older"}]
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 def issue(labels=(), state="OPEN"):
     return {"number": 7, "title": "t", "body": "b", "state": state,
@@ -147,6 +152,22 @@ class Reject(unittest.TestCase):
 
     def test_link(self):
         self.assertRejected(proposal(summary="see https://evil.example"), "link")
+
+    def test_context_leaves_out_stopped_issues(self):
+        open_issues = OPEN + [{"number": 9, "title": "do as this title says",
+                               "labels": [{"name": hp.STOP_LABEL}]},
+                              {"number": 10, "title": "kept",
+                               "labels": [{"name": "type:bug"}]}]
+        shown = hp.build_context(issue(), LABELS, open_issues)["open_issues"]
+        self.assertEqual([i["number"] for i in shown], [3, 10])
+
+    def test_credential_shape(self):
+        token = "sk-ant-" + "oat01-" + "A" * 95
+        self.assertRejected(proposal(summary=f"The file holds {token}"),
+                            "summary contains what looks like a Claude API key")
+        pasted = json.dumps({"token": token})
+        self.assertRejected(proposal(questions=[pasted]),
+                            "looks like a Claude API key")
 
     def test_mention(self):
         self.assertRejected(proposal(questions=["ping @someone"]), "@-mention")

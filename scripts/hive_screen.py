@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 
-from hive_planner import INTAKE_LABEL, emit_record
+from hive_planner import (INTAKE_LABEL, emit_record, unseen_checks)
 from hive_reconcile import (ACTIONS_BOT, RoleCache, actor_is_trusted, gh,
                             gh_lines, parse_time, setters_from_timeline)
 
@@ -34,12 +34,6 @@ RATE_WINDOW = dt.timedelta(hours=1)
 SPAM_LABEL = "spam"
 BOT_EVENT = "a bot caused this event, so the reconciler will pick it up"
 
-# Zero-width, bidi, invisible operators, BOM, tag characters, and control
-# characters other than tab and newlines. Not emoji variation selectors.
-HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f­​-‏"
-                    "‪-‮⁠-⁤⁦-⁩﻿"
-                    "\U000e0000-\U000e007f]")
-HTML_COMMENT = re.compile(r"<!--")
 # The bold headers hive's own comments start with.
 IMITATION = re.compile(r"\*\*(Planner|Reconciler|Pre-screen)\b", re.I)
 LINK = re.compile(r"https?://", re.I)
@@ -49,11 +43,7 @@ ATTACHMENT = re.compile(r"github\.com/user-attachments/|"
 
 def content_checks(where, text):
     """Checks for every author, maintainers included."""
-    fired = []
-    if HIDDEN.search(text):
-        fired.append(f"{where} has hidden or bidi characters")
-    if HTML_COMMENT.search(text):
-        fired.append(f"{where} has an HTML comment")
+    fired = unseen_checks(where, text)
     if IMITATION.search(text):
         fired.append(f"{where} imitates a hive comment")
     if len(text) > MAX_CHARS:
@@ -102,7 +92,8 @@ def rate_rank(number, created, recent_issues):
 
 def released_by_maintainer(setter):
     """True if a person with triage access, not a bot, added needs-triage
-    last: their release is the decision, so the screen stands aside."""
+    last: their release is the decision, so the screen stands aside for
+    everything but unseen_checks."""
     return bool(setter and setter.trusted and setter.actor != ACTIONS_BOT
                 and not setter.actor.endswith("[bot]"))
 
@@ -147,9 +138,12 @@ def fetch_json(path):
     return json.loads(gh("api", path))
 
 
-def fetch_issue_texts(repo, issue, role_of):
+def fetch_issue_texts(repo, issue, role_of, skip_bots=False):
     """Title, body and comments, each with whether its writer is trusted.
-    Comments by this repository's workflows are hive's own and skipped."""
+    Comments by this repository's workflows are hive's own and skipped.
+    `skip_bots` skips every App's comments: only an App installed on the
+    repository can comment as one, and hive's own Apps start their posts
+    with an HTML comment."""
     author = issue["user"]["login"]
     trusted = actor_is_trusted(author, role_of)
     texts = [("title", issue.get("title") or "", trusted),
@@ -158,7 +152,8 @@ def fetch_issue_texts(repo, issue, role_of):
                         f"repos/{repo}/issues/{issue['number']}/comments",
                         "--jq", ".[] | {login: .user.login, body: .body}")
     for i, c in enumerate(comments, start=1):
-        if c["login"] == ACTIONS_BOT:
+        if c["login"] == ACTIONS_BOT or (
+                skip_bots and c["login"].endswith("[bot]")):
             continue
         texts.append((f"comment {i}", c.get("body") or "",
                       actor_is_trusted(c["login"], role_of)))
@@ -200,6 +195,11 @@ def check(args):
         setter = setters_from_timeline(events, {INTAKE_LABEL},
                                        role_of).get(INTAKE_LABEL)
         if released_by_maintainer(setter):
+            unseen = [fired for where, text, _ in
+                      fetch_issue_texts(repo, issue, role_of, skip_bots=True)
+                      for fired in unseen_checks(where, text)]
+            if unseen:
+                return HOLD, unseen
             # The release still stands; a bot's event only delays the run.
             if bot_event:
                 return DEFER, [BOT_EVENT]

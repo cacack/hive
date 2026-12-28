@@ -243,7 +243,7 @@ jobs:
       pull-requests: read
       id-token: write # Workload identity federation to the Claude API
     outputs:
-      review: ${{ steps.claude.outputs.structured_output }}
+      review: ${{ steps.screen.outputs.json }}
       usage: ${{ steps.usage.outputs.json }}
       # Bump lens: what the upstream fetch found, written by a script
       # before the model starts. Empty when the fetch failed.
@@ -271,6 +271,7 @@ jobs:
 
       - name: Build context
         env:
+          DRY_RUN: ${{ inputs.dry-run }}
           GH_TOKEN: ${{ github.token }}
           SUBJECT_FLAG: ${{ needs.gate.outputs.subject-flag }}
           SUBJECT_NUMBER: ${{ needs.gate.outputs.subject-number }}
@@ -293,6 +294,7 @@ jobs:
           # by its issue's state, so that path stays as it was.
           flags=()
           [ "$MODE" != issue ] && flags+=(--head "$HEAD")
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           gh pr diff "$PR" --repo "$TARGET" > .hive-context/pr.diff
           python3 .hive/scripts/hive_inspector.py context --repo "$TARGET" "$SUBJECT_FLAG" "$SUBJECT_NUMBER" \
             --out .hive-context/context.json "${flags[@]}"
@@ -398,6 +400,10 @@ jobs:
           # The Builder App's `in-review` label starts this run, and the action
           # refuses bot actors it isn't told about. Only that one App.
           allowed_bots: ${{ needs.gate.outputs.builder-login }}
+          # The file tools refuse every path outside the workspace, symlinks
+          # included. This session reads the repository and its context,
+          # nothing else on the runner.
+          settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           prompt: |
             Run the Inspector for ${{ needs.gate.outputs.mode == 'bump' && format('pull request #{0}, a Dependabot dependency bump with no issue (the bump lens)', needs.gate.outputs.pr) || needs.gate.outputs.mode == 'pr' && format('pull request #{0}, which has no issue', needs.gate.outputs.pr) || format('issue #{0}, pull request #{1}', needs.gate.outputs.subject-number, needs.gate.outputs.pr) }}.
             Context file: .hive-context/context.json
@@ -417,6 +423,15 @@ jobs:
             --tools Read,Glob,Grep
             --allowedTools Read,Glob,Grep
             --json-schema '${{ steps.schema.outputs.json }}'
+
+      # The model's output leaves this job only through this step. If it
+      # holds a credential shape it is withheld and the job fails. Read from
+      # the execution file, never through `env:`, which the log echoes.
+      - name: Screen the output
+        id: screen
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: python3 .hive/scripts/hive_secrets.py screen --execution-file "$EXECUTION_FILE" --output "$GITHUB_OUTPUT"
 
       # Numbers and the session's error type only, as in the Planner.
       - name: Read usage

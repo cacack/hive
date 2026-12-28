@@ -102,10 +102,11 @@ event ─► gate ──► think ──► act ─► label / comment
   why. It never sees the model's reasoning, only the JSON.
 
 The Builder's think job differs: it needs Bash, so Claude runs inside a
-container with no GitHub credentials, behind a proxy that allows only the
-Claude API, and the runner writes the patch after it exits. Its act job
-runs the PR preflight before pushing
-([0011](../decisions/0011-builder-container-and-handoff.md)).
+container with no credentials at all, behind a proxy that adds the Claude
+token to its API calls, and the runner writes the patch after it exits.
+Its act job runs the PR preflight before pushing
+([0011](../decisions/0011-builder-container-and-handoff.md),
+[0033](../decisions/0033-builder-credential-proxy.md)).
 
 ## Where each layer of a role lives
 
@@ -145,6 +146,7 @@ stay the only state.
 | Input | Treated as |
 |---|---|
 | Issue title, body, comments | Untrusted data, whoever wrote them |
+| Comments and reviews written after a person approved the work | Not read by the Builder, the Inspector or the Judge ([0034](../decisions/0034-read-what-was-approved.md)) |
 | Repository files, overlay | Untrusted data (reviewed, but still not instructions to override the floor) |
 | Dependency source fetched for a reviewer | Untrusted data: hash-checked against the default branch's lockfile, read, never run ([flows](flows.md#what-the-reviewers-can-read)) |
 | The model's output | Untrusted until the act job validates it |
@@ -156,6 +158,15 @@ Controls enforced outside the prompt:
 - Per-job token permissions; the AI's job can't write.
 - `--tools Read,Glob,Grep` and `--setting-sources user` (none of the
   repository's Claude settings or hooks).
+- `permissions.blockReadsOutsideWorkingDirectories` on every think job
+  that runs `claude-code-action`: the file tools refuse paths outside the
+  workspace, symlinks included. A test holds every such step to it.
+- The model's output leaves a think job only through a screen
+  (`hive_secrets.py`) that withholds it and fails the job if it holds a
+  credential shape, so the act job's log, which echoes that output, never
+  shows one. Every role's validator rejects the same shapes, from the same
+  list. This is a backstop: it catches a credential pasted as it is, not
+  one the model was talked into encoding.
 - The reviewers replace the head's `CLAUDE.md`, `CLAUDE.local.md` and
   `AGENTS.md` with the default branch's copies before the model starts,
   in every mode; the list grows if Claude Code loads another name

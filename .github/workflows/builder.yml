@@ -9,8 +9,9 @@ name: Builder
 #   act    no AI, Builder App token     PR preflight, then push and open the
 #                                       pull request, or flag a human
 #
-# Claude runs only inside a container with no GitHub credentials, behind a
-# proxy that allows only the Claude API. See docs/decisions/0011.
+# Claude runs only inside a container with no GitHub credentials and no
+# Claude token. Its one way out is a proxy that adds the token and forwards
+# only Messages API calls. See docs/decisions/0011 and 0033.
 
 on:
   workflow_call:
@@ -117,7 +118,8 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.gate.outputs.run }}
-      mode: ${{ steps.gate.outputs.mode }} # build, rework or cap
+      mode: ${{ steps.gate.outputs.mode }} # build, rework, cap or changed
+      why: ${{ steps.gate.outputs.why }} # for changed
       pr: ${{ steps.gate.outputs.pr }}
       round: ${{ steps.gate.outputs.round }}
       protected-paths: ${{ steps.policy.outputs.protected-paths }}
@@ -238,6 +240,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
           MODE: ${{ needs.gate.outputs.mode }}
+          WHY: ${{ needs.gate.outputs.why }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           case "$MODE" in
@@ -248,12 +251,20 @@ jobs:
               python3 .hive/scripts/hive_builder.py post --kind cap --run-url "$RUN_URL" \
                 | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
               ;;
+            # The issue is not as a person approved it (decision 0034).
+            changed)
+              gh issue edit "$ISSUE" --repo "$TARGET" --remove-label ready --remove-label rework \
+                --remove-label triaged --add-label needs-human
+              python3 .hive/scripts/hive_builder.py post --kind changed --reason="$WHY" --run-url "$RUN_URL" \
+                | gh issue comment "$ISSUE" --repo "$TARGET" --body-file -
+              ;;
           esac
 
   think:
     needs: [gate, claim]
     if: >-
       always() && needs.gate.outputs.run == 'true' && needs.gate.outputs.mode != 'cap' &&
+      needs.gate.outputs.mode != 'changed' &&
       ((needs.claim.result == 'success' && needs.claim.outputs.stopped != 'true') ||
        (inputs.dry-run && needs.claim.result == 'skipped'))
     runs-on: ubuntu-latest
@@ -261,6 +272,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read # a rework's reviews and comments
       id-token: write # federation; exchanged on the runner, never in the container
     outputs:
       usage: ${{ steps.result.outputs.usage }}
@@ -341,11 +353,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ inputs.issue-number }}
           PR: ${{ needs.gate.outputs.mode == 'rework' && needs.gate.outputs.pr || '' }}
+          TRUSTED: ${{ needs.gate.outputs.trusted-reviewer-apps }}
+          REVIEW_URL: ${{ inputs.review-url }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           mkdir -p work/.hive-context out
           echo .hive-context/ >> work/.git/info/exclude
+          # The issue's comments as a person approved them, and for a rework
+          # only the reviews hive's own Apps or that approval cover.
+          flags=()
+          [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           python3 .hive/scripts/hive_builder.py context --repo "$TARGET" --issue "$ISSUE" \
-            ${PR:+--pr "$PR"} --out work/.hive-context/context.json
+            ${PR:+--pr "$PR"} --trusted-apps "$TRUSTED" --review-url "$REVIEW_URL" \
+            --out work/.hive-context/context.json "${flags[@]}"
           git -C work rev-parse HEAD > out/base-sha
           cp out/base-sha out/patch-base
 
@@ -360,6 +380,15 @@ jobs:
           branch=$(gh api "repos/$TARGET" --jq .default_branch)
           python3 .hive/scripts/hive_builder.py merge --workdir work \
             --ref "origin/$branch" --out out
+
+      # The containers below get build/, a copy. Git runs the programs a
+      # repository's config names, and a container can write that config, or
+      # plant another repository in the tree. So the rule for the rest of
+      # this job: the runner runs no git, and nothing else that acts on what
+      # it reads, in build/. work/ stays as the runner checked it out, for
+      # the checkout action's own cleanup and the conflict check below.
+      - name: Give the containers their own copy
+        run: cp -a work build
 
       - name: Install mise (copied into the image)
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -377,14 +406,16 @@ jobs:
           docker build -q --build-arg CLAUDE_CODE_VERSION="$CLAUDE_CODE_VERSION" -t "$IMAGE" "$ctx"
           # internal: no route out and no DNS. Only the proxy sits on both networks.
           docker network create --internal hive-int
-          docker run -d --name egress --network bridge -e ALLOW=api.anthropic.com \
+          # The session has no host to reach, so this proxy allows none. It
+          # stays for its log: a line for every connection it refuses.
+          docker run -d --name egress --network bridge -e ALLOW= \
             -v "$PWD/.hive/builder/proxy.py:/proxy.py:ro" "$PROXY_IMAGE" python -u /proxy.py
           docker network connect hive-int egress
 
       # Before the AI, with network: the repository's own reviewed setup.
       - name: Set up tools and dependencies
         run: |
-          docker run --rm -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+          docker run --rm -v "$PWD/build:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
             bash -c 'mise install && mise run setup'
 
@@ -393,7 +424,7 @@ jobs:
       - name: Check that the session can use mise.toml
         run: |
           docker run --rm --network none \
-            -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+            -v "$PWD/build:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache -w /work "$IMAGE" \
             bash -c 'mise env > /dev/null' || {
             echo "::error::The Builder's session could not load mise.toml. The mise error is above."
@@ -430,7 +461,10 @@ jobs:
               ;;
           esac
 
-      - name: Exchange the federation token
+      # The token goes to the credential proxy's container and nowhere
+      # else. The session's container gets a placeholder key and sends its
+      # Claude API calls to that proxy, which adds the token (decision 0033).
+      - name: Exchange the federation token and start the credential proxy
         env:
           ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
           ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
@@ -438,8 +472,11 @@ jobs:
           ANTHROPIC_WORKSPACE_ID: ${{ inputs.anthropic-workspace-id }}
         run: |
           mkdir -p "$RUNNER_TEMP/hive-run"
-          cp .hive/builder/key-helper.sh "$RUNNER_TEMP/hive-run/"
           .hive/builder/exchange.sh "$RUNNER_TEMP/hive-run/token"
+          docker run -d --name anthropic --network bridge -e TOKEN_FILE=/run/hive/token \
+            -v "$RUNNER_TEMP/hive-run:/run/hive:ro" \
+            -v "$PWD/.hive/builder/credential_proxy.py:/proxy.py:ro" "$PROXY_IMAGE" python -u /proxy.py
+          docker network connect hive-int anthropic
 
       - name: Build
         id: claude
@@ -468,15 +505,15 @@ jobs:
           Overlay: /work/.github/hive/builder.md (may not exist)
           Base commit: $base
           Return the structured output."
-          docker run --rm --network hive-int -e HTTPS_PROXY=http://egress:8080 \
-            -e CLAUDE_CODE_API_KEY_HELPER_TTL_MS=120000 -e UV_OFFLINE=1 \
-            -v "$RUNNER_TEMP/hive-run:/run/hive:ro" \
-            -v "$PWD/work:/work" -v mise-data:/home/builder/.local/share/mise \
+          docker run --rm --network hive-int \
+            -e HTTPS_PROXY=http://egress:8080 -e NO_PROXY=anthropic \
+            -e ANTHROPIC_BASE_URL=http://anthropic:8081 -e ANTHROPIC_API_KEY=placeholder \
+            -e UV_OFFLINE=1 \
+            -v "$PWD/build:/work" -v mise-data:/home/builder/.local/share/mise \
             -v uv-cache:/home/builder/.cache \
             -v "$PWD/.hive/plugin:/hive/plugin:ro" -v "$PWD/.plugins:/plugins:ro" \
             -w /work "$IMAGE" \
             claude -p "$prompt" --output-format stream-json --verbose \
-              --settings '{"apiKeyHelper": "/run/hive/key-helper.sh"}' \
               --setting-sources user --strict-mcp-config \
               --plugin-dir /hive/plugin --plugin-dir /plugins/plugins/delivery \
               --agent hive:builder \
@@ -487,19 +524,49 @@ jobs:
               --json-schema "$(jq -c . .hive/schemas/builder.schema.json)" \
             > "$RUNNER_TEMP/session.jsonl"
 
-      # The runner writes the patch from the workspace, not the model. The
-      # session's transcript stays in RUNNER_TEMP and never leaves this job:
-      # only the result entry and the error type are read from it, never
-      # message text.
+      # The patch is the workspace's difference from the base, not something
+      # the model wrote out. A container with no network and no token makes
+      # it, and the runner takes it as bytes on stdout: the runner runs no
+      # git in build/. The container's other output is dropped, since the
+      # log would act on a command printed there. The act job checks the
+      # patch before it uses it. The session's transcript stays in
+      # RUNNER_TEMP and never leaves this job: only the result entry and the
+      # error type are read from it, never message text.
       - name: Collect the result
         id: result
         if: always()
         run: |
           base=$(cat out/patch-base)
-          git -C work add -A
-          git -C work diff --cached --binary "$base" > out/builder.patch
-          git -C work diff --cached --stat "$base"
-          python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out
+          patch_failed=
+          # --init, so the time limit's signal ends the container. A lock
+          # the session left behind would stop git.
+          # Names as they are, not quoted: the checks read them as text.
+          status=0
+          # shellcheck disable=SC2016 # $1 is the container shell's, set by "$base"
+          timeout -k 10 300 docker run --rm --init --network none -v "$PWD/build:/work" -w /work "$IMAGE" \
+              bash -c 'rm -f .git/index.lock; git add -A >&2 && git -c core.quotePath=false diff --cached --binary "$1"' _ "$base" \
+              > out/builder.patch 2> "$RUNNER_TEMP/patch.err" || status=$?
+          if [ "$status" -ne 0 ]; then
+            : > out/builder.patch
+            patch_failed=1
+            if [ "$status" -eq 124 ]; then echo "patch: failed (time limit)"; fi
+            if [ "$status" -eq 137 ]; then echo "patch: failed (killed: the time limit, or out of memory)"; fi
+            # The container's own words stay out of the log: only which
+            # known cause they name, and how much there was.
+            for cause in 'index.lock' 'dubious ownership' 'Permission denied' 'No space left' 'bad object'; do
+              if grep -qF "$cause" "$RUNNER_TEMP/patch.err"; then echo "patch: failed ($cause)"; fi
+            done
+            echo "patch: failed, $(wc -c < "$RUNNER_TEMP/patch.err") bytes of error output not shown"
+          fi
+          echo "patch: $(wc -c < out/builder.patch) bytes, $(grep -c '^diff --git ' out/builder.patch || true) file(s)"
+          # Did the session resolve the merge's conflicts? Git applies the
+          # patch to an index of its own and the answer is read from git's
+          # objects, so no file of work/ takes the session's content. A
+          # patch that doesn't apply leaves every conflict unresolved.
+          if [ -s out/conflicts ]; then
+            python3 .hive/scripts/hive_builder.py unresolved --workdir work --out out \
+              --patch out/builder.patch
+          fi
           jq -cR 'fromjson? | select(.type == "result")' "$RUNNER_TEMP/session.jsonl" 2>/dev/null \
             | tail -n 1 > "$RUNNER_TEMP/result.json" || true
           # The error on the last top-level assistant message: the one that
@@ -517,6 +584,11 @@ jobs:
           echo "usage=$usage" >> "$GITHUB_OUTPUT"
           echo "usage: $usage"
           docker logs egress 2>&1 | sort | uniq -c | sort -rn | head -10
+          docker logs anthropic 2>&1 | sort | uniq -c | sort -rn | head -10
+          if [ -n "$patch_failed" ]; then
+            echo "::error::The patch could not be read from the workspace."
+            exit 1
+          fi
 
       - name: Upload the result
         if: always()

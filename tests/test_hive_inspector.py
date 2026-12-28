@@ -21,6 +21,12 @@ HUMAN_MERGE = ("pyproject.toml", "uv.lock", "src/pkg/commands*.py")
 PR = {"number": 53, "headRefOid": "abc1234", "title": "t", "body": "b",
       "files": [{"path": "src/pkg/client.py"}]}
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
+
 
 def issue(labels=("in-review",), state="OPEN"):
     return {"number": 34, "title": "t", "body": "b", "state": state,
@@ -173,7 +179,7 @@ class Review(unittest.TestCase):
                      "Handler ignores the level", "Filter is applied late."):
             self.assertIn(part, body)
         # Both roles pass review bodies on unchanged.
-        context = hb.build_context(issue(), {
+        context = hb.build_context(issue(), [], {
             "number": 53, "body": "b", "comments": [], "review_comments": [],
             "reviews": [{"state": "CHANGES_REQUESTED", "body": body}]})
         self.assertIn("Filter is applied late.",
@@ -681,6 +687,18 @@ class ContextCommand(unittest.TestCase):
                 mock.patch.object(hi, "fetch_pr", return_value=pr), \
                 mock.patch.object(hi, "fetch_builder_pr", return_value=pr), \
                 mock.patch.object(hi.hb, "fetch_issue", return_value=issue()), \
+                mock.patch.object(hi.hb, "fetch_history", return_value={
+                    "lastEditedAt": None,
+                    "comments": {"nodes": [
+                        {"body": "approved", "lastEditedAt": None,
+                         "createdAt": "2026-12-01T09:00:00Z"},
+                        {"body": "later", "lastEditedAt": None,
+                         "createdAt": "2026-12-01T11:00:00Z"}]},
+                    "timelineItems": {"nodes": [{
+                        "__typename": "LabeledEvent",
+                        "createdAt": "2026-12-01T10:00:00Z",
+                        "label": {"name": "ready"}, "approves": True,
+                        "actor": {"__typename": "User", "login": "maint"}}]}}), \
                 redirect_stderr(err):
             out = pathlib.Path(tmp) / "context.json"
             code = hi.main(["context", "--repo", "o/r", *argv,

@@ -5,6 +5,7 @@ import pathlib
 import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -16,6 +17,13 @@ GREEN = [{"name": "CI Success", "bucket": "pass"},
          {"name": "Dependency Review", "bucket": "skipping"}]
 PR = {"number": 53, "headRefOid": HEAD}
 JUDGE = "cacack-hive-judge[bot]"
+
+
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 
 def issue(labels=("inspected",), state="OPEN"):
@@ -32,9 +40,26 @@ def ruling(kind="merge", **overrides):
 
 
 def plan(r, checks=GREEN, pr_labels=(), issue_labels=("inspected",),
-         auto_merge=True, think="success"):
+         auto_merge=True, think="success", changed=()):
     return hj.make_plan(r, list(checks), list(pr_labels), set(issue_labels),
-                        auto_merge, HEAD, RUN_URL, think)
+                        auto_merge, HEAD, RUN_URL, think, changed=changed)
+
+
+class ChangedSinceApproval(unittest.TestCase):
+    WHY = "the issue's body was edited after a person last added `ready` or `rework`"
+
+    def test_a_merge_ruling_is_held_for_a_person(self):
+        result = plan(ruling(), changed=[self.WHY])
+        self.assertEqual(result["action"], "held")
+        self.assertEqual(result["veto"], [self.WHY])
+        self.assertIn(self.WHY, result["body"])
+
+    def test_nothing_changed_merges(self):
+        self.assertEqual(plan(ruling())["action"], "merge")
+
+    def test_other_rulings_stand(self):
+        self.assertEqual(plan(ruling("rework"), changed=[self.WHY])["action"],
+                         "rework")
 
 
 class Gate(unittest.TestCase):

@@ -31,12 +31,18 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 import hive_planner as hp
+import hive_secrets
+import hive_shown
 
 MARKER = f"<!-- hive:builder v{hp.VERSION} -->"
 READY_LABEL = "ready"
 REWORK_LABEL = "rework"
+# A person adding either says "build this": the issue's text as it stood
+# at that moment is what the Builder, the Inspector and the Judge read.
+APPROVAL_LABELS = (READY_LABEL, REWORK_LABEL)
 MAX_REWORK_ROUNDS = 2  # a third request goes to a person (decision 0012)
 CAP_REASON = f"the pull request already had {MAX_REWORK_ROUNDS} rework rounds"
 CLAIM_LABEL = "in-progress"
@@ -71,19 +77,6 @@ CRITERION_STATUS = ("met", "partly met", "not met")
 # A conventional-commit prefix: `type: `, `type(scope): ` or `type!: `.
 COMMIT_PREFIX = re.compile(r"[a-z]+(?:\([^()\n]*\))?!?: +(?=\S)")
 
-# Credentials this job handles or could reach, plus common key shapes. A hit
-# in an added line stops the push: the patch would carry it to a public
-# pull request. The pinned scanner in the workflow covers the long tail.
-SECRET_PATTERNS = [
-    (re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), "a Claude API key or token"),
-    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
-     "a JWT"),
-    (re.compile(r"\bgh[opsur]_[A-Za-z0-9]{30,}"), "a GitHub token"),
-    (re.compile(r"github_pat_[A-Za-z0-9_]{30,}"), "a GitHub token"),
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "an AWS access key"),
-]
-
 
 def gh_json(*args):
     return hp.gh_json(*args)
@@ -105,22 +98,208 @@ def fetch_label_events(repo, number, label):
             and e.get("label", {}).get("name") == label]
 
 
+# When the issue's text changed and when each label was added. A page of
+# 100 is the limit: what lies past it is left out, never let in.
+ISSUE_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      title body lastEditedAt
+      comments(first: 100) {
+        nodes { body createdAt lastEditedAt isMinimized
+                author { __typename login } }
+      }
+      timelineItems(last: 100, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
+        nodes {
+          __typename
+          ... on LabeledEvent { createdAt label { name } actor { __typename login } }
+          ... on RenamedTitleEvent { createdAt }
+        }
+      }
+    }
+  }
+}
+"""
+
+PR_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      body
+      comments(first: 100) {
+        nodes { body createdAt lastEditedAt isMinimized
+                author { __typename login } }
+      }
+      reviews(first: 100) {
+        nodes {
+          databaseId state body submittedAt lastEditedAt
+          author { __typename login }
+          comments(first: 100) {
+            nodes { path line body createdAt publishedAt lastEditedAt
+                    isMinimized author { __typename login } }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def graphql(query, repo, number):
+    owner, name = repo.split("/", 1)
+    return gh_json("api", "graphql", "-f", f"owner={owner}", "-f",
+                   f"name={name}", "-F", f"number={number}", "-f",
+                   f"query={query}")["data"]["repository"]
+
+
+def fetch_history(repo, number, dry_run=False):
+    """The issue's title, body and comments with their times, and its label
+    and title events. Each label event gains `approves`: true when a person
+    with write access added it, as the gate asks of `ready`. A dry run
+    looks nobody up: it may read another repository, and it writes
+    nothing."""
+    history = graphql(ISSUE_QUERY, repo, number)["issue"]
+    if dry_run:
+        return history
+    events = [e for e in history["timelineItems"]["nodes"]
+              if e["__typename"] == "LabeledEvent"]
+    people = {e["actor"]["login"] for e in events
+              if e["label"]["name"] in APPROVAL_LABELS
+              and (e.get("actor") or {}).get("__typename") == "User"}
+    writers = {login for login in sorted(people)
+               if fetch_permission(repo, login) in WRITE_PERMISSIONS}
+    for e in events:
+        actor = e.get("actor") or {}
+        e["approves"] = (actor.get("__typename") == "User"
+                         and actor.get("login") in writers)
+    return history
+
+
 def fetch_review(repo, pr):
-    """The pull request's reviews and comments, bodies only: all data."""
-    view = gh_json("pr", "view", str(pr), "--repo", repo, "--json",
-                   "body,reviews,comments")
-    inline = gh_json("api", "--paginate", "--slurp",
-                     f"repos/{repo}/pulls/{pr}/comments?per_page=100")
-    flat = [c for page in inline for c in page] if inline and isinstance(
-        inline[0], list) else inline
+    """The pull request's body, reviews and comments, each with its writer
+    and its times: all data."""
+    return graphql(PR_QUERY, repo, pr)["pullRequest"]
+
+
+def approved_at(history, labels):
+    """When a person with write access last added one of `labels`, or
+    None. That moment is the approval: what the issue said then is what was
+    approved."""
+    times = [e["createdAt"] for e in history["timelineItems"]["nodes"]
+             if e["__typename"] == "LabeledEvent"
+             and e["label"]["name"] in labels and e.get("approves")]
+    return max(times) if times else None
+
+
+def late(item, pin):
+    """True unless `item` was written, shown and last edited before `pin`.
+    A review's inline comment is created when it is drafted, where only its
+    writer sees it, so its `publishedAt` counts too. GitHub's times are UTC
+    in one format, to the second, so they compare as text; the same second
+    as the approval counts as late, since nobody read it first."""
+    written = item.get("createdAt") or item.get("submittedAt")
+    if not pin or not written:
+        return True
+    return max(written, item.get("publishedAt") or "",
+               item.get("lastEditedAt") or "") >= pin
+
+
+def is_bot(item):
+    return (item.get("author") or {}).get("__typename") == "Bot"
+
+
+def as_approved(history, dry_run=False):
+    """(comments, stops). The issue's comments as they stood when a person
+    last added `ready` or `rework`: later ones, ones edited since and ones
+    a maintainer hid are left out, whoever wrote them. `stops` says what
+    could not be left out, and so stops the run for a person: a title or
+    body changed after the approval. A dry run writes nothing and is
+    started by a person, so it reads every comment as it is. Pure; no
+    I/O."""
+    nodes = [c for c in history["comments"]["nodes"]
+             if not c.get("isMinimized")]
+    if dry_run:
+        return [c.get("body") or "" for c in nodes], []
+    pin = approved_at(history, APPROVAL_LABELS)
+    if pin is None:
+        return [], [f"there is no record of a person with write access "
+                    f"adding `{READY_LABEL}`"]
+    comments = [c.get("body") or "" for c in nodes if not late(c, pin)]
+    changed = []
+    if (history.get("lastEditedAt") or "") >= pin:
+        changed.append("body was edited")
+    if any(e["__typename"] == "RenamedTitleEvent" and e["createdAt"] >= pin
+           for e in history["timelineItems"]["nodes"]):
+        changed.append("title was changed")
+    return comments, [f"the issue's {what} after a person last added "
+                      f"`{READY_LABEL}` or `{REWORK_LABEL}`"
+                      for what in changed]
+
+
+def note_left_out(history, comments):
+    """Say in the log how many comments the role does not read, so a
+    comment left out is not a silent loss."""
+    hidden = sum(1 for c in history["comments"]["nodes"] if c.get("isMinimized"))
+    late_ones = len(history["comments"]["nodes"]) - hidden - len(comments)
+    if late_ones or hidden:
+        print(f"left out: {late_ones} comment(s) written or edited in the "
+              f"same second as the approval or later, {hidden} hidden by a "
+              "maintainer")
+
+
+def stop(stops):
+    """Say why a context step stops, where the run's page shows it."""
+    why = "; ".join(stops)
+    print(f"::error::The issue is not as it was approved: {why}")
+    print(f"the issue is not as approved: {why}", file=sys.stderr)
+    return 1
+
+
+def as_read(issue, history):
+    """`issue` with the title and body from the same answer as their edit
+    times, so what is checked is what is read."""
+    return dict(issue, title=history.get("title", issue.get("title")),
+                body=history.get("body", issue.get("body")))
+
+
+def review_as_approved(number, review, history, own=(), review_id=None,
+                       dry_run=False):
+    """The reviews and comments a rework reads. Three kinds only: what
+    hive's own reviewer Apps (`own`, their slugs) wrote, the one review a
+    maintainer's request named (`review_id`, read back by the gate), and
+    what stood on the pull request when a person last added `rework`. A
+    dry run reads all that a maintainer has not hidden. Pure; no I/O."""
+    pin = approved_at(history, (REWORK_LABEL,))
+
+    def ours(item):
+        return is_bot(item) and item["author"].get("login") in own
+
+    def shown(item, parent=None):
+        """Hive's own, or approved: there by the pin and not hidden by a
+        maintainer."""
+        if ours(item):
+            return True
+        if dry_run:
+            return not item.get("isMinimized")
+        return not (late(item, pin) or (parent and late(parent, pin))
+                    or item.get("isMinimized"))
+
+    reviews, inline = [], []
+    for r in review["reviews"]["nodes"]:
+        named = review_id is not None and r.get("databaseId") == review_id
+        if named or shown(r):
+            reviews.append({"state": r.get("state"), "body": r.get("body") or ""})
+        inline += [{"path": c.get("path"), "line": c.get("line"),
+                    "body": c.get("body") or ""}
+                   for c in r["comments"]["nodes"] if named or shown(c, r)]
     return {
-        "number": pr,
-        "body": view.get("body") or "",
-        "reviews": [{"state": r.get("state"), "body": r.get("body") or ""}
-                    for r in view.get("reviews", [])],
-        "comments": [c.get("body", "") for c in view.get("comments", [])],
-        "review_comments": [{"path": c.get("path"), "line": c.get("line"),
-                             "body": c.get("body", "")} for c in flat],
+        "number": number,
+        "body": review.get("body") or "",
+        "reviews": reviews,
+        "comments": [c.get("body") or "" for c in review["comments"]["nodes"]
+                     if shown(c)],
+        "review_comments": inline,
     }
 
 
@@ -148,9 +327,14 @@ def fetch_permission(repo, login):
                    ).get("permission")
 
 
-def fetch_open_builder_prs(repo, number):
-    return gh_json("pr", "list", "--repo", repo, "--state", "open",
-                   "--head", f"{BRANCH_PREFIX}{number}", "--json", "number")
+def fetch_open_builder_prs(repo, number, fields="number"):
+    """The open pull requests from this repository's own branch for the
+    issue. `gh pr list --head` matches a branch of that name in any fork
+    too, and a fork's pull request is not the Builder's."""
+    prs = gh_json("pr", "list", "--repo", repo, "--state", "open",
+                  "--head", f"{BRANCH_PREFIX}{number}", "--limit", "100", "--json",
+                  f"{fields},isCrossRepository")
+    return [pr for pr in prs if not pr.get("isCrossRepository")]
 
 
 def fetch_open_issues(repo):
@@ -301,13 +485,15 @@ def relay_why(issue):
     return None
 
 
-def build_context(issue, review=None):
+def build_context(issue, comments, review=None):
+    """`comments` and `review` are what as_approved and review_as_approved
+    let through."""
     # No author identity, as for the Planner: content is data either way.
     context = {"issue": {
         "number": issue["number"],
         "title": issue["title"],
         "body": issue.get("body") or "",
-        "comments": [c.get("body", "") for c in issue.get("comments", [])],
+        "comments": list(comments),
     }}
     if review is not None:
         context["pull_request"] = review
@@ -317,7 +503,10 @@ def build_context(issue, review=None):
 # --- preflight -------------------------------------------------------------
 
 def is_protected(path, patterns):
-    for pattern in patterns:
+    # Without regard to case: some file systems hold .GitHub and .github
+    # as one folder.
+    path = path.lower()
+    for pattern in map(str.lower, patterns):
         if pattern.endswith("/"):
             if path.startswith(pattern):
                 return True
@@ -326,33 +515,87 @@ def is_protected(path, patterns):
     return False
 
 
+def header_paths(rest):
+    """The path in what follows `diff --git `, or None. Git reads a name
+    there only when both halves agree (`a/X b/X`, and X may hold spaces).
+    When they differ (a rename, a copy) it takes the names from the lines
+    that follow, and so does `parse_patch`."""
+    half = (len(rest) - 5) // 2
+    if len(rest) >= 5 and rest == f"a/{rest[2:2 + half]} b/{rest[2:2 + half]}":
+        return rest[2:2 + half]
+    return None
+
+
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
 def parse_patch(patch):
-    """Paths, mode lines and added lines from `git diff --binary` output."""
+    """Paths, mode lines and added lines from `git diff --binary` output.
+    `odd` names a line whose path this can't read the way git would. The
+    paths come from every line git may take a name from, so the checks see
+    each file git would write."""
     paths, modes, added = set(), [], []
     binary = False
     changed = 0
-    for line in patch.splitlines():
-        if line.startswith("diff --git "):
-            parts = line.split(" ")
-            for part in parts[2:4]:
-                if part[:2] in ("a/", "b/"):
-                    paths.add(part[2:])
+    odd = None
+    old = new = 0  # lines the open hunk still holds
+    # Split where git does: at a line feed, and nowhere else.
+    for line in patch.split("\n"):
+        if (old or new) and line[:1] in (" ", "+", "-", "\\", ""):
+            # A line of a file's text, by the hunk's own count, as git
+            # counts it. It is never a header, whatever it looks like.
+            if line[:1] == "+":
+                added.append(line[1:])
+                changed += 1
+                new -= 1
+            elif line[:1] == "-":
+                changed += 1
+                old -= 1
+            elif line[:1] != "\\":
+                old, new = old - 1, new - 1
+            old, new = max(old, 0), max(new, 0)
+            continue
+        old = new = 0
+        hunk = HUNK.match(line)
+        if hunk:
+            old, new = (int(n) if n is not None else 1 for n in hunk.groups())
+        elif line.startswith("diff --git "):
+            rest = line[len("diff --git "):]
+            found = header_paths(rest)
+            if '"' in rest or not rest.startswith("a/"):
+                odd = odd or "a file header git would read differently"
+            if found is not None:
+                paths.add(found)
+        elif line.startswith(("--- ", "+++ ")):
+            # Git takes the file's name from these lines when the header's
+            # two names differ.
+            name = line[4:].split("\t")[0]
+            if name == "/dev/null":
+                continue
+            if name[:2] not in ("a/", "b/"):
+                odd = odd or "a file name git would read differently"
+                continue
+            paths.add(name[2:])
         elif line.startswith(("rename from ", "rename to ", "copy from ",
                               "copy to ")):
-            paths.add(line.split(" ", 2)[2])
+            name = line.split(" ", 2)[2]
+            if name.startswith('"'):
+                odd = odd or "a file name git would read differently"
+            paths.add(name)
         elif line.startswith(("old mode ", "new mode ", "new file mode ",
                               "deleted file mode ")):
             modes.append(line)
         elif line.startswith("GIT binary patch") or (
                 line.startswith("Binary files ") and line.endswith(" differ")):
             binary = True
-        elif line.startswith("+") and not line.startswith("+++"):
+        elif line.startswith("+"):
+            # Past the hunk's count git would not apply it; count it anyway.
             added.append(line[1:])
             changed += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif line.startswith("-"):
             changed += 1
     return {"paths": sorted(paths), "modes": modes, "added": added,
-            "binary": binary, "changed": changed}
+            "binary": binary, "changed": changed, "odd": odd}
 
 
 def check_patch(patch, protected):
@@ -362,6 +605,8 @@ def check_patch(patch, protected):
     if len(patch.encode()) > MAX_PATCH_BYTES:
         return f"the patch is larger than {MAX_PATCH_BYTES} bytes"
     parsed = parse_patch(patch)
+    if parsed["odd"]:
+        return f"the patch has {parsed['odd']}"
     if parsed["binary"]:
         return "the patch changes a binary file"
     for line in parsed["modes"]:
@@ -381,10 +626,13 @@ def check_patch(patch, protected):
             return "the patch has a path outside the repository"
         if is_protected(path, protected):
             return f"the patch touches a protected path ({path})"
+    # A credential shape in an added line stops the push: the patch would
+    # carry it to a public pull request. The pinned scanner in the workflow
+    # covers the long tail.
     for line in parsed["added"]:
-        for pattern, what in SECRET_PATTERNS:
-            if pattern.search(line):
-                return f"the patch adds what looks like {what}"
+        what = hive_secrets.find_secret(line)
+        if what:
+            return f"the patch adds what looks like {what}"
     return None
 
 
@@ -589,6 +837,17 @@ def rejection_comment(reason, run_url, retry_label=READY_LABEL,
             f"<sub>[Workflow run]({run_url})</sub>\n")
 
 
+def changed_comment(reason, run_url):
+    return (f"{MARKER}\n**Builder: stopped, the issue is not as it was "
+            f"approved.**\n\n"
+            f"**Action needed (maintainer).** Read the issue as it is now, "
+            f"and edit out anything that should not be there. To go on, "
+            f"remove `{hp.HUMAN_LABEL}` and add `{READY_LABEL}`, or "
+            f"`{REWORK_LABEL}` if its pull request is open. "
+            f"The reason: {reason}.\n\n"
+            f"<sub>[Workflow run]({run_url})</sub>\n")
+
+
 def cap_comment(reason, run_url):
     return (f"{MARKER}\n**Builder: won't start another rework.**\n\n"
             f"**Action needed (maintainer).** Decide what happens next. "
@@ -620,7 +879,7 @@ def git_out(*args, cwd):
 LOCAL_IDENTITY = {"GIT_AUTHOR_NAME": "hive", "GIT_AUTHOR_EMAIL": "hive@invalid",
                   "GIT_COMMITTER_NAME": "hive",
                   "GIT_COMMITTER_EMAIL": "hive@invalid"}
-CONFLICT_MARKER = re.compile(r"^(<<<<<<<|>>>>>>>)( |$)", re.M)
+CONFLICT_MARKER = re.compile(rb"^(<<<<<<<|>>>>>>>)( |\r?$)", re.M)
 # GitHub refuses a push from an App without the workflows permission when
 # it updates a workflow file, a merge commit's included.
 WORKFLOWS = ".github/workflows/"
@@ -703,23 +962,69 @@ def redo_merge(workdir, out):
                          f"think job's {expected}")
 
 
-def unresolved(workdir, paths, base):
+def unresolved(workdir, paths, base, patch_path):
     """The conflicted paths the session left unresolved: those that still
     hold a conflict marker, and those it never changed from `base`, the
     merge commit. A modify/delete or binary conflict leaves no marker, so
-    an unchanged file there is git's pick, not the session's."""
-    left = []
-    for path in paths:
-        full = os.path.join(workdir, path)
-        if os.path.isfile(full):
-            with open(full, encoding="utf-8", errors="replace") as f:
-                if CONFLICT_MARKER.search(f.read()):
-                    left.append(path)
-                    continue
-        if subprocess.run(["git", "diff", "--quiet", base, "--", path],
-                          cwd=workdir).returncode == 0:
-            left.append(path)
-    return left
+    an unchanged file there is git's pick, not the session's.
+
+    The patch is the session's, so none of it becomes a file here. Git
+    applies it to an index of its own, and the result is read from git's
+    object store. A patch that does not apply leaves every path unresolved,
+    and so does a path that is no longer an ordinary file."""
+    with tempfile.TemporaryDirectory() as scratch:
+        # A conflicted path is a name, not a pattern.
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(scratch, "index"),
+               "GIT_LITERAL_PATHSPECS": "1"}
+
+        def run(*args, text=True):
+            return subprocess.run(["git", *args], cwd=workdir, env=env,
+                                  capture_output=True, text=text)
+
+        if (run("read-tree", base).returncode
+                or run("apply", "--cached", "--whitespace=nowarn",
+                       os.path.abspath(patch_path)).returncode):
+            return list(paths)
+        left = []
+        for path in paths:
+            entry = run("ls-files", "-s", "--", path).stdout.split()
+            if not entry:
+                continue  # deleted: the session's decision
+            mode, blob = entry[0], entry[1]
+            before = run("rev-parse", "-q", "--verify", f"{base}:{path}")
+            if (mode not in ("100644", "100755")
+                    or blob == before.stdout.strip()
+                    or CONFLICT_MARKER.search(
+                        run("cat-file", "blob", blob, text=False).stdout)):
+                left.append(path)
+        return left
+
+
+def staged_beyond(workdir, patch_path, before):
+    """What git staged that the patch's checks did not see, or None. The
+    checks read the patch's text and git reads it its own way; this asks
+    git what it did since the tree `before`, so a difference between the
+    two stops the commit."""
+    with open(patch_path, encoding="utf-8", errors="replace", newline="") as f:
+        checked = set(parse_patch(f.read())["paths"])
+    raw = git_out("diff", "--cached", "--raw", "--no-renames", "--no-abbrev",
+                  "-z", before, cwd=workdir).split("\0")
+    entries = [(*meta.lstrip(":").split(" ")[:2], path)
+               for meta, path in zip(raw[0::2], raw[1::2])]
+    # A renamed program shows here as one program gone and one added.
+    programs = sum(new == "000000" and old == "100755" for old, new, _ in entries)
+    for old_mode, new_mode, path in entries:
+        if path not in checked:
+            return "git staged a path the checks did not see"
+        if new_mode in ("100644", "000000"):
+            continue
+        if new_mode == "100755" and old_mode == "000000" and programs:
+            programs -= 1
+        elif new_mode != "100755" or new_mode != old_mode:
+            # A link or a submodule, also one that was there before, or a
+            # new or changed mode.
+            return f"git staged a file with mode {new_mode}"
+    return None
 
 
 def commit_patch(workdir, patch_path, title, number, author):
@@ -727,8 +1032,12 @@ def commit_patch(workdir, patch_path, title, number, author):
     The patch path may be relative to the caller's directory, not workdir.
     With a merge in progress (a rework), the commit is a merge commit."""
     name, email = author
+    before = git_out("write-tree", cwd=workdir).strip()
     git("apply", "--index", "--whitespace=nowarn", os.path.abspath(patch_path),
         cwd=workdir)
+    why = staged_beyond(workdir, patch_path, before)
+    if why:
+        raise SystemExit(f"the patch was not committed: {why}")
     message = f"{title}\n\nBuilt by the hive Builder for #{number}.\n"
     merging = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
                              cwd=workdir, capture_output=True, text=True)
@@ -842,6 +1151,10 @@ def run_gate(args):
                                     bool(args.review_url) and not review_bad)
             if mode == "skip" and review_bad:
                 why = f"{why}; the review doesn't count: {review_bad}"
+            if mode == "rework":
+                stops = as_approved(fetch_history(args.repo, args.issue))[1]
+                if stops:
+                    mode, why = "changed", "; ".join(stops)
     elif args.dry_run:
         mode, why = ("build", None) if issue.get("state") == "OPEN" else (
             "skip", "issue is not open")
@@ -849,12 +1162,28 @@ def run_gate(args):
         events = fetch_label_events(args.repo, args.issue, READY_LABEL)
         by = events[-1] if events else None
         why = gate(issue, by, permission_of(args.repo, by), prs,
-                   has_mise_config(args.repo)) or fetch_limit_reason(
-                       args.repo, args.issue, args.max_in_flight)
+                   has_mise_config(args.repo))
         mode = "skip" if why else "build"
+        if not why:
+            why = "; ".join(as_approved(
+                fetch_history(args.repo, args.issue))[1])
+            if why:
+                mode = "changed"
+            else:
+                why = fetch_limit_reason(args.repo, args.issue,
+                                         args.max_in_flight)
+                mode = "skip" if why else "build"
     if args.output:
         with open(args.output, "a") as f:
             f.write(f"mode={mode}\npr={pr or ''}\nround={rounds}\n")
+            if mode == "changed":
+                f.write(f"why={why}\n")
+    if mode == "changed":
+        # Not a quiet skip: the claim job moves the issue to a person.
+        print(f"changed: {why}")
+        hp.emit_record("run", args.repo, plan_record(
+            {"action": "changed", "reason": why}, args.issue, "gate"))
+        return 0
     if mode == "skip":
         print(f"skip: {why}")
         hp.emit_record("run", args.repo, plan_record(
@@ -933,6 +1262,14 @@ def main(argv=None):
     c.add_argument("--issue", type=int, required=True)
     c.add_argument("--pr", type=int, default=None,
                    help="for a rework: the pull request whose review to include")
+    c.add_argument("--trusted-apps", default="",
+                   help="comma-separated slugs of hive's reviewer Apps: a "
+                   "rework reads what they wrote")
+    c.add_argument("--review-url", default="",
+                   help="for a rework a maintainer's review started: that "
+                   "review's web URL")
+    c.add_argument("--dry-run", action="store_true",
+                   help="read the issue as it is, approved or not")
     c.add_argument("--out", required=True)
     p = sub.add_parser("preflight")
     p.add_argument("--repo", default=None,
@@ -962,7 +1299,9 @@ def main(argv=None):
                    "which may name a session error")
     p.add_argument("--out", required=True)
     o = sub.add_parser("post", help="print a post the workflow writes itself")
-    o.add_argument("--kind", required=True, choices=("cap", "failed"))
+    o.add_argument("--kind", required=True,
+                   choices=("cap", "changed", "failed"))
+    o.add_argument("--reason", default="", help="for changed: the gate's why")
     o.add_argument("--run-url", required=True)
     o.add_argument("--think-result", default=None,
                    help="a session error is named only if this isn't success")
@@ -997,6 +1336,7 @@ def main(argv=None):
                        "still hold conflict markers to OUT/unresolved")
     u.add_argument("--workdir", required=True)
     u.add_argument("--out", required=True)
+    u.add_argument("--patch", required=True)
     rm = sub.add_parser("remerge", help="repeat the think job's merge on "
                         "the base commit")
     rm.add_argument("--workdir", required=True)
@@ -1042,7 +1382,8 @@ def main(argv=None):
     if args.command == "unresolved":
         conflicts = read_lines(os.path.join(args.out, "conflicts"))
         left = unresolved(args.workdir, conflicts, read_lines(
-            os.path.join(args.out, "patch-base"))[0]) if conflicts else []
+            os.path.join(args.out, "patch-base"))[0],
+            args.patch) if conflicts else []
         write_lines(os.path.join(args.out, "unresolved"), left)
         print(f"unresolved: {', '.join(left) or 'none'}")
         return 0
@@ -1054,6 +1395,8 @@ def main(argv=None):
     if args.command == "post":
         if args.kind == "cap":
             body = cap_comment(CAP_REASON, args.run_url)
+        elif args.kind == "changed":
+            body = changed_comment(args.reason, args.run_url)
         else:
             body = failed_comment(args.run_url, hp.post_session_error(
                 args.think_result, os.environ.get(args.usage_env)))
@@ -1072,15 +1415,38 @@ def main(argv=None):
         return 0
 
     if args.command == "context":
-        review = fetch_review(args.repo, args.pr) if args.pr else None
+        history = fetch_history(args.repo, args.issue, args.dry_run)
+        review = None
+        if args.pr:
+            # The named review counts only if GitHub's answer says it is a
+            # maintainer's request for changes on this issue's pull request.
+            named = None
+            if args.review_url:
+                review_issue, bad = fetch_review_request(args.repo,
+                                                         args.review_url)
+                if not bad and review_issue == args.issue:
+                    named = parse_review_url(args.review_url)[2]
+            review = review_as_approved(
+                args.pr, fetch_review(args.repo, args.pr), history,
+                read_list(args.trusted_apps), named, args.dry_run)
+        comments, stops = as_approved(history, args.dry_run)
+        if stops:
+            # The gate checked this too; the issue changed since.
+            return stop(stops)
+        note_left_out(history, comments)
+        # The session reads each text as its page shows it.
+        context = hive_shown.show_context(build_context(
+            as_read(fetch_issue(args.repo, args.issue), history),
+            comments, review))
         with open(args.out, "w") as f:
-            json.dump(build_context(fetch_issue(args.repo, args.issue), review),
-                      f, indent=2)
+            json.dump(context, f, indent=2)
         return 0
 
     if args.command == "preflight":
         try:
-            with open(args.patch, encoding="utf-8", errors="replace") as f:
+            # newline="": a carriage return in a file's text stays one.
+            with open(args.patch, encoding="utf-8", errors="replace",
+                      newline="") as f:
                 patch = f.read()
         except FileNotFoundError:
             patch = ""

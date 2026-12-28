@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 import hive_builder as hb
 from hive_planner import (HUMAN_LABEL, INTAKE_LABEL, STATE_LABELS, STOP_LABEL,
-                          VERSION, emit_record, fetch_halt)
+                          VERSION, emit_record, fetch_halt, is_halt_label)
 
 MARKER = f"<!-- hive:reconciler v{VERSION} -->"
 ACTIONS_BOT = "github-actions[bot]"
@@ -337,9 +337,46 @@ def sweep(args, now=None):
     return 1 if errors else 0
 
 
+def switch_change(action, label, was=""):
+    """What a repository label event did to the stop switch, in words, or
+    None when neither the label's name nor its earlier one is the switch.
+    A rename counts: it can remove the switch or narrow it to one role."""
+    if not any(name and is_halt_label(name) for name in (label, was)):
+        return None
+    if action == "edited" and was and was != label:
+        return f"`{was}` was renamed to `{label}`"
+    return f"`{label}` was {action}"
+
+
+def switch(args):
+    """Record a change to the stop switch. The run is the audit trail: who
+    stopped or resumed the hive, and when. It decides nothing."""
+    change = switch_change(args.action, args.label, args.was)
+    if not change:
+        print(f"skip: {args.label!r} is not the stop switch")
+        return 0
+    report = f"The stop switch changed: {change} by `{args.actor}`.\n"
+    if args.summary:
+        with open(args.summary, "a") as f:
+            f.write(report)
+    print(f"::warning::{report.strip()}")
+    emit_record("switch", args.repo, {
+        "role": "reconciler", "action": args.action, "label": args.label,
+        "was": args.was or None, "actor": args.actor})
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    w = sub.add_parser("switch")
+    w.add_argument("--repo", required=True)
+    w.add_argument("--action", required=True,
+                   choices=("created", "edited", "deleted"))
+    w.add_argument("--label", required=True)
+    w.add_argument("--was", default="", help="the name before a rename")
+    w.add_argument("--actor", required=True)
+    w.add_argument("--summary", help="file to append the report to")
     s = sub.add_parser("sweep")
     s.add_argument("--repo", required=True)
     s.add_argument("--planner-workflow", required=True)
@@ -360,6 +397,8 @@ def main(argv=None):
                    help="comma-separated hive App slugs whose state labels count")
     s.add_argument("--summary", help="file to append the report to")
     args = parser.parse_args(argv)
+    if args.command == "switch":
+        return switch(args)
     if args.max_dispatch < 0:
         parser.error("--max-dispatch must be 0 or more")
     if args.max_in_flight < 0:

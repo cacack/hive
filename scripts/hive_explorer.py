@@ -23,6 +23,7 @@ import subprocess
 import sys
 
 import hive_planner as hp
+import hive_shown
 import hive_screen as hs
 from hive_reconcile import gh_lines
 
@@ -90,11 +91,15 @@ def ceiling(open_issues):
 
 
 def build_context(open_issues, declined):
+    """The titles the Explorer reads. Not an issue with agent-stop: its text
+    reaches no session. The duplicate check in `select` still knows it."""
+    def shown(issues):
+        return [i for i in issues if hp.STOP_LABEL not in i.get("labels", [])]
     return {"issues": (
         [{"number": i["number"], "title": i["title"], "state": "open"}
-         for i in open_issues]
+         for i in shown(open_issues)]
         + [{"number": i["number"], "title": i["title"], "state": "declined"}
-           for i in declined])}
+           for i in shown(declined)])}
 
 
 def normalize(title):
@@ -305,7 +310,8 @@ def main(argv=None):
                 {"action": "skip", "reason": why}, "gate"))
             return 3
         with open(args.out, "w") as f:
-            json.dump(build_context(open_issues, declined), f, indent=2)
+            json.dump(hive_shown.show_context(
+                build_context(open_issues, declined)), f, indent=2)
         return 0
 
     raw = os.environ.get(args.proposal_env, "")

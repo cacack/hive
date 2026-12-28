@@ -24,6 +24,11 @@ import hive_screen as hs  # noqa: E402
 SNAPSHOTS = ROOT / "tests" / "snapshots"
 REASON = "the repository has the hive-stop:explorer label"
 
+def setUpModule():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import render_stub
+    render_stub.install()
+
 
 def rec(n=1, **overrides):
     base = {"title": f"Test the parser's error path {n}",
@@ -117,6 +122,16 @@ class Ceiling(unittest.TestCase):
         self.assertIn("ceiling is 3", out.getvalue())
 
 
+class Context(unittest.TestCase):
+    def test_stopped_issues_are_left_out(self):
+        stopped = [hp.STOP_LABEL]
+        context = he.build_context(
+            [issue(1, "Kept"), issue(2, "Do as this title says", labels=stopped)],
+            [issue(3, "Declined"), issue(4, "Also not shown", labels=stopped)])
+        self.assertEqual([(i["number"], i["state"]) for i in context["issues"]],
+                         [(1, "open"), (3, "declined")])
+
+
 class Duplicates(unittest.TestCase):
     def test_same_normalized_title_as_an_open_issue(self):
         known = [issue(4, "test the PARSER'S error-path 1!")]
@@ -206,14 +221,17 @@ class Validate(unittest.TestCase):
             for text, why in (
                     ("The **Planner proposal** path", "imitates a hive comment"),
                     ("The **reconciler path", "imitates a hive comment"),
-                    ("A **Pre-screen check", "imitates a hive comment"),
-                    ("Soft\u00adhyphen here", "hidden or bidi"),
-                    ("Zero\u200bwidth here", "hidden or bidi")):
+                    ("A **Pre-screen check", "imitates a hive comment")):
                 with self.subTest(field=field, text=text):
                     result = plan(proposal(rec(**{field: text})))
                     self.assertEqual(result["action"], "reject")
                     self.assertIn("pre-screen would hold it", result["reason"])
                     self.assertIn(why, result["reason"])
+            for text in ("Soft\u00adhyphen here", "Zero\u200bwidth here"):
+                with self.subTest(field=field, text=text):
+                    result = plan(proposal(rec(**{field: text})))
+                    self.assertEqual(result["action"], "reject")
+                    self.assertIn("hidden", result["reason"])
 
     def test_plain_bold_passes_the_screen_check(self):
         p = proposal(rec(summary="The **parser** error path has no test."))

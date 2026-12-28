@@ -27,6 +27,7 @@ import sys
 import hive_builder as hb
 import hive_inspector as hi
 import hive_planner as hp
+import hive_shown
 
 VERSION_MARKER = f"<!-- hive:judge v{hp.VERSION}"
 RULINGS = ("merge", "rework", "human")
@@ -102,9 +103,11 @@ def ci_green(checks):
     return bool(checks) and all(c.get("bucket") in CI_PASS for c in checks)
 
 
-def vetoes(checks, pr_labels, issue_labels, auto_merge):
-    """The scripted conditions a `merge` ruling must meet (0015)."""
-    why = []
+def vetoes(checks, pr_labels, issue_labels, auto_merge, changed=()):
+    """The scripted conditions a `merge` ruling must meet (0015). `changed`
+    is what hb.as_approved found changed since a person approved the issue:
+    the Judge read text nobody approved, so a person merges."""
+    why = list(changed)
     if not ci_green(checks):
         failing = sorted(c.get("name", "?") for c in checks
                          if c.get("bucket") not in CI_PASS)
@@ -186,7 +189,7 @@ def render(clean, outcome, veto, head, run_url):
 
 
 def make_plan(ruling, checks, pr_labels, issue_labels, auto_merge, head,
-              run_url, think_result="success", error=None):
+              run_url, think_result="success", error=None, changed=()):
     """The act job's decision. Pure; no I/O. The veto can only make the
     outcome more careful: it can turn merge into held, never the reverse.
     `error` is the think session's error type, if it reported one."""
@@ -199,7 +202,8 @@ def make_plan(ruling, checks, pr_labels, issue_labels, auto_merge, head,
     veto = []
     outcome = clean["ruling"]
     if outcome == "merge":
-        veto = vetoes(checks, set(pr_labels), set(issue_labels), auto_merge)
+        veto = vetoes(checks, set(pr_labels), set(issue_labels), auto_merge,
+                      changed)
         if veto:
             outcome = "held"
     return {"action": outcome, "ruling": clean["ruling"], "veto": veto,
@@ -293,9 +297,9 @@ def plan_record(plan, number, stage, think_result=None, usage=None):
     return fields
 
 
-def build_context(issue, pr, reviews, inspector_login, checks):
+def build_context(issue, pr, reviews, inspector_login, checks, comments=()):
     """The evidence. All of it is data: claims, reviews and CI names."""
-    ctx = hi.build_context(issue, pr)
+    ctx = hi.build_context(issue, pr, comments)
     ctx["inspector_reviews"] = [
         {"state": r.get("state"), "commit": r.get("commit_id"),
          "body": r.get("body") or ""}
@@ -307,9 +311,8 @@ def build_context(issue, pr, reviews, inspector_login, checks):
 
 
 def fetch_pr(repo, number):
-    prs = hb.gh_json("pr", "list", "--repo", repo, "--state", "open", "--head",
-                     f"{hb.BRANCH_PREFIX}{number}", "--json",
-                     "number,headRefOid,body,title,files,labels")
+    prs = hb.fetch_open_builder_prs(
+        repo, number, "number,headRefOid,body,title,files,labels")
     return prs[0] if prs else None
 
 
@@ -328,6 +331,8 @@ def main(argv=None):
     c.add_argument("--issue", type=int, required=True)
     c.add_argument("--inspector-login", required=True)
     c.add_argument("--out", required=True)
+    c.add_argument("--dry-run", action="store_true",
+                   help="read the issue as it is, approved or not")
     p = sub.add_parser("plan")
     p.add_argument("--repo", required=True)
     p.add_argument("--issue", type=int, required=True)
@@ -401,11 +406,17 @@ def main(argv=None):
         if pr is None:
             print("no open Builder pull request", file=sys.stderr)
             return 1
-        ctx = build_context(issue, pr, fetch_reviews(args.repo, pr["number"]),
+        history = hb.fetch_history(args.repo, args.issue, args.dry_run)
+        comments, stops = hb.as_approved(history, args.dry_run)
+        if stops:
+            return hb.stop(stops)
+        hb.note_left_out(history, comments)
+        ctx = build_context(hb.as_read(issue, history), pr,
+                            fetch_reviews(args.repo, pr["number"]),
                             args.inspector_login,
-                            fetch_checks(args.repo, pr["number"]))
+                            fetch_checks(args.repo, pr["number"]), comments)
         with open(args.out, "w") as f:
-            json.dump(ctx, f, indent=2)
+            json.dump(hive_shown.show_context(ctx), f, indent=2)
         return 0
 
     if args.command == "plan" and halt:
@@ -430,7 +441,9 @@ def main(argv=None):
                                [l["name"] for l in pr.get("labels", [])],
                                hp.label_names(issue), args.auto_merge,
                                args.head, args.run_url, args.think_result,
-                               hp.session_error(os.environ.get(args.usage_env)))
+                               hp.session_error(os.environ.get(args.usage_env)),
+                               hb.as_approved(
+                                   hb.fetch_history(args.repo, args.issue))[1])
             if result["action"] == "merge":
                 result["merge_body"] = merge_body(pr["title"])
         with open(args.out, "w") as f:

@@ -11,13 +11,15 @@ schemas/<role>.schema.json Structured output each role must return
 scripts/
   hive_<role>.py           A role's mechanical steps: gate, context, validate, apply
   hive_screen.py           The pre-screen
+  hive_secrets.py          Credential shapes, and the screen on a think job's output
+  hive_shown.py            A text as its page on GitHub shows it
   hive_reconcile.py        The reconciler
   hive_deps.py             Dependency source for the reviewers to read
   hive_bump.py             Upstream changes of a dependency bump, to read
   hive_memory.py           The reviewers' memory files, from the default branch
   hive_pins.py             Bumps for the Builder's pins that Dependabot can't update
 builder/                   The Builder's container: Dockerfile, egress proxy,
-                           federation token exchange and key helper
+                           federation token exchange and credential proxy
 tests/                     Unit tests for the scripts (stdlib unittest)
 .github/workflows/
   <role>.yml               Reusable workflows: gate, think, act

@@ -22,6 +22,8 @@ import re
 import subprocess
 import sys
 
+import hive_secrets
+
 VERSION = "0.5.21"  # x-release-please-version
 MARKER = f"<!-- hive:planner v{VERSION} -->"
 FOOTER = "<sub>Automated · a maintainer decides · [Workflow run]({run_url})</sub>"
@@ -109,7 +111,53 @@ def fetch_labels(repo):
 
 def fetch_open_issues(repo):
     return gh_json("issue", "list", "--repo", repo, "--state", "open",
-                   "--limit", "500", "--json", "number,title")
+                   "--limit", "500", "--json", "number,title,labels")
+
+
+# Zero-width, bidi, invisible operators, BOM, tag characters, control
+# characters other than tab and newlines, the variation selectors that can
+# carry bytes, the blank fillers, and the other format characters a page
+# draws nothing for (grapheme joiner, Arabic letter mark, Khmer inherent
+# vowels, Mongolian selectors, interlinear marks, shorthand and musical
+# controls, the deprecated format characters, hieroglyph format controls).
+HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\xad\u200b-\u200f"
+                    "\u206a-\u206f\U00013430-\U0001343f"
+                    "\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+                    "\U000e0000-\U000e007f\U000e0100-\U000e01ef"
+                    "\u115f\u1160\u3164\uffa0\u034f\u061c\u17b4\u17b5"
+                    "\u180b-\u180f\ufe00-\ufe0d\ufff9-\ufffb"
+                    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a]")
+HTML_COMMENT = re.compile(r"<!--")
+# A zero-width joiner between two emoji makes one emoji of them, which the
+# page shows. Anywhere else it is hidden.
+EMOJI = "\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff"
+EMOJI_JOINER = re.compile(f"(?<=[{EMOJI}\ufe0f\U0001f3fb-\U0001f3ff])\u200d(?=[{EMOJI}])")
+# The text and emoji selectors pick how a symbol is drawn. After a letter
+# or a space they draw nothing. After a digit they draw a keycap, and only
+# with the keycap mark behind them.
+STRAY_SELECTOR = re.compile(
+    "(?<![\u00a9\u00ae\u203c-\u205e\u2070-\u2fff\u3030-\u3299"
+    "\U0001f000-\U0001faff])[\ufe0e\ufe0f](?!(?<=[0-9#*]\ufe0f)\u20e3)")
+KEPT = "\ue000"  # a private-use character, standing in for a kept joiner
+
+
+def without_hidden(text):
+    """`text` without the characters a page shows nothing of."""
+    text = EMOJI_JOINER.sub(KEPT, text.replace(KEPT, ""))
+    text = STRAY_SELECTOR.sub("", HIDDEN.sub("", text))
+    return text.replace(KEPT, "\u200d")
+
+
+def unseen_checks(where, text):
+    """Checks for text the rendered page does not show: a maintainer's
+    release does not cover these. They are a first net, not the control.
+    Every role reads each text as its page shows it (hive_shown)."""
+    fired = []
+    if without_hidden(text) != text:
+        fired.append(f"{where} has hidden or bidi characters")
+    if HTML_COMMENT.search(text):
+        fired.append(f"{where} has an HTML comment")
+    return fired
 
 
 def label_names(issue):
@@ -178,9 +226,11 @@ def build_context(issue, labels, open_issues):
             for l in labels
             if l["name"] not in STATE_LABELS and not is_halt_label(l["name"])
         ],
+        # Not an issue with agent-stop: its text reaches no session.
         "open_issues": [
             {"number": i["number"], "title": i["title"]}
             for i in open_issues if i["number"] != issue["number"]
+            and STOP_LABEL not in label_names(i)
         ],
     }
 
@@ -218,6 +268,9 @@ def check_text(field, value, max_len, code_spans=False):
         raise Rejected(f"{field} is not a string")
     if len(value) > max_len:
         raise Rejected(f"{field} is longer than {max_len} characters")
+    secret = hive_secrets.find_secret(value)
+    if secret:
+        raise Rejected(f"{field} contains what looks like {secret}")
     for pattern, why in FORBIDDEN:
         if pattern.search(value):
             raise Rejected(f"{field} {why}")
@@ -228,6 +281,9 @@ def check_text(field, value, max_len, code_spans=False):
         raise Rejected(f"{field} contains HTML")
     if LINE_BREAK.search(value.strip()):
         raise Rejected(f"{field} has a line break")
+    if without_hidden(value) != value:
+        # hive's own posts are read as approved text later on.
+        raise Rejected(f"{field} has hidden characters")
     return value.strip()
 
 
@@ -354,7 +410,9 @@ def hold_comment(reason, run_url):
             f"Planner, remove `{HUMAN_LABEL}` and add `{INTAKE_LABEL}`.\n\n"
             f"**Summary.** The pre-screen held this issue before any AI read "
             f"it: {reason}. These checks are automatic and say nothing about "
-            f"the author.\n\n{FOOTER.format(run_url=run_url)}\n")
+            f"the author. Hidden characters or an HTML comment hold it again "
+            f"until someone edits them out.\n\n"
+            f"{FOOTER.format(run_url=run_url)}\n")
 
 
 def rejection_comment(reason, run_url, session_error=None):
@@ -567,7 +625,10 @@ def main(argv=None):
                 {"action": "skip", "reason": why}, args.issue, "gate"))
             return 3
         with open(args.out, "w") as f:
-            json.dump(build_context(issue, labels, open_issues), f, indent=2)
+            # Imported here: hive_shown imports this module.
+            import hive_shown
+            json.dump(hive_shown.show_context(
+                build_context(issue, labels, open_issues)), f, indent=2)
         return 0
 
     raw = os.environ.get(args.proposal_env, "")
