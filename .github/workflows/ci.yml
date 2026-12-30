@@ -40,3 +40,11 @@ jobs:
       # go run verifies the module against the Go checksum database.
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      # The action's commit fixes the zizmor version and its hash, so
+      # Dependabot's bump of this line is the bump of zizmor.
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true

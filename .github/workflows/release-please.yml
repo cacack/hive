@@ -27,6 +27,9 @@ jobs:
           # GitHub accepts the App ID wherever it asks for the client ID.
           client-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          # Pull requests covers the release PR's labels and comments too.
+          permission-contents: write
+          permission-pull-requests: write
 
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
