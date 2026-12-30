@@ -25,8 +25,9 @@ tests/                     Unit tests for the scripts (stdlib unittest)
   <role>.yml               Reusable workflows: gate, think, act
   reconciler.yml           Reusable workflow: the scheduled sweep
   review-relay.yml         Reusable workflow: a maintainer's review to rework
-  ci.yml                   Tests, JSON checks, actionlint
+  ci.yml                   Tests, JSON checks, actionlint, zizmor
   pins.yml                 Weekly pull requests for the Builder's pins
+  zizmor.yml               zizmor's online audits, weekly and on main
 docs/                      Architecture, brand, decisions, guides, operations
 ```
 
@@ -38,7 +39,13 @@ Python version; CI and the hive Builder run the same tasks.
 ```bash
 mise run test
 actionlint
+uvx zizmor .
 ```
+
+zizmor checks the workflows for security mistakes. Fix a finding, or ignore
+it on its line with the reason: `# zizmor: ignore[<audit>] <reason>`.
+CI runs it offline. `zizmor.yml` adds the audits that ask GitHub, such as
+known vulnerable actions, so those never block a pull request.
 
 Validator changes need tests for both the accept and the reject path.
 Anything that touches what the AI can see or do needs a decision record in

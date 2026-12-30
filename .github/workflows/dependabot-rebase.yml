@@ -9,7 +9,7 @@ name: Dependabot Rebase
 #   push               -- the in-flight PR merged
 #   auto_merge_enabled -- a new bump was armed
 #   workflow_run       -- the in-flight PR's CI failed
-on:
+on: # zizmor: ignore[dangerous-triggers] checks out no PR code; needs the main-only environment
   push:
     branches: [main]
   pull_request_target:

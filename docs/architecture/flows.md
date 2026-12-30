@@ -414,6 +414,12 @@ person does. The model is not among them
 ([0026](../decisions/0026-builder-pins-update-path.md),
 [CONTRIBUTING](../../CONTRIBUTING.md#the-builders-pins)).
 
+## Releases
+
+Release Please runs on pushes to `main` as hive-steward, with `contents`
+and `pull-requests` write and no AI
+([0009](../decisions/0009-steward-creates-release-tags.md)).
+
 ## What the Planner reads
 
 The Planner gets the issue and the repository's labels and open issues in
